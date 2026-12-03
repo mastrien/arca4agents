@@ -54,6 +54,14 @@ class _Ranked {
   const _Ranked(this.name, this.count, this.isNone);
 }
 
+class _ProjectDayBucket {
+  final String label, tip;
+  final List<_Ranked> rows;
+  const _ProjectDayBucket(this.label, this.tip, this.rows);
+
+  int get total => rows.fold(0, (sum, row) => sum + row.count);
+}
+
 enum _Granularity { day, week, month }
 
 const _months = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -134,6 +142,28 @@ List<_Ranked> _groupCount(Iterable<String?> keys, {String none = 'sem projeto'})
   return rows;
 }
 
+// Mostra também os dias sem conclusão; assim os últimos 30 dias contam a história inteira.
+// A cor é derivada do nome do projeto e permanece a mesma em todas as colunas.
+List<_ProjectDayBucket> _doneByDayProject(List<_DoneEntry> entries, DateTime today) {
+  final counts = <String, Map<String, int>>{};
+  for (final entry in entries) {
+    final byProject = counts.putIfAbsent(entry.day, () => {});
+    final project = entry.project ?? '';
+    byProject[project] = (byProject[project] ?? 0) + 1;
+  }
+  return [
+    for (var i = 29; i >= 0; i--)
+      () {
+        final date = _addDays(today, -i);
+        final rows = (counts[_dayKey(date)] ?? {}).entries
+            .map((entry) => _Ranked(entry.key.isEmpty ? 'sem projeto' : entry.key, entry.value, entry.key.isEmpty))
+            .toList()
+          ..sort((a, b) => a.name.compareTo(b.name));
+        return _ProjectDayBucket(_ddmm(date), '${_weekdayOf(date)}, ${_ddmm(date)}', rows);
+      }(),
+  ];
+}
+
 // Escala do eixo: passos de 1, 2 ou 5 × 10^k, uns 4 intervalos.
 ({int top, List<int> ticks}) _niceScale(int max) {
   if (max <= 0) return (top: 4, ticks: [0, 2, 4]);
@@ -157,6 +187,7 @@ class _StatsData {
   final int total, thisWeek, lastWeek, streak, byAgent, cartTotal, shelfTotal;
   final double weeklyAverage;
   final List<_TimeBucket> timeline;
+  final List<_ProjectDayBucket> doneByDayProject;
   final List<int> byWeekday;
   final List<_Ranked> doneByProject, doneByAuthor, cartByProject, shelfByProject;
   final String? trackedSince;
@@ -171,6 +202,7 @@ class _StatsData {
     required this.shelfTotal,
     required this.weeklyAverage,
     required this.timeline,
+    required this.doneByDayProject,
     required this.byWeekday,
     required this.doneByProject,
     required this.doneByAuthor,
@@ -214,6 +246,7 @@ class _StatsData {
       streak: streak,
       byAgent: done.where((e) => e.agent != null).length,
       timeline: _timeline(done, snapshots, today, g),
+      doneByDayProject: _doneByDayProject(done, today),
       trackedSince: snapshots.isEmpty ? null : snapshots.first.date,
       byWeekday: byWeekday,
       doneByProject: _groupCount(done.map((e) => e.project)),
@@ -247,6 +280,7 @@ class _StatsScreenState extends State<StatsScreen> {
   final Map<_Series, bool> _visible = {for (final s in _Series.values) s: true};
   int? _selectedBucket;
   int? _selectedWeekday;
+  int? _selectedProjectDay;
 
   @override
   Widget build(BuildContext context) {
@@ -279,6 +313,8 @@ class _StatsScreenState extends State<StatsScreen> {
                   UsagePanel(store: widget.store),
                   const SizedBox(height: 14),
                   _timelinePanel(context, data),
+                  const SizedBox(height: 12),
+                  _projectDayPanel(context, data),
                   const SizedBox(height: 12),
                   _weekdayPanel(context, data),
                   const SizedBox(height: 12),
@@ -412,6 +448,45 @@ class _StatsScreenState extends State<StatsScreen> {
           height: 130,
           selected: i,
           onTap: (n) => setState(() => _selectedWeekday = _selectedWeekday == n ? null : n),
+        ),
+      ]),
+    );
+  }
+
+  Widget _projectDayPanel(BuildContext context, _StatsData d) {
+    final c = context.arca;
+    final selected = _selectedProjectDay != null ? d.doneByDayProject[_selectedProjectDay!] : null;
+    return Panel(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          const Expanded(child: Text('Concluídas por dia e projeto', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
+          Text('últimos 30 dias', style: TextStyle(fontSize: 12, color: c.muted)),
+        ]),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 48,
+          child: selected == null
+              ? Align(alignment: Alignment.centerLeft, child: Text('Toque numa coluna para ver os projetos.', style: TextStyle(fontSize: 12, color: c.muted)))
+              : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Text('${selected.tip} · ${selected.total} ${selected.total == 1 ? 'concluída' : 'concluídas'}', style: TextStyle(fontSize: 12, color: c.muted)),
+                  Wrap(spacing: 12, children: [
+                    for (final row in selected.rows)
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        _Swatch(row.isNone ? c.idle : projectColor(row.name)),
+                        const SizedBox(width: 5),
+                        Text('${row.name} ', style: const TextStyle(fontSize: 13)),
+                        Text('${row.count}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      ]),
+                  ]),
+                ]),
+        ),
+        const SizedBox(height: 6),
+        _BarChart(
+          stacks: [for (final bucket in d.doneByDayProject) [for (final row in bucket.rows) (row.isNone ? c.idle : projectColor(row.name), row.count)]],
+          labels: d.doneByDayProject.map((bucket) => bucket.label).toList(),
+          labelEvery: 6,
+          selected: _selectedProjectDay,
+          onTap: (i) => setState(() => _selectedProjectDay = _selectedProjectDay == i ? null : i),
         ),
       ]),
     );

@@ -14,6 +14,12 @@ interface DoneEntry {
   daily: boolean;
 }
 
+interface ProjectDayBucket {
+  label: string;
+  tip: string;
+  rows: { name: string; count: number; isNone: boolean }[];
+}
+
 const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const WEEKDAYS = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"];
 const NO_PROJECT = "sem projeto";
@@ -40,6 +46,25 @@ function startOfWeek(d: Date): Date {
 
 function ddmm(d: Date): string {
   return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+// As últimas 30 datas aparecem inclusive quando não houve conclusão, para tornar os dias
+// sem entregas visíveis. Cada fatia conserva a cor do projeto em todos os dias.
+function doneByDayProject(entries: DoneEntry[], today: Date): ProjectDayBucket[] {
+  const counts = new Map<string, Map<string, number>>();
+  for (const entry of entries) {
+    const byProject = counts.get(entry.day) ?? new Map<string, number>();
+    const project = entry.project ?? "";
+    byProject.set(project, (byProject.get(project) ?? 0) + 1);
+    counts.set(entry.day, byProject);
+  }
+  return Array.from({ length: 30 }, (_, i) => {
+    const date = addDays(today, i - 29);
+    const rows = [...(counts.get(dayKey(date)) ?? new Map<string, number>()).entries()]
+      .map(([name, count]) => ({ name: name || NO_PROJECT, count, isNone: !name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return { label: ddmm(date), tip: `${WEEKDAYS[(date.getDay() + 6) % 7]}, ${ddmm(date)}`, rows };
+  });
 }
 
 interface Bucket {
@@ -189,6 +214,7 @@ export default function Stats({ onBack }: { onBack: () => void }) {
       streak,
       byAgent: done.filter((e) => e.agent).length,
       timeline: timeline(done, snapshots, today, granularity),
+      doneByDayProject: doneByDayProject(done, today),
       trackedSince: snapshots[0]?.date ?? null,
       byWeekday,
       doneByProject: groupCount(done.map((e) => e.project)),
@@ -267,6 +293,14 @@ export default function Stats({ onBack }: { onBack: () => void }) {
                     inteiro.
                   </p>
                 )}
+              </section>
+
+              <section className="panel chart-panel">
+                <div className="panel-head">
+                  <h2>Concluídas por dia e projeto</h2>
+                  <span className="hint">últimos 30 dias</span>
+                </div>
+                <ProjectDayChart buckets={data.doneByDayProject} />
               </section>
 
               <section className="panel chart-panel">
@@ -413,6 +447,36 @@ function StackedChart({ buckets, visible, labelEvery }: { buckets: TimeBucket[];
                   <span className={`swatch ${s.key}`} />
                   {s.label}
                   <strong>{shownValue(b, s.key)}</strong>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+    </ChartFrame>
+  );
+}
+
+function ProjectDayChart({ buckets }: { buckets: ProjectDayBucket[] }) {
+  const totals = buckets.map((b) => b.rows.reduce((sum, row) => sum + row.count, 0));
+  const { top, ticks } = niceScale(Math.max(0, ...totals));
+  return (
+    <ChartFrame top={top} ticks={ticks} labels={buckets.map((b) => b.label)} labelEvery={5}>
+      {buckets.map((b, i) => (
+        <div key={i} className="bar-slot" tabIndex={0} aria-label={`${b.tip}: ${totals[i]} concluídas`}>
+          <div className="stack" style={{ height: `${(totals[i] / top) * 100}%` }}>
+            {b.rows.map((row) => (
+              <div key={row.name} className="seg project" style={{ flexGrow: row.count, background: row.isNone ? "var(--idle)" : projectColor(row.name) }} />
+            ))}
+          </div>
+          {b.rows.length > 0 && (
+            <div className={`bar-tip ${tipSide(i, buckets.length)}`} role="tooltip">
+              <span>{b.tip}</span>
+              {[...b.rows].reverse().map((row) => (
+                <div key={row.name} className="tip-row">
+                  <span className="swatch" style={{ background: row.isNone ? "var(--idle)" : projectColor(row.name) }} />
+                  {row.name}
+                  <strong>{row.count}</strong>
                 </div>
               ))}
             </div>
