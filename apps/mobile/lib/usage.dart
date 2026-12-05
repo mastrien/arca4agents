@@ -107,6 +107,11 @@ List<_Series> _buildSeries(List<UsageSample> samples, DateTime now) {
   return out;
 }
 
+/// Se a janela está oculta, pelo agente inteiro (`codex`) ou por ela (`antigravity|gemini:weekly`).
+/// Mesma regra de `usage::is_hidden` no núcleo.
+bool isUsageHidden(List<String> hidden, String agent, String windowKey) =>
+    hidden.any((k) => k == agent || k == '$agent|$windowKey');
+
 // Valor em `t`: o último ponto em ou antes dele; null antes da primeira leitura.
 double? _valueAt(List<_Point> points, DateTime t) {
   double? found;
@@ -130,6 +135,54 @@ class _UsagePanelState extends State<UsagePanel> {
   late final Future<List<UsageSample>> _load = widget.store.usageSamples(30);
   final DateTime _now = DateTime.now();
   _Range _range = _Range.week;
+  List<String> _hidden = const [];
+  bool _choosing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.usageHidden().then((h) {
+      if (mounted) setState(() => _hidden = h);
+    }).catchError((_) {});
+  }
+
+  void _toggle(String key) {
+    final next = _hidden.contains(key) ? _hidden.where((k) => k != key).toList() : [..._hidden, key];
+    setState(() => _hidden = next);
+    widget.store.setUsageHidden(next).then((saved) {
+      if (mounted) setState(() => _hidden = saved);
+    }).catchError((_) {});
+  }
+
+  Widget _chooser(BuildContext context, List<_Series> series) {
+    final c = context.arca;
+    final agents = <String, List<_Series>>{};
+    for (final s in series) {
+      agents.putIfAbsent(s.agent, () => []).add(s);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SizedBox(height: 10),
+      Text('Desmarque o que não quer ver neste aparelho.', style: TextStyle(fontSize: 12, color: c.muted)),
+      for (final MapEntry(key: agent, value: list) in agents.entries) ...[
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          controlAffinity: ListTileControlAffinity.leading,
+          title: Text(_agentNames[agent] ?? agent, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          value: !_hidden.contains(agent),
+          onChanged: (_) => _toggle(agent),
+        ),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final s in list)
+            FilterChip(
+              label: Text(_windowLabel(s.latest.windowKey, s.latest.windowMinutes)),
+              selected: !isUsageHidden(_hidden, s.agent, s.latest.windowKey),
+              onSelected: _hidden.contains(agent) ? null : (_) => _toggle('${s.agent}|${s.latest.windowKey}'),
+            ),
+        ]),
+      ],
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -157,12 +210,32 @@ class _UsagePanelState extends State<UsagePanel> {
             ]);
           }
           final series = _buildSeries(snap.data!, _now);
+          final visible = series.where((s) => !isUsageHidden(_hidden, s.agent, s.latest.windowKey)).toList();
+          final hiddenCount = series.length - visible.length;
           final from = _now.subtract(Duration(hours: _rangeHours[_range]!));
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             ...header,
+            if (series.isNotEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                  onPressed: () => setState(() => _choosing = !_choosing),
+                  icon: Icon(_choosing ? Icons.check : Icons.visibility_outlined, size: 16),
+                  label: Text(_choosing
+                      ? 'Pronto'
+                      : hiddenCount > 0
+                          ? 'Escolher cotas · $hiddenCount oculta${hiddenCount > 1 ? 's' : ''}'
+                          : 'Escolher cotas'),
+                ),
+              ),
+            // Material próprio: o fundo do Panel esconderia o toque das linhas.
+            if (_choosing) Material(type: MaterialType.transparency, child: _chooser(context, series)),
             const SizedBox(height: 10),
             if (series.isEmpty)
               Text('Nenhuma leitura ainda. Elas chegam do PC na sincronização.', style: TextStyle(color: c.muted))
+            else if (visible.isEmpty)
+              Text('Todas as cotas estão ocultas.', style: TextStyle(color: c.muted))
             else ...[
               SegmentedButton<_Range>(
                 showSelectedIcon: false,
@@ -175,7 +248,7 @@ class _UsagePanelState extends State<UsagePanel> {
                 selected: {_range},
                 onSelectionChanged: (s) => setState(() => _range = s.first),
               ),
-              for (final s in series) ...[
+              for (final s in visible) ...[
                 const SizedBox(height: 12),
                 _UsageCard(series: s, from: from, now: _now, range: _range),
               ],

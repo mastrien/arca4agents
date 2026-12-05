@@ -304,6 +304,34 @@ pub fn latest(db: &Database) -> Result<Vec<UsageSample>> {
   Ok(rows)
 }
 
+// ---------- Cotas ocultas nos gráficos ----------
+
+/// Chave em `app_meta` com as cotas que os gráficos deste aparelho não mostram (JSON: lista de
+/// texto). Não entra na sincronização: cada aparelho escolhe as suas.
+pub const META_HIDDEN: &str = "usage_hidden";
+
+/// Cotas ocultas. Cada item é um agente inteiro (`codex`: some também as janelas que aparecerem
+/// depois) ou uma janela dele (`antigravity|gemini:weekly`).
+pub fn hidden(db: &Database) -> Result<Vec<String>> {
+  Ok(db.get_meta(META_HIDDEN)?
+    .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+    .unwrap_or_default())
+}
+
+/// Grava as cotas ocultas, sem vazios nem repetidas.
+pub fn set_hidden(db: &Database, keys: &[String]) -> Result<Vec<String>> {
+  let mut keys: Vec<String> = keys.iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect();
+  keys.sort();
+  keys.dedup();
+  db.set_meta(META_HIDDEN, &serde_json::to_string(&keys)?)?;
+  Ok(keys)
+}
+
+/// Se a janela `window_key` do `agent` está oculta (por ela mesma ou pelo agente inteiro).
+pub fn is_hidden(hidden: &[String], agent: &str, window_key: &str) -> bool {
+  hidden.iter().any(|k| k == agent || k.split_once('|') == Some((agent, window_key)))
+}
+
 /// Nome curto de uma janela pelo tamanho: `5h`, `7d`, `30d`; sem tamanho, a própria chave.
 pub fn window_label(window_key: &str, window_minutes: Option<i64>) -> String {
   let base = match window_minutes {
@@ -554,6 +582,28 @@ mod tests {
     assert_eq!(error, "o agy recusou o pedido (ERROR): faça login");
     let error = check_agy_output("Gemini Models	Weekly Limit Remaining	10%").unwrap_err().to_string();
     assert!(error.contains("não devolveu JSON"), "{error}");
+  }
+
+  #[test]
+  fn hidden_quotas_by_agent_or_window() {
+    let db = Database::open_in_memory().unwrap();
+    assert!(hidden(&db).unwrap().is_empty());
+    let saved = set_hidden(&db, &["codex".into(), " antigravity|gemini:weekly ".into(), "codex".into(), "".into()]).unwrap();
+    assert_eq!(saved, ["antigravity|gemini:weekly", "codex"]);
+    let list = hidden(&db).unwrap();
+    assert_eq!(list, saved);
+    assert!(is_hidden(&list, CODEX, "primary"));
+    assert!(is_hidden(&list, CODEX, "x:secondary"), "o agente inteiro inclui janelas novas");
+    assert!(is_hidden(&list, ANTIGRAVITY, "gemini:weekly"));
+    assert!(!is_hidden(&list, ANTIGRAVITY, "gemini:5h"));
+    assert!(!is_hidden(&list, CLAUDE_CODE, "five_hour"));
+    // `|` dentro da chave não confunde agente com janela.
+    assert!(!is_hidden(&["antigravity|gemini".into()], ANTIGRAVITY, "gemini:weekly"));
+    // Valor corrompido no banco: nada oculto, em vez de erro.
+    db.set_meta(META_HIDDEN, "não é json").unwrap();
+    assert!(hidden(&db).unwrap().is_empty());
+    set_hidden(&db, &[]).unwrap();
+    assert!(hidden(&db).unwrap().is_empty());
   }
 
   #[test]

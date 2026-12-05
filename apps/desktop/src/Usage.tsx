@@ -113,12 +113,26 @@ function valueAt(points: Point[], t: number): number | null {
   return found;
 }
 
+// ---------- Cotas ocultas ----------
+
+// Cada item oculta um agente inteiro (`codex`) ou uma janela dele (`antigravity|gemini:weekly`).
+// Mesma regra de `usage::is_hidden` no núcleo.
+function isHidden(hidden: string[], agent: string, windowKey: string): boolean {
+  return hidden.some((k) => k === agent || k === `${agent}|${windowKey}`);
+}
+
+function toggle(list: string[], key: string): string[] {
+  return list.includes(key) ? list.filter((k) => k !== key) : [...list, key];
+}
+
 // ---------- Componente ----------
 
 export default function Usage() {
   const [samples, setSamples] = useState<UsageSample[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [readErrors, setReadErrors] = useState<string[]>([]);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [choosing, setChoosing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [range, setRange] = useState<Range>("week");
   const [now, setNow] = useState(Date.now());
@@ -133,13 +147,19 @@ export default function Usage() {
       .catch((e) => setError(String(e)));
 
   // Codex e Antigravity são lidos pelo app; o Claude Code manda a cota pela statusline.
-  const refreshAgents = () => {
-    setRefreshing(true);
+  // Um agente oculto por inteiro não é lido (nem mostra erro de leitura).
+  const refreshAgents = (hiddenNow: string[] = hidden) => {
+    const sources = (
+      [
+        ["codex", "Codex", api.refreshCodexUsage],
+        ["antigravity", "Antigravity", api.refreshAntigravityUsage],
+      ] as [string, string, () => Promise<void>][]
+    )
+      .filter(([agent]) => !hiddenNow.includes(agent))
+      .map(([, name, read]) => [name, read] as [string, () => Promise<void>]);
     setReadErrors([]);
-    const sources: [string, () => Promise<void>][] = [
-      ["Codex", api.refreshCodexUsage],
-      ["Antigravity", api.refreshAntigravityUsage],
-    ];
+    if (sources.length === 0) return;
+    setRefreshing(true);
     Promise.allSettled(sources.map(([, read]) => read())).then((results) => {
       setReadErrors(results.flatMap((r, i) => (r.status === "rejected" ? [`${sources[i][0]}: ${String(r.reason)}`] : [])));
       setRefreshing(false);
@@ -149,11 +169,34 @@ export default function Usage() {
 
   useEffect(() => {
     load();
-    refreshAgents();
+    api
+      .usageHidden()
+      .catch(() => [] as string[])
+      .then((h) => {
+        setHidden(h);
+        refreshAgents(h);
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const series = useMemo(() => (samples ? buildSeries(samples, now) : []), [samples, now]);
+  const visible = series.filter((s) => !isHidden(hidden, s.agent, s.latest.window_key));
+  const hiddenCount = series.length - visible.length;
+  // Agentes na ordem dos cards, cada um com as suas janelas.
+  const agents = useMemo(() => {
+    const map = new Map<string, Series[]>();
+    for (const s of series) map.set(s.agent, [...(map.get(s.agent) ?? []), s]);
+    return [...map.entries()];
+  }, [series]);
+
+  const saveHidden = (next: string[]) => {
+    setHidden(next);
+    api
+      .setUsageHidden(next)
+      .then(setHidden)
+      .catch((e) => setError(String(e)));
+  };
+
   const hours = RANGES.find((r) => r.key === range)!.hours;
   const from = now - hours * 3600 * 1000;
 
@@ -169,10 +212,43 @@ export default function Usage() {
             </button>
           ))}
         </div>
-        <button className="small" onClick={refreshAgents} disabled={refreshing} title="Lê a cota do Codex e do Antigravity">
+        <button className="small" onClick={() => refreshAgents()} disabled={refreshing} title="Lê a cota do Codex e do Antigravity">
           {refreshing ? "Lendo…" : "Ler agora"}
         </button>
+        {series.length > 0 && (
+          <button className={choosing ? "small active" : "small"} onClick={() => setChoosing(!choosing)} aria-expanded={choosing}>
+            {choosing ? "Pronto" : hiddenCount > 0 ? `Escolher cotas · ${hiddenCount} oculta${hiddenCount > 1 ? "s" : ""}` : "Escolher cotas"}
+          </button>
+        )}
       </div>
+
+      {choosing && (
+        <div className="usage-choose" role="group" aria-label="Cotas visíveis nos gráficos">
+          <p className="muted small">Desmarque o que não quer ver. Um agente desmarcado inteiro também deixa de ser lido pelo app.</p>
+          {agents.map(([agent, list]) => {
+            const agentHidden = hidden.includes(agent);
+            return (
+              <div key={agent} className="usage-choose-agent">
+                <label className="usage-choose-name">
+                  <input type="checkbox" checked={!agentHidden} onChange={() => saveHidden(toggle(hidden, agent))} />
+                  {AGENT_NAMES[agent] ?? agent}
+                </label>
+                {list.map((s) => (
+                  <label key={s.id} className={agentHidden ? "muted" : ""}>
+                    <input
+                      type="checkbox"
+                      disabled={agentHidden}
+                      checked={!isHidden(hidden, s.agent, s.latest.window_key)}
+                      onChange={() => saveHidden(toggle(hidden, `${s.agent}|${s.latest.window_key}`))}
+                    />
+                    {windowLabel(s.latest.window_key, s.latest.window_minutes)}
+                  </label>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {error && <div className="error">{error}</div>}
       {samples && series.length === 0 && (
@@ -181,9 +257,10 @@ export default function Usage() {
         </p>
       )}
 
-      {series.length > 0 && (
+      {series.length > 0 && visible.length === 0 && !choosing && <p className="muted">Todas as cotas estão ocultas. Use “Escolher cotas” para mostrar de novo.</p>}
+      {visible.length > 0 && (
         <div className="usage-grid">
-          {series.map((s) => (
+          {visible.map((s) => (
             <UsageCard key={s.id} series={s} from={from} now={now} range={range} />
           ))}
         </div>

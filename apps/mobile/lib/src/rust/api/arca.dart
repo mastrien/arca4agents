@@ -72,6 +72,13 @@ Future<String> statusSnapshots() =>
 Future<String> usageSamples({required PlatformInt64 days}) =>
     RustLib.instance.api.crateApiArcaUsageSamples(days: days);
 
+/// Cotas que os gráficos deste aparelho não mostram (`[String]`: agente ou `agente|janela`).
+Future<String> usageHidden() => RustLib.instance.api.crateApiArcaUsageHidden();
+
+/// Grava as cotas ocultas (`keys`: lista JSON) e devolve a lista normalizada.
+Future<String> setUsageHidden({required String keys}) =>
+    RustLib.instance.api.crateApiArcaSetUsageHidden(keys: keys);
+
 Future<PlatformInt64> addProject({
   required String name,
   required String policy,

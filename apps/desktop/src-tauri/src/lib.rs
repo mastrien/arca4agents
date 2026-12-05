@@ -234,13 +234,30 @@ async fn refresh_antigravity_usage(state: State<'_, AppState>) -> CmdResult<()> 
   state.with_db(|db| usage::record(db, usage::ANTIGRAVITY, &readings, arca_core::dates::now()).map(|_| ()))
 }
 
+/// Cotas que os gráficos deste aparelho não mostram (agente inteiro ou `agente|janela`).
+#[tauri::command]
+fn usage_hidden(state: State<AppState>) -> CmdResult<Vec<String>> {
+  state.with_db(usage::hidden)
+}
+
+#[tauri::command]
+fn set_usage_hidden(state: State<AppState>, keys: Vec<String>) -> CmdResult<Vec<String>> {
+  state.with_db(|db| usage::set_hidden(db, &keys))
+}
+
 /// Enquanto o app está aberto, lê a cota do Codex e do Antigravity de tempos em tempos, com
-/// conexão própria. Sem o agente instalado, as tentativas só falham em silêncio.
+/// conexão própria. Sem o agente instalado, as tentativas só falham em silêncio; um agente
+/// oculto por inteiro nos gráficos não é lido.
 fn spawn_usage_poller(db_path: PathBuf) {
   std::thread::spawn(move || loop {
     if let Ok(db) = Database::init(&db_path) {
-      let _ = usage::collect_codex(&db);
-      let _ = usage::collect_antigravity(&db);
+      let hidden = usage::hidden(&db).unwrap_or_default();
+      if !hidden.iter().any(|k| k == usage::CODEX) {
+        let _ = usage::collect_codex(&db);
+      }
+      if !hidden.iter().any(|k| k == usage::ANTIGRAVITY) {
+        let _ = usage::collect_antigravity(&db);
+      }
     }
     std::thread::sleep(USAGE_POLL_INTERVAL);
   });
@@ -378,7 +395,7 @@ pub fn run() {
     .manage(state)
     .invoke_handler(tauri::generate_handler![
       board, add_task, edit_task, move_task, delete_task, approve_suggestion, reject_suggestion, history,
-      status_snapshots, usage_samples, refresh_codex_usage, refresh_antigravity_usage,
+      status_snapshots, usage_samples, refresh_codex_usage, refresh_antigravity_usage, usage_hidden, set_usage_hidden,
       add_project, edit_project, delete_project, link_folder, unlink_folder,
       sync_status, set_sync_enabled, pairing, rotate_token,
       dates_overview, add_birthday, edit_birthday, delete_birthday,

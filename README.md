@@ -171,6 +171,10 @@ página de gráficos do desktop.
   janelas de cada grupo de modelos (`gemini`, `claude-gpt`; 5h e semanal). O app desktop lê
   junto com o Codex, a cada 15 min e no botão "Ler agora".
 
+Nos gráficos (desktop e celular), "Escolher cotas" oculta um agente inteiro ou só algumas
+janelas dele, para quem não usa algum provedor. A escolha vale para o aparelho (fica em
+`app_meta`, sem sincronizar), e um agente oculto por inteiro também deixa de ser lido pelo app.
+
 Uma leitura igual à anterior só é gravada depois de 30 min, e as leituras com mais de 180 dias
 são apagadas. `arca usage` mostra a última leitura de cada janela.
 

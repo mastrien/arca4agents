@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1511227919;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2140750766;
 
 // Section: executor
 
@@ -856,6 +856,41 @@ fn wire__crate__api__arca__set_device_name_impl(
         },
     )
 }
+fn wire__crate__api__arca__set_usage_hidden_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_usage_hidden",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_keys = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::arca::set_usage_hidden(api_keys)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__arca__status_snapshots_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -952,6 +987,40 @@ fn wire__crate__api__arca__unpair_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
                         let output_ok = crate::api::arca::unpair(api_device)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__arca__usage_hidden_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "usage_hidden",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::arca::usage_hidden()?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )
@@ -1112,10 +1181,12 @@ fn pde_ffi_dispatcher_primary_impl(
         21 => wire__crate__api__arca__peers_impl(port, ptr, rust_vec_len, data_len),
         22 => wire__crate__api__arca__reject_suggestion_impl(port, ptr, rust_vec_len, data_len),
         23 => wire__crate__api__arca__set_device_name_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__arca__status_snapshots_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__arca__sync_now_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__arca__unpair_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__arca__usage_samples_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__arca__set_usage_hidden_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__arca__status_snapshots_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__arca__sync_now_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__arca__unpair_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__arca__usage_hidden_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__arca__usage_samples_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
