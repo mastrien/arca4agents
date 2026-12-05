@@ -223,6 +223,7 @@ fn project_json(project: &Project) -> Value {
     "cart": project.cart,
     "done": project.done,
     "active_window_minutes": project.active_window,
+    "muted": project.muted,
   })
 }
 

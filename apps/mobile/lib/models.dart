@@ -81,6 +81,8 @@ class ProjectView {
   final String name;
   final String policy; // NONE, OWN, ALL
   final int shelf, cart, done;
+  /// Silenciado: fora dos seletores e filtros, mas segue no histórico e nas estatísticas.
+  final bool muted;
 
   ProjectView.fromJson(Map<String, dynamic> j)
       : id = j['id'],
@@ -88,8 +90,13 @@ class ProjectView {
         policy = j['policy'],
         shelf = j['shelf'],
         cart = j['cart'],
-        done = j['done'];
+        done = j['done'],
+        muted = j['muted'] ?? false;
 }
+
+/// Projetos que aparecem para escolher: os não silenciados, mais `keep` (o já escolhido).
+List<ProjectView> selectableProjects(List<ProjectView> projects, [String? keep]) =>
+    projects.where((p) => !p.muted || (keep != null && keep.isNotEmpty && p.name == keep)).toList();
 
 class UpcomingItemView {
   final int id;

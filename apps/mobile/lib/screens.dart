@@ -364,7 +364,7 @@ class _ProjectFilter extends StatelessWidget {
       onSelected: (value) => store.setProject(value.isEmpty ? null : value),
       itemBuilder: (_) => [
         CheckedPopupMenuItem(value: '', checked: store.project == null, child: const Text('Todos os projetos')),
-        for (final p in board.projects)
+        for (final p in selectableProjects(board.projects, store.project))
           CheckedPopupMenuItem(
             value: p.name,
             checked: store.project == p.name,
@@ -737,7 +737,7 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 8, children: [
               _Choice(label: 'Nenhum', selected: project == null, onTap: () => setState(() => project = null)),
-              for (final p in projects) _Choice(label: p.name, leading: ProjectDot(p.name), selected: project == p.name, onTap: () => setState(() => project = p.name)),
+              for (final p in selectableProjects(projects, project)) _Choice(label: p.name, leading: ProjectDot(p.name), selected: project == p.name, onTap: () => setState(() => project = p.name)),
             ]),
             const SizedBox(height: 10),
             SwitchListTile(
@@ -1320,17 +1320,20 @@ void openProjects(BuildContext context, ArcaStore store) {
                   child: projects.isEmpty
                       ? Center(child: Text('Nenhum projeto. As pastas vinculadas ficam no PC.', style: TextStyle(color: c.muted)))
                       : ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 96), children: [
-                          for (final p in projects)
+                          for (final p in [...projects.where((p) => !p.muted), ...projects.where((p) => p.muted)])
                             Padding(
                               padding: const EdgeInsets.only(bottom: 10),
                               child: Panel(
                                 padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
                                 child: Row(children: [
-                                  ProjectDot(p.name, size: 10),
+                                  Opacity(opacity: p.muted ? 0.45 : 1, child: ProjectDot(p.name, size: 10)),
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                      Text(p.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+                                      Text.rich(TextSpan(children: [
+                                        TextSpan(text: p.name),
+                                        if (p.muted) TextSpan(text: '  silenciado', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: c.muted)),
+                                      ]), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: p.muted ? c.muted : null)),
                                       const SizedBox(height: 2),
                                       Text('estante ${p.shelf} · carrinho ${p.cart} · feitas ${p.done}', style: TextStyle(fontSize: 13, color: c.muted)),
                                       Text(_policies[p.policy] ?? p.policy, style: TextStyle(fontSize: 13, color: c.muted)),
@@ -1338,10 +1341,18 @@ void openProjects(BuildContext context, ArcaStore store) {
                                   ),
                                   PopupMenuButton<String>(
                                     tooltip: 'Opções',
-                                    onSelected: (v) => v == 'delete' ? store.deleteProject(p.id) : store.setPolicy(p.id, v),
+                                    onSelected: (v) => switch (v) {
+                                      'delete' => store.deleteProject(p.id),
+                                      'mute' => store.setMuted(p.id, !p.muted),
+                                      _ => store.setPolicy(p.id, v),
+                                    },
                                     itemBuilder: (_) => [
                                       for (final e in _policies.entries) CheckedPopupMenuItem(value: e.key, checked: p.policy == e.key, child: Text(e.value)),
                                       const PopupMenuDivider(),
+                                      PopupMenuItem(
+                                        value: 'mute',
+                                        child: Text(p.muted ? 'Reativar (volta aos seletores)' : 'Silenciar (some dos seletores)'),
+                                      ),
                                       const PopupMenuItem(value: 'delete', child: Text('Apagar (as tarefas ficam)')),
                                     ],
                                   ),
@@ -2244,7 +2255,7 @@ Future<void> showTrackedDateSheet(BuildContext context, ArcaStore store, {Upcomi
                       selected: selectedProject.isEmpty,
                       onTap: () => setSheetState(() => selectedProject = ''),
                     ),
-                    for (final p in projects)
+                    for (final p in selectableProjects(projects, selectedProject))
                       _SmallChip(
                         label: p.name,
                         selected: selectedProject == p.name,

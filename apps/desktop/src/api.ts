@@ -55,6 +55,13 @@ export interface ProjectView {
   shelf: number;
   cart: number;
   done: number;
+  /** Silenciado: fora dos seletores e filtros, mas segue no histórico e nas estatísticas. */
+  muted: boolean;
+}
+
+/** Projetos que aparecem para escolher: os não silenciados, mais `keep` (o já escolhido). */
+export function selectableProjects(projects: ProjectView[], keep?: string | null): ProjectView[] {
+  return projects.filter((p) => !p.muted || (!!keep && p.name === keep));
 }
 
 export type UpcomingKind = "event" | "task" | "birthday";
@@ -199,6 +206,7 @@ export interface ProjectChanges {
   name?: string;
   policy?: Policy;
   active_window?: number;
+  muted?: boolean;
 }
 
 export const api = {

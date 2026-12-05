@@ -1012,6 +1012,17 @@ input[type="checkbox"] {
   border-top: 1px solid var(--line-soft);
 }
 
+.project.is-muted > .row > input.grow,
+.project.is-muted > .row > .project-dot {
+  opacity: 0.55;
+}
+
+.projects-muted-title {
+  margin: 18px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .folders {
   display: flex;
   flex-wrap: wrap;

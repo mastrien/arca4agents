@@ -99,6 +99,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
   Future<bool> reject(int id) => run(() => arca.rejectSuggestion(id: id));
   Future<bool> addProject(String name, String policy) => run(() => arca.addProject(name: name, policy: policy));
   Future<bool> setPolicy(int id, String policy) => run(() => arca.editProject(id: id, changes: jsonEncode({'policy': policy})));
+  Future<bool> setMuted(int id, bool muted) => run(() => arca.editProject(id: id, changes: jsonEncode({'muted': muted})));
   Future<bool> deleteProject(int id) => run(() => arca.deleteProject(id: id));
 
   Future<bool> addBirthday({
