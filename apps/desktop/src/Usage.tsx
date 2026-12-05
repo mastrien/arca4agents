@@ -1,4 +1,4 @@
-// Cota de uso dos agentes: um card por janela de limite (Claude Code 5h/7d, Codex ...), com o
+// Cota de uso dos agentes: um card por janela de limite (Claude Code 5h/7d, Codex, Antigravity ...), com o
 // valor atual, quando zera e a linha em degraus ao longo do tempo. Uma série por gráfico, então
 // sem legenda: o título do card diz o que é.
 import { useEffect, useMemo, useState } from "react";
@@ -12,7 +12,7 @@ const RANGES: { key: Range; label: string; hours: number }[] = [
   { key: "month", label: "30 dias", hours: 24 * 30 },
 ];
 
-const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
+const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 const WEEKDAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 const HIGH = 80; // a partir daqui o card avisa que está perto do limite
 
@@ -98,7 +98,9 @@ function buildSeries(samples: UsageSample[], now: number): Series[] {
       points,
     });
   }
-  return out.sort((a, b) => a.agent.localeCompare(b.agent) || a.windowMinutes - b.windowMinutes);
+  // Agente, depois o grupo da chave (`gemini:weekly`, `x:primary`), depois o tamanho da janela.
+  const group = (s: Series) => (s.latest.window_key.includes(":") ? s.latest.window_key.split(":")[0] : "");
+  return out.sort((a, b) => a.agent.localeCompare(b.agent) || group(a).localeCompare(group(b)) || a.windowMinutes - b.windowMinutes);
 }
 
 // Valor em `t`: o último ponto em ou antes dele; null antes da primeira leitura.
@@ -116,7 +118,7 @@ function valueAt(points: Point[], t: number): number | null {
 export default function Usage() {
   const [samples, setSamples] = useState<UsageSample[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [codexError, setCodexError] = useState<string | null>(null);
+  const [readErrors, setReadErrors] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [range, setRange] = useState<Range>("week");
   const [now, setNow] = useState(Date.now());
@@ -130,21 +132,24 @@ export default function Usage() {
       })
       .catch((e) => setError(String(e)));
 
-  const refreshCodex = () => {
+  // Codex e Antigravity são lidos pelo app; o Claude Code manda a cota pela statusline.
+  const refreshAgents = () => {
     setRefreshing(true);
-    setCodexError(null);
-    api
-      .refreshCodexUsage()
-      .catch((e) => setCodexError(String(e)))
-      .finally(() => {
-        setRefreshing(false);
-        load();
-      });
+    setReadErrors([]);
+    const sources: [string, () => Promise<void>][] = [
+      ["Codex", api.refreshCodexUsage],
+      ["Antigravity", api.refreshAntigravityUsage],
+    ];
+    Promise.allSettled(sources.map(([, read]) => read())).then((results) => {
+      setReadErrors(results.flatMap((r, i) => (r.status === "rejected" ? [`${sources[i][0]}: ${String(r.reason)}`] : [])));
+      setRefreshing(false);
+      load();
+    });
   };
 
   useEffect(() => {
     load();
-    refreshCodex();
+    refreshAgents();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -164,15 +169,15 @@ export default function Usage() {
             </button>
           ))}
         </div>
-        <button className="small" onClick={refreshCodex} disabled={refreshing}>
-          {refreshing ? "Lendo o Codex…" : "Ler o Codex agora"}
+        <button className="small" onClick={refreshAgents} disabled={refreshing} title="Lê a cota do Codex e do Antigravity">
+          {refreshing ? "Lendo…" : "Ler agora"}
         </button>
       </div>
 
       {error && <div className="error">{error}</div>}
       {samples && series.length === 0 && (
         <p className="muted">
-          Nenhuma leitura ainda. O Claude Code manda a cota pela statusline (<code>arca usage statusline</code>); o Codex é lido pelo app a cada 15 min.
+          Nenhuma leitura ainda. O Claude Code manda a cota pela statusline (<code>arca usage statusline</code>); o Codex e o Antigravity (<code>agy usage</code>) são lidos pelo app a cada 15 min.
         </p>
       )}
 
@@ -183,7 +188,11 @@ export default function Usage() {
           ))}
         </div>
       )}
-      {codexError && <p className="muted small chart-note">Codex: {codexError}</p>}
+      {readErrors.map((e) => (
+        <p key={e} className="muted small chart-note">
+          {e}
+        </p>
+      ))}
     </section>
   );
 }

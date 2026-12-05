@@ -166,8 +166,10 @@ página de gráficos do desktop.
 
 - **Codex**: `arca usage codex` sobe o `codex app-server` e chama `account/rateLimits/read`.
   Enquanto está aberto, o app desktop faz essa leitura a cada 15 min. Na página de gráficos, o
-  botão "Ler o Codex agora" faz uma leitura na hora.
-- **Antigravity**: ainda não há fonte de cota.
+  botão "Ler agora" faz uma leitura na hora.
+- **Antigravity**: `arca usage antigravity` roda o CLI oficial (`agy usage --json`) e grava as
+  janelas de cada grupo de modelos (`gemini`, `claude-gpt`; 5h e semanal). O app desktop lê
+  junto com o Codex, a cada 15 min e no botão "Ler agora".
 
 Uma leitura igual à anterior só é gravada depois de 30 min, e as leituras com mais de 180 dias
 são apagadas. `arca usage` mostra a última leitura de cada janela.

@@ -1,5 +1,5 @@
-//! Cota de uso dos agentes: leitura das fontes (statusline do Claude Code, app-server do Codex),
-//! gravação das leituras e consulta para os gráficos.
+//! Cota de uso dos agentes: leitura das fontes (statusline do Claude Code, app-server do Codex,
+//! `agy usage` do Antigravity), gravação das leituras e consulta para os gráficos.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -17,6 +17,7 @@ use crate::persistence::Database;
 
 pub const CLAUDE_CODE: &str = "claude-code";
 pub const CODEX: &str = "codex";
+pub const ANTIGRAVITY: &str = "antigravity";
 
 /// Uma leitura que repete a anterior só é gravada depois deste intervalo, para o gráfico saber
 /// que o valor continuou o mesmo (e não que a fonte parou de mandar).
@@ -25,6 +26,8 @@ const REPEAT_AFTER_MINUTES: i64 = 30;
 const KEEP_DAYS: i64 = 180;
 /// Tempo máximo esperando o `codex app-server` responder.
 const CODEX_TIMEOUT: Duration = Duration::from_secs(30);
+/// Tempo máximo esperando o `agy usage` (leva ~4 s, porque consulta a conta).
+const ANTIGRAVITY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Leitura de uma janela de limite, ainda não gravada.
 #[derive(Debug, Clone, PartialEq)]
@@ -109,6 +112,61 @@ pub fn parse_codex_rate_limits(result: &Value) -> Vec<Reading> {
       });
     }
   }
+  readings
+}
+
+fn antigravity_window_minutes(window: &str) -> Option<i64> {
+  match window {
+    "weekly" => Some(7 * 24 * 60),
+    "daily" => Some(24 * 60),
+    w => {
+      let (n, unit) = w.split_at(w.find(|c: char| !c.is_ascii_digit())?);
+      let n: i64 = n.parse().ok()?;
+      match unit {
+        "h" => Some(n * 60),
+        "d" => Some(n * 24 * 60),
+        "m" | "min" => Some(n),
+        _ => None,
+      }
+    }
+  }
+}
+
+/// Janelas do `agy usage --json` do Antigravity. Os modelos vêm em grupos (Gemini; Claude e GPT),
+/// cada um com baldes por janela (`{"id": "gemini-weekly", "window": "weekly",
+/// "remaining_fraction": 0.1, "reset_time": "..."}`). O grupo vira o prefixo da chave
+/// (`gemini:weekly`), e o que resta vira percentual usado. Balde cheio não tem virada: o
+/// `reset_time` dele anda junto com o relógio (agora + janela) ou vem em 1970, e gravá-lo faria
+/// cada leitura parecer nova.
+pub fn parse_antigravity_usage(output: &Value) -> Vec<Reading> {
+  let groups = ["/command/data/groups", "/data/groups", "/groups"].iter()
+    .find_map(|path| output.pointer(path).and_then(Value::as_array));
+  let Some(groups) = groups else { return Vec::new() };
+  let mut readings = Vec::new();
+  for group in groups {
+    let group_name = group.get("name").and_then(Value::as_str).unwrap_or_default();
+    for bucket in group.get("buckets").and_then(Value::as_array).into_iter().flatten() {
+      let Some(remaining) = bucket.get("remaining_fraction").and_then(Value::as_f64) else { continue };
+      let window = bucket.get("window").and_then(Value::as_str).unwrap_or_default();
+      let id = bucket.get("id").and_then(Value::as_str).unwrap_or_default();
+      // `gemini-weekly` → `gemini`; `3p-5h` → `3p` (modelos de terceiros: Claude e GPT).
+      let prefix = id.strip_suffix(window).and_then(|p| p.strip_suffix('-')).filter(|p| !p.is_empty());
+      let group_key = match prefix {
+        Some("3p") => "claude-gpt".to_string(),
+        Some(p) => p.to_string(),
+        None => group_name.split_whitespace().next().unwrap_or("modelos").to_lowercase(),
+      };
+      let window_key = if window.is_empty() { format!("{group_key}:{id}") } else { format!("{group_key}:{window}") };
+      readings.push(Reading {
+        window_key,
+        used_percent: ((1.0 - remaining) * 100.0).clamp(0.0, 100.0),
+        window_minutes: antigravity_window_minutes(window),
+        resets_at: bucket.get("reset_time").and_then(parse_instant)
+          .filter(|t| remaining < 1.0 && t.and_utc().timestamp() > 24 * 60 * 60),
+      });
+    }
+  }
+  readings.sort_by_key(|r| (r.window_key.split(':').next().unwrap_or_default().to_string(), r.window_minutes.unwrap_or(i64::MAX)));
   readings
 }
 
@@ -333,6 +391,63 @@ pub fn collect_codex(db: &Database) -> Result<Vec<Reading>> {
   Ok(readings)
 }
 
+/// Pergunta a cota ao Antigravity pelo CLI oficial (`agy usage --json`). Devolve o JSON da saída.
+pub fn fetch_antigravity() -> Result<Value> {
+  let mut command = agy_command();
+  command.args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+  let mut child = command.spawn().context("Não consegui rodar o `agy` (o CLI do Antigravity está no PATH?)")?;
+  let mut stdout = child.stdout.take().context("sem stdout do agy")?;
+  let (tx, rx) = mpsc::channel::<std::io::Result<String>>();
+  std::thread::spawn(move || {
+    let mut text = String::new();
+    let result = std::io::Read::read_to_string(&mut stdout, &mut text).map(|_| text);
+    let _ = tx.send(result);
+  });
+  let output = match rx.recv_timeout(ANTIGRAVITY_TIMEOUT) {
+    Ok(result) => result.context("não consegui ler a saída do agy")?,
+    Err(_) => {
+      let _ = child.kill();
+      let _ = child.wait();
+      bail!("o agy não respondeu a tempo");
+    }
+  };
+  let _ = child.wait();
+  check_agy_output(&output)
+}
+
+/// Saída do `agy usage --json` → JSON, se o pedido deu certo (`status` ausente ou `SUCCESS`).
+pub fn check_agy_output(output: &str) -> Result<Value> {
+  let value: Value = serde_json::from_str(output.trim()).context("o agy não devolveu JSON (versão antiga do CLI?)")?;
+  match value.get("status").and_then(Value::as_str) {
+    None | Some("SUCCESS") => Ok(value),
+    Some(status) => {
+      let detail = value.get("response").and_then(Value::as_str).unwrap_or_default().trim();
+      bail!("o agy recusou o pedido ({status}): {detail}")
+    }
+  }
+}
+
+/// Lê a cota do Antigravity e grava. Devolve as leituras.
+pub fn collect_antigravity(db: &Database) -> Result<Vec<Reading>> {
+  let readings = parse_antigravity_usage(&fetch_antigravity()?);
+  record(db, ANTIGRAVITY, &readings, dates::now())?;
+  Ok(readings)
+}
+
+#[cfg(windows)]
+fn agy_command() -> Command {
+  use std::os::windows::process::CommandExt;
+  const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+  let mut command = Command::new("agy");
+  command.creation_flags(CREATE_NO_WINDOW);
+  command
+}
+
+#[cfg(not(windows))]
+fn agy_command() -> Command {
+  Command::new("agy")
+}
+
 #[cfg(windows)]
 fn codex_command() -> Command {
   use std::os::windows::process::CommandExt;
@@ -391,6 +506,54 @@ mod tests {
     assert_eq!(window_label(&readings[0].window_key, readings[0].window_minutes), "5h extra");
     assert_eq!(readings[1].window_key, "primary");
     assert_eq!(window_label(&readings[1].window_key, readings[1].window_minutes), "30d");
+  }
+
+  #[test]
+  fn parses_antigravity_usage() {
+    // Saída real do `agy usage --json` (resumida).
+    let output = json!({
+      "status": "SUCCESS",
+      "command": {"name": "usage", "data": {"groups": [
+        {"name": "Gemini Models", "buckets": [
+          {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.10248761624097824, "reset_time": "2026-12-09T11:52:13Z"},
+          {"id": "gemini-5h", "window": "5h", "remaining_fraction": 1, "reset_time": "2026-12-05T05:55:08Z"}
+        ]},
+        {"name": "Claude and GPT models", "buckets": [
+          {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.4797686040401459, "reset_time": "2026-12-06T01:41:37Z"},
+          {"id": "3p-5h", "window": "5h", "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z"},
+          {"id": "broken", "window": "5h"}
+        ]},
+        {"name": "Hipotético", "buckets": [
+          {"id": "x-daily", "window": "daily", "remaining_fraction": 0.5, "reset_time": "1970-01-01T00:00:00Z"}
+        ]}
+      ]}}
+    });
+    let readings = parse_antigravity_usage(&output);
+    let keys: Vec<_> = readings.iter().map(|r| r.window_key.as_str()).collect();
+    assert_eq!(keys, ["claude-gpt:5h", "claude-gpt:weekly", "gemini:5h", "gemini:weekly", "x:daily"]);
+    let weekly = &readings[3];
+    assert_eq!(weekly.window_minutes, Some(7 * 24 * 60));
+    assert_eq!(weekly.used_percent.round(), 90.0);
+    assert!(weekly.resets_at.is_some());
+    assert_eq!(readings[0].used_percent, 0.0);
+    assert_eq!(readings[0].resets_at, None, "balde cheio (e virada em 1970)");
+    assert_eq!(readings[2].resets_at, None, "balde cheio: a virada anda com o relógio");
+    assert_eq!((readings[4].used_percent, readings[4].window_minutes), (50.0, Some(24 * 60)));
+    assert_eq!(readings[4].resets_at, None, "virada em 1970 num balde em uso = sem virada conhecida");
+    assert_eq!(window_label(&readings[1].window_key, readings[1].window_minutes), "7d claude-gpt");
+    assert_eq!(statusline_text(&readings[2..4]), "5h gemini 0% · 7d gemini 90%");
+    assert!(parse_antigravity_usage(&json!({"status": "SUCCESS", "response": "texto"})).is_empty());
+  }
+
+  #[test]
+  fn checks_agy_output() {
+    let ok = check_agy_output("{\"status\":\"SUCCESS\",\"command\":{\"data\":{\"groups\":[]}}}\n").unwrap();
+    assert!(ok.pointer("/command/data/groups").is_some());
+    assert!(check_agy_output("{\"command\":{}}").is_ok(), "sem status: aceita");
+    let error = check_agy_output("{\"status\":\"ERROR\",\"response\":\" faça login \"}").unwrap_err().to_string();
+    assert_eq!(error, "o agy recusou o pedido (ERROR): faça login");
+    let error = check_agy_output("Gemini Models	Weekly Limit Remaining	10%").unwrap_err().to_string();
+    assert!(error.contains("não devolveu JSON"), "{error}");
   }
 
   #[test]

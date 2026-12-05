@@ -1,5 +1,6 @@
 // Cota de uso dos agentes: a mesma seção do desktop (apps/desktop/src/Usage.tsx), em uma coluna.
-// As leituras são feitas no PC (statusline do Claude Code, app-server do Codex) e chegam pela
+// As leituras são feitas no PC (statusline do Claude Code, app-server do Codex, `agy usage` do
+// Antigravity) e chegam pela
 // sincronização. Um card por janela de limite: valor atual, quando zera e a linha em degraus.
 // No celular não há hover: tocar ou arrastar no gráfico mostra o valor naquele instante.
 import 'dart:math' as math;
@@ -14,7 +15,7 @@ import 'theme.dart';
 enum _Range { day, week, month }
 
 const _rangeHours = {_Range.day: 24, _Range.week: 24 * 7, _Range.month: 24 * 30};
-const _agentNames = {'claude-code': 'Claude Code', 'codex': 'Codex'};
+const _agentNames = {'claude-code': 'Claude Code', 'codex': 'Codex', 'antigravity': 'Antigravity'};
 const _weekdays = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
 const _high = 80.0; // a partir daqui o card avisa que está perto do limite
 
@@ -95,9 +96,13 @@ List<_Series> _buildSeries(List<UsageSample> samples, DateTime now) {
       points,
     ));
   }
+  // Agente, depois o grupo da chave (`gemini:weekly`, `x:primary`), depois o tamanho da janela.
+  String group(_Series s) => s.latest.windowKey.contains(':') ? s.latest.windowKey.split(':').first : '';
   out.sort((a, b) {
     final byAgent = a.agent.compareTo(b.agent);
-    return byAgent != 0 ? byAgent : a.windowMinutes.compareTo(b.windowMinutes);
+    if (byAgent != 0) return byAgent;
+    final byGroup = group(a).compareTo(group(b));
+    return byGroup != 0 ? byGroup : a.windowMinutes.compareTo(b.windowMinutes);
   });
   return out;
 }

@@ -430,6 +430,8 @@ enum UsageCommands {
     Statusline,
     /// Ask Codex for its limits (runs `codex app-server`) and record them
     Codex,
+    /// Ask Antigravity for its limits (runs `agy usage --json`) and record them
+    Antigravity,
 }
 
 #[derive(Subcommand)]
@@ -590,6 +592,7 @@ fn run(action: Commands) -> anyhow::Result<()> {
         Commands::Usage {action} => match action {
             None => arca::usage_show(&db),
             Some(UsageCommands::Codex) => arca::usage_codex(&db),
+            Some(UsageCommands::Antigravity) => arca::usage_antigravity(&db),
             Some(UsageCommands::Statusline) => unreachable!("handled in main"),
         },
         Commands::Birthday {action} => match action {

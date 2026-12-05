@@ -342,7 +342,7 @@ pub fn agents(db: &Database, all: bool, window: Option<i64>) -> Result<()> {
 pub fn usage_show(db: &Database) -> Result<()> {
   let latest = arca_core::usage::latest(db)?;
   if latest.is_empty() {
-    println!("{}", "Nenhuma leitura de cota ainda. Configure a statusline do Claude Code ou rode `arca usage codex`.".dimmed());
+    println!("{}", "Nenhuma leitura de cota ainda. Configure a statusline do Claude Code ou rode `arca usage codex` / `arca usage antigravity`.".dimmed());
     return Ok(());
   }
   let now = dates::now();
@@ -356,7 +356,7 @@ pub fn usage_show(db: &Database) -> Result<()> {
       .map(|t| format!("lido há {}", short_duration(now - t)))
       .unwrap_or_default();
     println!(
-      "{:<12} {:<10} {:>4}%   {}",
+      "{:<12} {:<14} {:>4}%   {}",
       sample.agent.bold(), label, sample.used_percent.round(),
       [resets, age].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ").dimmed(),
     );
@@ -371,6 +371,17 @@ pub fn usage_codex(db: &Database) -> Result<()> {
     println!("{}", "O Codex não informou limites para esta conta.".dimmed());
   } else {
     println!("codex: {}", arca_core::usage::statusline_text(&readings));
+  }
+  Ok(())
+}
+
+/// Lê a cota do Antigravity pelo `agy usage --json` e grava.
+pub fn usage_antigravity(db: &Database) -> Result<()> {
+  let readings = arca_core::usage::collect_antigravity(db)?;
+  if readings.is_empty() {
+    println!("{}", "O Antigravity não informou limites para esta conta.".dimmed());
+  } else {
+    println!("antigravity: {}", arca_core::usage::statusline_text(&readings));
   }
   Ok(())
 }

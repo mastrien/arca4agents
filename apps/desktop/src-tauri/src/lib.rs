@@ -54,7 +54,7 @@ use tauri::State;
 
 const META_SYNC_ENABLED: &str = "desktop_sync_enabled";
 const MAX_LOG: usize = 50;
-const CODEX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+const USAGE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 struct SyncServer {
   stop: Arc<AtomicBool>,
@@ -224,14 +224,25 @@ async fn refresh_codex_usage(state: State<'_, AppState>) -> CmdResult<()> {
   state.with_db(|db| usage::record(db, usage::CODEX, &readings, arca_core::dates::now()).map(|_| ()))
 }
 
-/// Enquanto o app está aberto, lê a cota do Codex de tempos em tempos, com conexão própria.
-/// Sem o Codex instalado, as tentativas só falham em silêncio.
-fn spawn_codex_usage_poller(db_path: PathBuf) {
+/// Pergunta a cota ao Antigravity agora (`agy usage`, ~4 s), fora do lock do banco.
+#[tauri::command]
+async fn refresh_antigravity_usage(state: State<'_, AppState>) -> CmdResult<()> {
+  let readings = tauri::async_runtime::spawn_blocking(|| usage::fetch_antigravity().map(|r| usage::parse_antigravity_usage(&r)))
+    .await
+    .map_err(err)?
+    .map_err(err)?;
+  state.with_db(|db| usage::record(db, usage::ANTIGRAVITY, &readings, arca_core::dates::now()).map(|_| ()))
+}
+
+/// Enquanto o app está aberto, lê a cota do Codex e do Antigravity de tempos em tempos, com
+/// conexão própria. Sem o agente instalado, as tentativas só falham em silêncio.
+fn spawn_usage_poller(db_path: PathBuf) {
   std::thread::spawn(move || loop {
     if let Ok(db) = Database::init(&db_path) {
       let _ = usage::collect_codex(&db);
+      let _ = usage::collect_antigravity(&db);
     }
-    std::thread::sleep(CODEX_POLL_INTERVAL);
+    std::thread::sleep(USAGE_POLL_INTERVAL);
   });
 }
 
@@ -345,7 +356,7 @@ pub fn run() {
   let db = Database::init(&db_path).expect("não foi possível abrir o banco do Arca");
   let sync_enabled = db.get_meta(META_SYNC_ENABLED).ok().flatten().as_deref() != Some("0");
 
-  spawn_codex_usage_poller(db_path.clone());
+  spawn_usage_poller(db_path.clone());
 
   let state = AppState {
     db_path,
@@ -367,7 +378,7 @@ pub fn run() {
     .manage(state)
     .invoke_handler(tauri::generate_handler![
       board, add_task, edit_task, move_task, delete_task, approve_suggestion, reject_suggestion, history,
-      status_snapshots, usage_samples, refresh_codex_usage,
+      status_snapshots, usage_samples, refresh_codex_usage, refresh_antigravity_usage,
       add_project, edit_project, delete_project, link_folder, unlink_folder,
       sync_status, set_sync_enabled, pairing, rotate_token,
       dates_overview, add_birthday, edit_birthday, delete_birthday,

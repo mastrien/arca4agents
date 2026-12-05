@@ -221,6 +221,7 @@ export const api = {
   statusSnapshots: () => invoke<StatusSnapshot[]>("status_snapshots"),
   usageSamples: (days: number) => invoke<UsageSample[]>("usage_samples", { days }),
   refreshCodexUsage: () => invoke<void>("refresh_codex_usage"),
+  refreshAntigravityUsage: () => invoke<void>("refresh_antigravity_usage"),
   addProject: (name: string, policy: Policy) => invoke<number>("add_project", { name, policy }),
   editProject: (id: number, changes: ProjectChanges) => invoke<void>("edit_project", { id, changes }),
   deleteProject: (id: number) => invoke<void>("delete_project", { id }),
