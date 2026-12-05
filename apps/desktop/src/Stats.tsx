@@ -165,7 +165,10 @@ function projectChart(entries: DoneEntry[], today: Date, granularity: Granularit
 
   const totals = new Map<string, number>();
   for (const e of entriesIn) if (e.project) totals.set(e.project, (totals.get(e.project) ?? 0) + 1);
-  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  // Empate: nome em minúsculas por unidade de código, igual ao celular (localeCompare daria outra
+  // ordem lá, e as cores dos projetos empatados trocariam entre os aparelhos).
+  const byName = (a: string, b: string) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : a < b ? -1 : a > b ? 1 : 0);
+  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || byName(a[0], b[0]));
   const named = ranked.slice(0, ranked.length > MAX_PROJECT_SERIES ? MAX_PROJECT_SERIES - 1 : MAX_PROJECT_SERIES);
   const shownNames = new Set(named.map(([name]) => name));
   const seriesOf = (project: string | null) => (!project ? NONE_KEY : shownNames.has(project) ? project : OTHERS_KEY);

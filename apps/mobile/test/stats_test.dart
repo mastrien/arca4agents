@@ -137,4 +137,18 @@ void main() {
     expect(inPanel(find.textContaining('semana de 30/11 a 06/12 · ')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('empate desempata ignorando maiúsculas, como no desktop', (tester) async {
+    tester.view.physicalSize = const Size(360 * 3, 3000 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    // Mesmo volume: "arca4agents" vem antes de "Argy" (no desktop também), e fica com a cor de sempre.
+    final store = _FakeStore(0, past: [past('2026-12-02', 'Argy'), past('2026-12-02', 'arca4agents')]);
+    await tester.pumpWidget(MaterialApp(theme: arcaTheme(Brightness.light), home: StatsScreen(store: store)));
+    await tester.pumpAndSettle();
+    final panel = find.ancestor(of: find.text('Projetos ao longo do tempo'), matching: find.byType(Panel)).first;
+    final arca = tester.getTopLeft(find.descendant(of: panel, matching: find.text('arca4agents')));
+    final argy = tester.getTopLeft(find.descendant(of: panel, matching: find.text('Argy')));
+    expect(arca.dy < argy.dy || (arca.dy == argy.dy && arca.dx < argy.dx), isTrue);
+  });
 }

@@ -200,7 +200,13 @@ _ProjectChart _projectChart(List<_DoneEntry> entries, DateTime today, _Granulari
   for (final e in entriesIn) {
     if (e.project != null) totals[e.project!] = (totals[e.project!] ?? 0) + 1;
   }
-  final ranked = totals.entries.toList()..sort((a, b) => b.value != a.value ? b.value - a.value : a.key.compareTo(b.key));
+  // Empate: nome em minúsculas por unidade de código, igual ao desktop, para as cores dos
+  // projetos empatados serem as mesmas nos dois aparelhos.
+  int byName(String a, String b) {
+    final lower = a.toLowerCase().compareTo(b.toLowerCase());
+    return lower != 0 ? lower : a.compareTo(b);
+  }
+  final ranked = totals.entries.toList()..sort((a, b) => b.value != a.value ? b.value - a.value : byName(a.key, b.key));
   final named = ranked.take(ranked.length > _maxProjectSeries ? _maxProjectSeries - 1 : _maxProjectSeries).toList();
   final shownNames = {for (final e in named) e.key};
   String seriesOf(String? project) => project == null ? _noneKey : shownNames.contains(project) ? project : _othersKey;
