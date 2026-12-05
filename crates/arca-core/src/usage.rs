@@ -412,6 +412,11 @@ pub fn fetch_antigravity() -> Result<Value> {
     }
   };
   let _ = child.wait();
+  check_agy_output(&output)
+}
+
+/// Saída do `agy usage --json` → JSON, se o pedido deu certo (`status` ausente ou `SUCCESS`).
+pub fn check_agy_output(output: &str) -> Result<Value> {
   let value: Value = serde_json::from_str(output.trim()).context("o agy não devolveu JSON (versão antiga do CLI?)")?;
   match value.get("status").and_then(Value::as_str) {
     None | Some("SUCCESS") => Ok(value),
@@ -517,22 +522,38 @@ mod tests {
           {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.4797686040401459, "reset_time": "2026-12-06T01:41:37Z"},
           {"id": "3p-5h", "window": "5h", "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z"},
           {"id": "broken", "window": "5h"}
+        ]},
+        {"name": "Hipotético", "buckets": [
+          {"id": "x-daily", "window": "daily", "remaining_fraction": 0.5, "reset_time": "1970-01-01T00:00:00Z"}
         ]}
       ]}}
     });
     let readings = parse_antigravity_usage(&output);
     let keys: Vec<_> = readings.iter().map(|r| r.window_key.as_str()).collect();
-    assert_eq!(keys, ["claude-gpt:5h", "claude-gpt:weekly", "gemini:5h", "gemini:weekly"]);
+    assert_eq!(keys, ["claude-gpt:5h", "claude-gpt:weekly", "gemini:5h", "gemini:weekly", "x:daily"]);
     let weekly = &readings[3];
     assert_eq!(weekly.window_minutes, Some(7 * 24 * 60));
     assert_eq!(weekly.used_percent.round(), 90.0);
     assert!(weekly.resets_at.is_some());
     assert_eq!(readings[0].used_percent, 0.0);
-    assert_eq!(readings[0].resets_at, None, "virada em 1970 = sem janela aberta");
+    assert_eq!(readings[0].resets_at, None, "balde cheio (e virada em 1970)");
     assert_eq!(readings[2].resets_at, None, "balde cheio: a virada anda com o relógio");
+    assert_eq!((readings[4].used_percent, readings[4].window_minutes), (50.0, Some(24 * 60)));
+    assert_eq!(readings[4].resets_at, None, "virada em 1970 num balde em uso = sem virada conhecida");
     assert_eq!(window_label(&readings[1].window_key, readings[1].window_minutes), "7d claude-gpt");
-    assert_eq!(statusline_text(&readings[2..]), "5h gemini 0% · 7d gemini 90%");
+    assert_eq!(statusline_text(&readings[2..4]), "5h gemini 0% · 7d gemini 90%");
     assert!(parse_antigravity_usage(&json!({"status": "SUCCESS", "response": "texto"})).is_empty());
+  }
+
+  #[test]
+  fn checks_agy_output() {
+    let ok = check_agy_output("{\"status\":\"SUCCESS\",\"command\":{\"data\":{\"groups\":[]}}}\n").unwrap();
+    assert!(ok.pointer("/command/data/groups").is_some());
+    assert!(check_agy_output("{\"command\":{}}").is_ok(), "sem status: aceita");
+    let error = check_agy_output("{\"status\":\"ERROR\",\"response\":\" faça login \"}").unwrap_err().to_string();
+    assert_eq!(error, "o agy recusou o pedido (ERROR): faça login");
+    let error = check_agy_output("Gemini Models	Weekly Limit Remaining	10%").unwrap_err().to_string();
+    assert!(error.contains("não devolveu JSON"), "{error}");
   }
 
   #[test]
