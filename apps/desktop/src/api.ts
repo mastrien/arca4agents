@@ -243,7 +243,7 @@ export const api = {
 };
 
 // Cor estável por projeto, derivada do nome (o app do celular usa a mesma conta).
-const PROJECT_COLORS = ["#3B6FD8", "#C2691B", "#7A4FC4", "#1F8A63", "#C23B6B", "#2A8C9C", "#8C6A1F", "#5A615C"];
+export const PROJECT_COLORS = ["#3B6FD8", "#C2691B", "#7A4FC4", "#1F8A63", "#C23B6B", "#2A8C9C", "#8C6A1F", "#5A615C"];
 
 export function projectColor(name: string): string {
   let hash = 0;

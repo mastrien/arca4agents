@@ -21,7 +21,7 @@ Map<String, dynamic> _task(int id, String title, String status, {String? project
       'done_time': null,
     };
 
-Board _board() => Board.fromJson({
+Map<String, dynamic> _boardJson() => {
       'today': '2026-12-04',
       'shelf': [_task(287, 'Seleção múltipla', 'SHELF')],
       'cart': [
@@ -33,7 +33,9 @@ Board _board() => Board.fromJson({
       'projects': [],
       'sessions': [],
       'window_minutes': 10,
-    });
+    };
+
+Board _board() => Board.fromJson(_boardJson());
 
 void main() {
   test('mensagem traz id, projeto, prazo, diária e lugar de cada tarefa', () {
@@ -63,8 +65,7 @@ void main() {
       theme: arcaTheme(Brightness.light),
       home: Scaffold(body: AgentsScreen(store: ArcaStore(), board: _board())),
     ));
-    await tester.scrollUntilVisible(find.text('Selecionar'), 200);
-    await tester.tap(find.text('Selecionar'));
+    await tester.tap(find.text('Passar tarefas'));
     await tester.pumpAndSettle();
 
     // Nada marcado: o botão de copiar fica desligado.
@@ -91,5 +92,43 @@ void main() {
     await tester.tap(find.text('Nenhuma'));
     await tester.pump();
     expect(find.text('Marque as tarefas'), findsOneWidget);
+  });
+
+  testWidgets('"Passar tarefas" fica no cabeçalho, visível mesmo com muitas sessões', (tester) async {
+    tester.view.physicalSize = const Size(360 * 3, 760 * 3); // celular estreito
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final json = {
+      ..._boardJson(),
+      'sessions': [
+        for (var i = 0; i < 15; i++)
+          {
+            'session_id': 's$i', 'agent': 'claude-code', 'project': 'arca4agents', 'cwd': 'c:/x', 'activity': 'ended',
+            'activity_label': 'encerrada', 'last_seen_label': 'há 1 h', 'task_id': null, 'task_title': null, 'origin': null, 'remote_url': null,
+          },
+      ],
+    };
+    await tester.pumpWidget(MaterialApp(
+      theme: arcaTheme(Brightness.light),
+      home: Scaffold(body: AgentsScreen(store: ArcaStore(), board: Board.fromJson(json))),
+    ));
+    final button = find.text('Passar tarefas');
+    expect(button, findsOneWidget);
+    expect(tester.getRect(button).top, lessThan(80), reason: 'no topo da tela, sem rolar');
+    expect(tester.takeException(), isNull);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('Selecionar tarefas'), findsOneWidget);
+  });
+
+  testWidgets('"Passar tarefas" desligado sem tarefas no carrinho e na estante', (tester) async {
+    final json = {..._boardJson(), 'cart': [], 'shelf': []};
+    await tester.pumpWidget(MaterialApp(
+      theme: arcaTheme(Brightness.light),
+      home: Scaffold(body: AgentsScreen(store: ArcaStore(), board: Board.fromJson(json))),
+    ));
+    await tester.tap(find.text('Passar tarefas'));
+    await tester.pumpAndSettle();
+    expect(find.text('Selecionar tarefas'), findsNothing);
   });
 }

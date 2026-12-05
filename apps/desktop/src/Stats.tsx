@@ -2,7 +2,7 @@
 // estante/carrinho e do board sem filtro.
 // É uma versão demonstrativa; o que sobreviver à avaliação vai também para o celular.
 import { useEffect, useMemo, useState } from "react";
-import { api, Board, HistoryView, projectColor, StatusSnapshot } from "./api";
+import { api, Board, HistoryView, PROJECT_COLORS, projectColor, StatusSnapshot } from "./api";
 import Usage from "./Usage";
 
 type Granularity = "day" | "week" | "month";
@@ -14,10 +14,18 @@ interface DoneEntry {
   daily: boolean;
 }
 
-interface ProjectDayBucket {
+// Uma série do gráfico de concluídas por projeto: um projeto, "sem projeto" ou "outros".
+interface ProjectSeries {
+  key: string;
+  label: string;
+  color: string;
+  total: number; // concluídas no período inteiro (ordem da pilha)
+}
+
+interface ProjectBucket {
   label: string;
   tip: string;
-  rows: { name: string; count: number; isNone: boolean }[];
+  counts: Map<string, number>; // chave da série → concluídas no período
 }
 
 const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
@@ -46,25 +54,6 @@ function startOfWeek(d: Date): Date {
 
 function ddmm(d: Date): string {
   return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-// As últimas 30 datas aparecem inclusive quando não houve conclusão, para tornar os dias
-// sem entregas visíveis. Cada fatia conserva a cor do projeto em todos os dias.
-function doneByDayProject(entries: DoneEntry[], today: Date): ProjectDayBucket[] {
-  const counts = new Map<string, Map<string, number>>();
-  for (const entry of entries) {
-    const byProject = counts.get(entry.day) ?? new Map<string, number>();
-    const project = entry.project ?? "";
-    byProject.set(project, (byProject.get(project) ?? 0) + 1);
-    counts.set(entry.day, byProject);
-  }
-  return Array.from({ length: 30 }, (_, i) => {
-    const date = addDays(today, i - 29);
-    const rows = [...(counts.get(dayKey(date)) ?? new Map<string, number>()).entries()]
-      .map(([name, count]) => ({ name: name || NO_PROJECT, count, isNone: !name }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-    return { label: ddmm(date), tip: `${WEEKDAYS[(date.getDay() + 6) % 7]}, ${ddmm(date)}`, rows };
-  });
 }
 
 interface Bucket {
@@ -105,40 +94,107 @@ function snapshotAt(snapshots: StatusSnapshot[], key: string): StatusSnapshot | 
   return found;
 }
 
-function timeline(entries: DoneEntry[], snapshots: StatusSnapshot[], today: Date, granularity: Granularity): TimeBucket[] {
-  const counts = new Map<string, number>();
-  const keyOf = (d: Date) =>
-    granularity === "day" ? dayKey(d) : granularity === "week" ? dayKey(startOfWeek(d)) : `${d.getFullYear()}-${d.getMonth()}`;
-  for (const e of entries) {
-    const k = keyOf(parseDay(e.day));
-    counts.set(k, (counts.get(k) ?? 0) + 1);
-  }
+// ---------- Períodos (os dois gráficos ao longo do tempo usam os mesmos) ----------
 
-  const out: TimeBucket[] = [];
-  // `start` identifica o período; `end` é o dia cuja foto vale para ele (no máximo hoje).
-  const push = (label: string, tip: string, start: Date, end: Date) => {
-    const snap = snapshotAt(snapshots, dayKey(end > today ? today : end));
-    out.push({ label, tip, done: counts.get(keyOf(start)) ?? 0, shelf: snap?.shelf ?? null, cart: snap?.cart ?? null });
-  };
+interface Period {
+  label: string;
+  tip: string;
+  key: string; // o mesmo que `periodKey` devolve para qualquer dia do período
+  end: Date; // último dia do período
+}
+
+function periodKey(d: Date, granularity: Granularity): string {
+  return granularity === "day" ? dayKey(d) : granularity === "week" ? dayKey(startOfWeek(d)) : `${d.getFullYear()}-${d.getMonth()}`;
+}
+
+// 30 dias, 12 semanas ou 12 meses, terminando no período de hoje.
+function periods(today: Date, granularity: Granularity): Period[] {
+  const out: Period[] = [];
   if (granularity === "day") {
     for (let i = 29; i >= 0; i--) {
       const d = addDays(today, -i);
-      push(ddmm(d), `${WEEKDAYS[(d.getDay() + 6) % 7]}, ${ddmm(d)}`, d, d);
+      out.push({ label: ddmm(d), tip: `${WEEKDAYS[(d.getDay() + 6) % 7]}, ${ddmm(d)}`, key: periodKey(d, granularity), end: d });
     }
   } else if (granularity === "week") {
     const current = startOfWeek(today);
     for (let i = 11; i >= 0; i--) {
       const d = addDays(current, -7 * i);
-      push(ddmm(d), `semana de ${ddmm(d)} a ${ddmm(addDays(d, 6))}`, d, addDays(d, 6));
+      out.push({ label: ddmm(d), tip: `semana de ${ddmm(d)} a ${ddmm(addDays(d, 6))}`, key: periodKey(d, granularity), end: addDays(d, 6) });
     }
   } else {
     for (let i = 11; i >= 0; i--) {
       const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
       const label = d.getMonth() === 0 || i === 11 ? `${MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}` : MONTHS[d.getMonth()];
-      push(label, `${MONTHS[d.getMonth()]} de ${d.getFullYear()}`, d, new Date(d.getFullYear(), d.getMonth() + 1, 0));
+      out.push({ label, tip: `${MONTHS[d.getMonth()]} de ${d.getFullYear()}`, key: periodKey(d, granularity), end: new Date(d.getFullYear(), d.getMonth() + 1, 0) });
     }
   }
   return out;
+}
+
+const LABEL_EVERY: Record<Granularity, number> = { day: 5, week: 2, month: 1 };
+
+function timeline(entries: DoneEntry[], snapshots: StatusSnapshot[], today: Date, granularity: Granularity): TimeBucket[] {
+  const counts = new Map<string, number>();
+  for (const e of entries) {
+    const k = periodKey(parseDay(e.day), granularity);
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  // A foto de estante/carrinho vale para o último dia do período (no máximo hoje).
+  return periods(today, granularity).map((p) => {
+    const snap = snapshotAt(snapshots, dayKey(p.end > today ? today : p.end));
+    return { label: p.label, tip: p.tip, done: counts.get(p.key) ?? 0, shelf: snap?.shelf ?? null, cart: snap?.cart ?? null };
+  });
+}
+
+// ---------- Concluídas por projeto ----------
+
+const MAX_PROJECT_SERIES = 6;
+const NONE_KEY = "\u0000sem";
+const OTHERS_KEY = "\u0000outros";
+// O cinza da paleta se confunde com "sem projeto" e "outros": só vale quando é a cor própria.
+const FALLBACK_COLORS = PROJECT_COLORS.filter((c) => c !== "#5A615C");
+
+// Séries e colunas do gráfico. A ordem da pilha é a mesma em todas as colunas: o projeto com mais
+// concluídas no período fica embaixo; "outros" e "sem projeto" ficam em cima. As cores são
+// distintas dentro do gráfico: cada projeto fica com a sua cor de sempre se ela estiver livre,
+// senão com a próxima livre (a cor vem de um hash do nome, e projetos diferentes colidem).
+function projectChart(entries: DoneEntry[], today: Date, granularity: Granularity): { series: ProjectSeries[]; buckets: ProjectBucket[] } {
+  const ps = periods(today, granularity);
+  const inRange = new Set(ps.map((p) => p.key));
+  const entriesIn = entries.filter((e) => inRange.has(periodKey(parseDay(e.day), granularity)));
+
+  const totals = new Map<string, number>();
+  for (const e of entriesIn) if (e.project) totals.set(e.project, (totals.get(e.project) ?? 0) + 1);
+  // Empate: nome em minúsculas por unidade de código, igual ao celular (localeCompare daria outra
+  // ordem lá, e as cores dos projetos empatados trocariam entre os aparelhos).
+  const byName = (a: string, b: string) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : a < b ? -1 : a > b ? 1 : 0);
+  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || byName(a[0], b[0]));
+  const named = ranked.slice(0, ranked.length > MAX_PROJECT_SERIES ? MAX_PROJECT_SERIES - 1 : MAX_PROJECT_SERIES);
+  const shownNames = new Set(named.map(([name]) => name));
+  const seriesOf = (project: string | null) => (!project ? NONE_KEY : shownNames.has(project) ? project : OTHERS_KEY);
+
+  const used = new Set<string>();
+  const series: ProjectSeries[] = named.map(([name, total]) => {
+    let color = projectColor(name);
+    if (used.has(color)) color = FALLBACK_COLORS.find((c) => !used.has(c)) ?? color;
+    used.add(color);
+    return { key: name, label: name, color, total };
+  });
+  const othersTotal = entriesIn.filter((e) => seriesOf(e.project) === OTHERS_KEY).length;
+  if (othersTotal) series.push({ key: OTHERS_KEY, label: `outros (${ranked.length - named.length})`, color: "var(--others)", total: othersTotal });
+  const noneTotal = entriesIn.filter((e) => !e.project).length;
+  if (noneTotal) series.push({ key: NONE_KEY, label: NO_PROJECT, color: "var(--idle)", total: noneTotal });
+
+  const byPeriod = new Map<string, Map<string, number>>();
+  for (const e of entriesIn) {
+    const k = periodKey(parseDay(e.day), granularity);
+    const counts = byPeriod.get(k) ?? new Map<string, number>();
+    const s = seriesOf(e.project);
+    counts.set(s, (counts.get(s) ?? 0) + 1);
+    byPeriod.set(k, counts);
+  }
+  const buckets = ps.map((p) => ({ label: p.label, tip: p.tip, counts: byPeriod.get(p.key) ?? new Map<string, number>() }));
+  return { series, buckets };
 }
 
 // Escala do eixo: passos de 1, 2 ou 5 × 10^k, uns 4 intervalos.
@@ -169,6 +225,8 @@ export default function Stats({ onBack }: { onBack: () => void }) {
   const [granularity, setGranularity] = useState<Granularity>("week");
   const [includeDaily, setIncludeDaily] = useState(true);
   const [visible, setVisible] = useState<Record<Series, boolean>>({ shelf: true, cart: true, done: true });
+  const [projectGranularity, setProjectGranularity] = useState<Granularity>("day");
+  const [hiddenProjects, setHiddenProjects] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     Promise.all([api.history(), api.statusSnapshots(), api.board({ authors: "all" })])
@@ -214,7 +272,7 @@ export default function Stats({ onBack }: { onBack: () => void }) {
       streak,
       byAgent: done.filter((e) => e.agent).length,
       timeline: timeline(done, snapshots, today, granularity),
-      doneByDayProject: doneByDayProject(done, today),
+      projectChart: projectChart(done, today, projectGranularity),
       trackedSince: snapshots[0]?.date ?? null,
       byWeekday,
       doneByProject: groupCount(done.map((e) => e.project)),
@@ -224,7 +282,7 @@ export default function Stats({ onBack }: { onBack: () => void }) {
       cartTotal: board.cart.length,
       shelfTotal: board.shelf.length,
     };
-  }, [history, snapshots, board, granularity, includeDaily]);
+  }, [history, snapshots, board, granularity, projectGranularity, includeDaily]);
 
   return (
     <div className="stats">
@@ -272,21 +330,9 @@ export default function Stats({ onBack }: { onBack: () => void }) {
                       </button>
                     ))}
                   </div>
-                  <div className="segmented small-seg" role="group" aria-label="Agrupar por">
-                    {(
-                      [
-                        ["day", "Dia"],
-                        ["week", "Semana"],
-                        ["month", "Mês"],
-                      ] as [Granularity, string][]
-                    ).map(([value, label]) => (
-                      <button key={value} className={granularity === value ? "active" : ""} onClick={() => setGranularity(value)}>
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+                  <GranularityPicker value={granularity} onChange={setGranularity} />
                 </div>
-                <StackedChart buckets={data.timeline} visible={visible} labelEvery={granularity === "day" ? 5 : granularity === "week" ? 2 : 1} />
+                <StackedChart buckets={data.timeline} visible={visible} labelEvery={LABEL_EVERY[granularity]} />
                 {data.trackedSince && (visible.shelf || visible.cart) && (
                   <p className="muted small chart-note">
                     Estante e carrinho: tamanho da lista no fim de cada período, registrado desde {data.trackedSince.split("-").reverse().join("/")}. Concluídas: histórico
@@ -297,10 +343,32 @@ export default function Stats({ onBack }: { onBack: () => void }) {
 
               <section className="panel chart-panel">
                 <div className="panel-head">
-                  <h2>Concluídas por dia e projeto</h2>
-                  <span className="hint">últimos 30 dias</span>
+                  <h2>Projetos ao longo do tempo</h2>
+                  <div className="series-toggles" role="group" aria-label="Projetos">
+                    {data.projectChart.series.map((s) => (
+                      <button
+                        key={s.key}
+                        className={`series-toggle ${hiddenProjects.has(s.key) ? "" : "on"}`}
+                        aria-pressed={!hiddenProjects.has(s.key)}
+                        title={`${s.total} no período`}
+                        onClick={() => {
+                          const next = new Set(hiddenProjects);
+                          if (!next.delete(s.key)) next.add(s.key);
+                          setHiddenProjects(next);
+                        }}
+                      >
+                        <span className="swatch" style={{ background: s.color }} />
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                  <GranularityPicker value={projectGranularity} onChange={setProjectGranularity} />
                 </div>
-                <ProjectDayChart buckets={data.doneByDayProject} />
+                {data.projectChart.series.length === 0 ? (
+                  <p className="muted">Nenhuma concluída no período.</p>
+                ) : (
+                  <ProjectChart chart={data.projectChart} hidden={hiddenProjects} labelEvery={LABEL_EVERY[projectGranularity]} />
+                )}
               </section>
 
               <section className="panel chart-panel">
@@ -457,32 +525,56 @@ function StackedChart({ buckets, visible, labelEvery }: { buckets: TimeBucket[];
   );
 }
 
-function ProjectDayChart({ buckets }: { buckets: ProjectDayBucket[] }) {
-  const totals = buckets.map((b) => b.rows.reduce((sum, row) => sum + row.count, 0));
+function GranularityPicker({ value, onChange }: { value: Granularity; onChange: (g: Granularity) => void }) {
+  return (
+    <div className="segmented small-seg" role="group" aria-label="Agrupar por">
+      {(
+        [
+          ["day", "Dia"],
+          ["week", "Semana"],
+          ["month", "Mês"],
+        ] as [Granularity, string][]
+      ).map(([g, label]) => (
+        <button key={g} className={value === g ? "active" : ""} onClick={() => onChange(g)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// Uma coluna por período, com os projetos visíveis empilhados sempre na mesma ordem (o maior
+// embaixo). Altura proporcional ao total visível, como no gráfico "Ao longo do tempo".
+function ProjectChart({ chart, hidden, labelEvery }: { chart: { series: ProjectSeries[]; buckets: ProjectBucket[] }; hidden: Set<string>; labelEvery: number }) {
+  const shown = chart.series.filter((s) => !hidden.has(s.key));
+  const totals = chart.buckets.map((b) => shown.reduce((sum, s) => sum + (b.counts.get(s.key) ?? 0), 0));
   const { top, ticks } = niceScale(Math.max(0, ...totals));
   return (
-    <ChartFrame top={top} ticks={ticks} labels={buckets.map((b) => b.label)} labelEvery={5}>
-      {buckets.map((b, i) => (
-        <div key={i} className="bar-slot" tabIndex={0} aria-label={`${b.tip}: ${totals[i]} concluídas`}>
-          <div className="stack" style={{ height: `${(totals[i] / top) * 100}%` }}>
-            {b.rows.map((row) => (
-              <div key={row.isNone ? "" : row.name} className="seg project" style={{ flexGrow: row.count, background: row.isNone ? "var(--idle)" : projectColor(row.name) }} />
-            ))}
-          </div>
-          {b.rows.length > 0 && (
-            <div className={`bar-tip ${tipSide(i, buckets.length)}`} role="tooltip">
-              <span>{b.tip}</span>
-              {[...b.rows].reverse().map((row) => (
-                <div key={row.isNone ? "" : row.name} className="tip-row">
-                  <span className="swatch" style={{ background: row.isNone ? "var(--idle)" : projectColor(row.name) }} />
-                  {row.name}
-                  <strong>{row.count}</strong>
+    <ChartFrame top={top} ticks={ticks} labels={chart.buckets.map((b) => b.label)} labelEvery={labelEvery}>
+      {chart.buckets.map((b, i) => {
+        const rows = shown.filter((s) => (b.counts.get(s.key) ?? 0) > 0);
+        return (
+          <div key={i} className="bar-slot" tabIndex={0} aria-label={`${b.tip}: ${totals[i]} ${totals[i] === 1 ? "concluída" : "concluídas"}`}>
+            <div className="stack" style={{ height: `${(totals[i] / top) * 100}%` }}>
+              {rows.map((s) => (
+                <div key={s.key} className="seg" style={{ flexGrow: b.counts.get(s.key), background: s.color }} />
+              ))}
+            </div>
+            <div className={`bar-tip ${tipSide(i, chart.buckets.length)}`} role="tooltip">
+              <span>
+                {b.tip} · {totals[i]} {totals[i] === 1 ? "concluída" : "concluídas"}
+              </span>
+              {[...rows].reverse().map((s) => (
+                <div key={s.key} className="tip-row">
+                  <span className="swatch" style={{ background: s.color }} />
+                  {s.label}
+                  <strong>{b.counts.get(s.key)}</strong>
                 </div>
               ))}
             </div>
-          )}
-        </div>
-      ))}
+          </div>
+        );
+      })}
     </ChartFrame>
   );
 }

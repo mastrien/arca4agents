@@ -56,12 +56,27 @@ class _Ranked {
   const _Ranked(this.name, this.count, this.isNone);
 }
 
-class _ProjectDayBucket {
-  final String label, tip;
-  final List<_Ranked> rows;
-  const _ProjectDayBucket(this.label, this.tip, this.rows);
+enum _ProjectKind { project, others, none }
 
-  int get total => rows.fold(0, (sum, row) => sum + row.count);
+/// Uma série do gráfico de concluídas por projeto: um projeto, "outros" ou "sem projeto".
+class _ProjectSeries {
+  final String key, label;
+  final _ProjectKind kind;
+  final Color? color; // só nos projetos; "outros" e "sem projeto" usam cores do tema
+  final int total; // concluídas no período inteiro (ordem da pilha)
+  const _ProjectSeries(this.key, this.label, this.kind, this.color, this.total);
+}
+
+class _ProjectBucket {
+  final String label, tip;
+  final Map<String, int> counts; // chave da série → concluídas no período
+  const _ProjectBucket(this.label, this.tip, this.counts);
+}
+
+class _ProjectChart {
+  final List<_ProjectSeries> series;
+  final List<_ProjectBucket> buckets;
+  const _ProjectChart(this.series, this.buckets);
 }
 
 enum _Granularity { day, week, month }
@@ -92,47 +107,128 @@ StatusSnapshot? _snapshotAt(List<StatusSnapshot> snapshots, String key) {
   return found;
 }
 
-List<_TimeBucket> _timeline(List<_DoneEntry> entries, List<StatusSnapshot> snapshots, DateTime today, _Granularity g) {
-  String keyOf(DateTime d) => switch (g) {
-        _Granularity.day => _dayKey(d),
-        _Granularity.week => _dayKey(_startOfWeek(d)),
-        _Granularity.month => '${d.year}-${d.month}',
-      };
-  final counts = <String, int>{};
-  for (final e in entries) {
-    final k = keyOf(_parseDay(e.day));
-    counts[k] = (counts[k] ?? 0) + 1;
-  }
+class _Period {
+  final String label, tip, key;
+  final DateTime end; // último dia do período
+  const _Period(this.label, this.tip, this.key, this.end);
+}
 
-  final out = <_TimeBucket>[];
-  // `start` identifica o período; `end` é o dia cuja foto vale para ele (no máximo hoje).
-  void push(String label, String tip, DateTime start, DateTime end) {
-    final snap = _snapshotAt(snapshots, _dayKey(end.isAfter(today) ? today : end));
-    out.add(_TimeBucket(label, tip, counts[keyOf(start)] ?? 0, snap?.shelf, snap?.cart));
-  }
+String _periodKey(DateTime d, _Granularity g) => switch (g) {
+      _Granularity.day => _dayKey(d),
+      _Granularity.week => _dayKey(_startOfWeek(d)),
+      _Granularity.month => '${d.year}-${d.month}',
+    };
 
+/// 30 dias, 12 semanas ou 12 meses, terminando no período de hoje (os dois gráficos ao longo do
+/// tempo usam os mesmos).
+List<_Period> _periods(DateTime today, _Granularity g) {
+  final out = <_Period>[];
   switch (g) {
     case _Granularity.day:
       for (var i = 29; i >= 0; i--) {
         final d = _addDays(today, -i);
-        push(_ddmm(d), '${_weekdayOf(d)}, ${_ddmm(d)}', d, d);
+        out.add(_Period(_ddmm(d), '${_weekdayOf(d)}, ${_ddmm(d)}', _periodKey(d, g), d));
       }
     case _Granularity.week:
       final current = _startOfWeek(today);
       for (var i = 11; i >= 0; i--) {
         final d = _addDays(current, -7 * i);
-        push(_ddmm(d), 'semana de ${_ddmm(d)} a ${_ddmm(_addDays(d, 6))}', d, _addDays(d, 6));
+        out.add(_Period(_ddmm(d), 'semana de ${_ddmm(d)} a ${_ddmm(_addDays(d, 6))}', _periodKey(d, g), _addDays(d, 6)));
       }
     case _Granularity.month:
       for (var i = 11; i >= 0; i--) {
         final d = DateTime(today.year, today.month - i, 1);
         final m = _months[d.month - 1];
         final label = d.month == 1 || i == 11 ? '$m ${d.year.toString().substring(2)}' : m;
-        push(label, '$m de ${d.year}', d, DateTime(d.year, d.month + 1, 0));
+        out.add(_Period(label, '$m de ${d.year}', _periodKey(d, g), DateTime(d.year, d.month + 1, 0)));
       }
   }
   return out;
 }
+
+int _labelEvery(_Granularity g) => switch (g) { _Granularity.day => 6, _Granularity.week => 3, _Granularity.month => 2 };
+
+List<_TimeBucket> _timeline(List<_DoneEntry> entries, List<StatusSnapshot> snapshots, DateTime today, _Granularity g) {
+  final counts = <String, int>{};
+  for (final e in entries) {
+    final k = _periodKey(_parseDay(e.day), g);
+    counts[k] = (counts[k] ?? 0) + 1;
+  }
+  // A foto de estante/carrinho vale para o último dia do período (no máximo hoje).
+  return [
+    for (final p in _periods(today, g))
+      () {
+        final snap = _snapshotAt(snapshots, _dayKey(p.end.isAfter(today) ? today : p.end));
+        return _TimeBucket(p.label, p.tip, counts[p.key] ?? 0, snap?.shelf, snap?.cart);
+      }(),
+  ];
+}
+
+const _maxProjectSeries = 6;
+
+/// Cores distintas para os projetos de um gráfico, em ordem: cada um fica com a sua cor de
+/// sempre (`projectColor`) se ela ainda estiver livre, senão com a próxima livre da paleta. O
+/// cinza da paleta só vale como cor própria, porque se confunde com "sem projeto" e "outros".
+@visibleForTesting
+List<Color> distinctProjectColors(List<String> names) {
+  final fallback = projectPalette.where((c) => c != const Color(0xFF5A615C)).toList();
+  final used = <Color>{};
+  return [
+    for (final name in names)
+      () {
+        var color = projectColor(name);
+        if (used.contains(color)) color = fallback.firstWhere((c) => !used.contains(c), orElse: () => color);
+        used.add(color);
+        return color;
+      }(),
+  ];
+}
+const _noneKey = '\u0000sem';
+const _othersKey = '\u0000outros';
+
+/// Séries e colunas do gráfico de concluídas por projeto. A ordem da pilha é a mesma em todas
+/// as colunas: o projeto com mais concluídas no período fica embaixo; "outros" e "sem projeto"
+/// ficam em cima. As cores são distintas dentro do gráfico: cada projeto fica com a sua cor de
+/// sempre se ela estiver livre, senão com a próxima livre (a cor vem de um hash do nome, e
+/// projetos diferentes colidem). Mesma regra de `projectChart` no desktop.
+_ProjectChart _projectChart(List<_DoneEntry> entries, DateTime today, _Granularity g) {
+  final ps = _periods(today, g);
+  final inRange = {for (final p in ps) p.key};
+  final entriesIn = entries.where((e) => inRange.contains(_periodKey(_parseDay(e.day), g))).toList();
+
+  final totals = <String, int>{};
+  for (final e in entriesIn) {
+    if (e.project != null) totals[e.project!] = (totals[e.project!] ?? 0) + 1;
+  }
+  // Empate: nome em minúsculas por unidade de código, igual ao desktop, para as cores dos
+  // projetos empatados serem as mesmas nos dois aparelhos.
+  int byName(String a, String b) {
+    final lower = a.toLowerCase().compareTo(b.toLowerCase());
+    return lower != 0 ? lower : a.compareTo(b);
+  }
+  final ranked = totals.entries.toList()..sort((a, b) => b.value != a.value ? b.value - a.value : byName(a.key, b.key));
+  final named = ranked.take(ranked.length > _maxProjectSeries ? _maxProjectSeries - 1 : _maxProjectSeries).toList();
+  final shownNames = {for (final e in named) e.key};
+  String seriesOf(String? project) => project == null ? _noneKey : shownNames.contains(project) ? project : _othersKey;
+
+  final colors = distinctProjectColors([for (final e in named) e.key]);
+  final series = <_ProjectSeries>[
+    for (final (i, e) in named.indexed) _ProjectSeries(e.key, e.key, _ProjectKind.project, colors[i], e.value),
+  ];
+  final othersTotal = entriesIn.where((e) => seriesOf(e.project) == _othersKey).length;
+  if (othersTotal > 0) series.add(_ProjectSeries(_othersKey, 'outros (${ranked.length - named.length})', _ProjectKind.others, null, othersTotal));
+  final noneTotal = entriesIn.where((e) => e.project == null).length;
+  if (noneTotal > 0) series.add(_ProjectSeries(_noneKey, 'sem projeto', _ProjectKind.none, null, noneTotal));
+
+  final byPeriod = <String, Map<String, int>>{};
+  for (final e in entriesIn) {
+    final counts = byPeriod.putIfAbsent(_periodKey(_parseDay(e.day), g), () => {});
+    final k = seriesOf(e.project);
+    counts[k] = (counts[k] ?? 0) + 1;
+  }
+  return _ProjectChart(series, [for (final p in ps) _ProjectBucket(p.label, p.tip, byPeriod[p.key] ?? const {})]);
+}
+
 
 List<_Ranked> _groupCount(Iterable<String?> keys, {String none = 'sem projeto'}) {
   final map = <String, int>{};
@@ -142,28 +238,6 @@ List<_Ranked> _groupCount(Iterable<String?> keys, {String none = 'sem projeto'})
   final rows = map.entries.map((e) => _Ranked(e.key.isEmpty ? none : e.key, e.value, e.key.isEmpty)).toList()
     ..sort((a, b) => b.count != a.count ? b.count - a.count : a.name.compareTo(b.name));
   return rows;
-}
-
-// Mostra também os dias sem conclusão; assim os últimos 30 dias contam a história inteira.
-// A cor é derivada do nome do projeto e permanece a mesma em todas as colunas.
-List<_ProjectDayBucket> _doneByDayProject(List<_DoneEntry> entries, DateTime today) {
-  final counts = <String, Map<String, int>>{};
-  for (final entry in entries) {
-    final byProject = counts.putIfAbsent(entry.day, () => {});
-    final project = entry.project ?? '';
-    byProject[project] = (byProject[project] ?? 0) + 1;
-  }
-  return [
-    for (var i = 29; i >= 0; i--)
-      () {
-        final date = _addDays(today, -i);
-        final rows = (counts[_dayKey(date)] ?? {}).entries
-            .map((entry) => _Ranked(entry.key.isEmpty ? 'sem projeto' : entry.key, entry.value, entry.key.isEmpty))
-            .toList()
-          ..sort((a, b) => a.name.compareTo(b.name));
-        return _ProjectDayBucket(_ddmm(date), '${_weekdayOf(date)}, ${_ddmm(date)}', rows);
-      }(),
-  ];
 }
 
 // Escala do eixo: passos de 1, 2 ou 5 × 10^k, uns 4 intervalos.
@@ -189,7 +263,7 @@ class _StatsData {
   final int total, thisWeek, lastWeek, streak, byAgent, cartTotal, shelfTotal;
   final double weeklyAverage;
   final List<_TimeBucket> timeline;
-  final List<_ProjectDayBucket> doneByDayProject;
+  final _ProjectChart projectChart;
   final List<int> byWeekday;
   final List<_Ranked> doneByProject, doneByAuthor, cartByProject, shelfByProject;
   final String? trackedSince;
@@ -204,7 +278,7 @@ class _StatsData {
     required this.shelfTotal,
     required this.weeklyAverage,
     required this.timeline,
-    required this.doneByDayProject,
+    required this.projectChart,
     required this.byWeekday,
     required this.doneByProject,
     required this.doneByAuthor,
@@ -213,7 +287,7 @@ class _StatsData {
     required this.trackedSince,
   });
 
-  factory _StatsData.compute(List<HistoryView> history, List<StatusSnapshot> snapshots, Board board, _Granularity g, bool includeDaily) {
+  factory _StatsData.compute(List<HistoryView> history, List<StatusSnapshot> snapshots, Board board, _Granularity g, _Granularity projectG, bool includeDaily) {
     final today = _parseDay(board.today);
     // O histórico só recebe as concluídas na virada do dia; as de hoje vêm do board.
     final all = [
@@ -248,7 +322,7 @@ class _StatsData {
       streak: streak,
       byAgent: done.where((e) => e.agent != null).length,
       timeline: _timeline(done, snapshots, today, g),
-      doneByDayProject: _doneByDayProject(done, today),
+      projectChart: _projectChart(done, today, projectG),
       trackedSince: snapshots.isEmpty ? null : snapshots.first.date,
       byWeekday: byWeekday,
       doneByProject: _groupCount(done.map((e) => e.project)),
@@ -282,7 +356,9 @@ class _StatsScreenState extends State<StatsScreen> {
   final Map<_Series, bool> _visible = {for (final s in _Series.values) s: true};
   int? _selectedBucket;
   int? _selectedWeekday;
-  int? _selectedProjectDay;
+  _Granularity _projectGranularity = _Granularity.day;
+  final Set<String> _hiddenProjects = {};
+  int? _selectedProjectBucket;
 
   @override
   Widget build(BuildContext context) {
@@ -308,7 +384,7 @@ class _StatsScreenState extends State<StatsScreen> {
                 if (snap.hasError) return Center(child: Text('${snap.error}', style: TextStyle(color: c.attention)));
                 if (!snap.hasData) return const Center(child: CircularProgressIndicator());
                 final (history, snapshots, board) = snap.data!;
-                final data = _StatsData.compute(history, snapshots, board, _granularity, _includeDaily);
+                final data = _StatsData.compute(history, snapshots, board, _granularity, _projectGranularity, _includeDaily);
                 return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 28), children: [
                   _tiles(data),
                   const SizedBox(height: 14),
@@ -316,7 +392,7 @@ class _StatsScreenState extends State<StatsScreen> {
                   const SizedBox(height: 14),
                   _timelinePanel(context, data),
                   const SizedBox(height: 12),
-                  _projectDayPanel(context, data),
+                  _projectPanel(context, data),
                   const SizedBox(height: 12),
                   _weekdayPanel(context, data),
                   const SizedBox(height: 12),
@@ -416,7 +492,7 @@ class _StatsScreenState extends State<StatsScreen> {
             for (final b in d.timeline) [for (final s in shown) (_seriesColor(context, s), b.value(s))],
           ],
           labels: d.timeline.map((b) => b.label).toList(),
-          labelEvery: switch (_granularity) { _Granularity.day => 6, _Granularity.week => 3, _Granularity.month => 2 },
+          labelEvery: _labelEvery(_granularity),
           selected: _selectedBucket,
           onTap: (i) => setState(() => _selectedBucket = _selectedBucket == i ? null : i),
         ),
@@ -455,45 +531,86 @@ class _StatsScreenState extends State<StatsScreen> {
     );
   }
 
-  Widget _projectDayPanel(BuildContext context, _StatsData d) {
+  Widget _granularityPicker(_Granularity value, ValueChanged<_Granularity> onChanged) => SegmentedButton<_Granularity>(
+        showSelectedIcon: false,
+        style: const ButtonStyle(visualDensity: VisualDensity.compact),
+        segments: const [
+          ButtonSegment(value: _Granularity.day, label: Text('Dia')),
+          ButtonSegment(value: _Granularity.week, label: Text('Semana')),
+          ButtonSegment(value: _Granularity.month, label: Text('Mês')),
+        ],
+        selected: {value},
+        onSelectionChanged: (s) => onChanged(s.first),
+      );
+
+  Widget _projectPanel(BuildContext context, _StatsData d) {
     final c = context.arca;
-    final selected = _selectedProjectDay != null ? d.doneByDayProject[_selectedProjectDay!] : null;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    Color colorOf(_ProjectSeries s) => switch (s.kind) {
+          _ProjectKind.project => s.color!,
+          _ProjectKind.others => dark ? const Color(0xFF454C47) : const Color(0xFFC3C8C3),
+          _ProjectKind.none => c.idle,
+        };
+    final chart = d.projectChart;
+    final shown = chart.series.where((s) => !_hiddenProjects.contains(s.key)).toList();
+    final selected = _selectedProjectBucket != null && _selectedProjectBucket! < chart.buckets.length ? chart.buckets[_selectedProjectBucket!] : null;
+    final selectedRows = selected == null ? <_ProjectSeries>[] : shown.where((s) => (selected.counts[s.key] ?? 0) > 0).toList();
+    final selectedTotal = selectedRows.fold(0, (sum, s) => sum + selected!.counts[s.key]!);
+
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          const Expanded(child: Text('Concluídas por dia e projeto', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
-          Text('últimos 30 dias', style: TextStyle(fontSize: 12, color: c.muted)),
-        ]),
+        const Text('Projetos ao longo do tempo', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
         const SizedBox(height: 10),
-        // Altura mínima para o gráfico não pular nos dias com poucos projetos; cresce quando há
-        // mais projetos do que cabem em uma linha (o número de projetos por dia não tem limite).
-        ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
-          child: selected == null
-              ? Align(alignment: Alignment.centerLeft, child: Text('Toque numa coluna para ver os projetos.', style: TextStyle(fontSize: 12, color: c.muted)))
-              : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('${selected.tip} · ${selected.total} ${selected.total == 1 ? 'concluída' : 'concluídas'}', style: TextStyle(fontSize: 12, color: c.muted)),
-                  const SizedBox(height: 2),
-                  Wrap(spacing: 12, runSpacing: 2, children: [
-                    for (final row in selected.rows)
-                      Row(mainAxisSize: MainAxisSize.min, children: [
-                        _Swatch(row.isNone ? c.idle : projectColor(row.name)),
-                        const SizedBox(width: 5),
-                        // Nome longo encolhe com reticências em vez de passar da largura.
-                        Flexible(child: Text('${row.name} ', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
-                        Text('${row.count}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                      ]),
+        _granularityPicker(_projectGranularity, (g) => setState(() {
+              _projectGranularity = g;
+              _selectedProjectBucket = null;
+            })),
+        if (chart.series.isEmpty) ...[
+          const SizedBox(height: 12),
+          Text('Nenhuma concluída no período.', style: TextStyle(color: c.muted)),
+        ] else ...[
+          const SizedBox(height: 8),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final s in chart.series)
+              _SeriesToggle(
+                label: s.label,
+                color: colorOf(s),
+                on: !_hiddenProjects.contains(s.key),
+                onTap: () => setState(() => _hiddenProjects.contains(s.key) ? _hiddenProjects.remove(s.key) : _hiddenProjects.add(s.key)),
+              ),
+          ]),
+          const SizedBox(height: 10),
+          // Altura mínima para o gráfico não pular nos períodos com poucos projetos; cresce quando
+          // há mais projetos do que cabem em uma linha.
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: selected == null
+                ? Align(alignment: Alignment.centerLeft, child: Text('Toque numa coluna para ver os projetos.', style: TextStyle(fontSize: 12, color: c.muted)))
+                : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('${selected.tip} · $selectedTotal ${selectedTotal == 1 ? 'concluída' : 'concluídas'}', style: TextStyle(fontSize: 12, color: c.muted)),
+                    const SizedBox(height: 2),
+                    Wrap(spacing: 12, runSpacing: 2, children: [
+                      for (final s in selectedRows.reversed)
+                        Row(mainAxisSize: MainAxisSize.min, children: [
+                          _Swatch(colorOf(s)),
+                          const SizedBox(width: 5),
+                          // Nome longo encolhe com reticências em vez de passar da largura.
+                          Flexible(child: Text('${s.label} ', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
+                          Text('${selected.counts[s.key]}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                        ]),
+                    ]),
                   ]),
-                ]),
-        ),
-        const SizedBox(height: 6),
-        _BarChart(
-          stacks: [for (final bucket in d.doneByDayProject) [for (final row in bucket.rows) (row.isNone ? c.idle : projectColor(row.name), row.count)]],
-          labels: d.doneByDayProject.map((bucket) => bucket.label).toList(),
-          labelEvery: 6,
-          selected: _selectedProjectDay,
-          onTap: (i) => setState(() => _selectedProjectDay = _selectedProjectDay == i ? null : i),
-        ),
+          ),
+          const SizedBox(height: 6),
+          _BarChart(
+            // De baixo para cima, na ordem das séries: a mesma em todas as colunas.
+            stacks: [for (final b in chart.buckets) [for (final s in shown) (colorOf(s), b.counts[s.key] ?? 0)]],
+            labels: chart.buckets.map((b) => b.label).toList(),
+            labelEvery: _labelEvery(_projectGranularity),
+            selected: _selectedProjectBucket,
+            onTap: (i) => setState(() => _selectedProjectBucket = _selectedProjectBucket == i ? null : i),
+          ),
+        ],
       ]),
     );
   }
@@ -581,7 +698,8 @@ class _SeriesToggle extends StatelessWidget {
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               on ? _Swatch(color) : _Swatch(null, outline: c.idle),
               const SizedBox(width: 7),
-              Text(label, style: TextStyle(fontSize: 13, color: on ? c.text : c.muted)),
+              // Nome de projeto longo encolhe com reticências em vez de passar da largura.
+              Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: on ? c.text : c.muted))),
             ]),
           ),
         ),

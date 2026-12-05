@@ -791,11 +791,26 @@ class AgentsScreen extends StatelessWidget {
     final pending = waiting.length + board.suggestions.length;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      ScreenHeader('Agentes', trailing: store.lastSyncMessage == null ? null : Text(store.lastSyncMessage!, style: TextStyle(fontSize: 12, color: c.muted))),
+      // "Passar tarefas" fica no cabeçalho: no fim da lista, depois das sessões, ninguém o achava.
+      ScreenHeader(
+        'Agentes',
+        trailing: FilledButton.tonalIcon(
+          onPressed: board.cart.isEmpty && board.shelf.isEmpty
+              ? null
+              : () => Navigator.push(context, MaterialPageRoute(builder: (_) => TaskPickerScreen(board: board))),
+          icon: const Icon(Icons.checklist, size: 18),
+          label: const Text('Passar tarefas'),
+        ),
+      ),
       Expanded(
         child: RefreshIndicator(
           onRefresh: () => store.peers.isEmpty ? store.reload() : store.sync(),
           child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
+            if (store.lastSyncMessage != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(store.lastSyncMessage!, style: TextStyle(fontSize: 12, color: c.muted)),
+              ),
             if (pending > 0) ...[
               SectionTitle('Precisa de você · $pending', color: c.attention),
               for (final s in waiting)
@@ -905,23 +920,6 @@ class AgentsScreen extends StatelessWidget {
               padding: const EdgeInsets.only(top: 8),
               child: Text('O celular vê as sessões do PC a cada sincronização.', style: TextStyle(fontSize: 12, color: c.muted)),
             ),
-            const SizedBox(height: 20),
-            const SectionTitle('Passar contexto'),
-            Panel(
-              child: Row(children: [
-                Expanded(
-                  child: Text('Escolha tarefas e copie numa mensagem para colar no agente.', style: TextStyle(fontSize: 14, color: c.text2, height: 1.4)),
-                ),
-                const SizedBox(width: 12),
-                FilledButton.tonalIcon(
-                  onPressed: board.cart.isEmpty && board.shelf.isEmpty
-                      ? null
-                      : () => Navigator.push(context, MaterialPageRoute(builder: (_) => TaskPickerScreen(board: board))),
-                  icon: const Icon(Icons.checklist, size: 18),
-                  label: const Text('Selecionar'),
-                ),
-              ]),
-            ),
           ]),
         ),
       ),
@@ -996,6 +994,10 @@ class _TaskPickerScreenState extends State<TaskPickerScreen> {
           ),
           Expanded(
             child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text('Marque as tarefas e copie numa mensagem para colar no agente.', style: TextStyle(fontSize: 13, color: c.text2)),
+              ),
               if (widget.board.cart.isNotEmpty) section('Carrinho', widget.board.cart),
               if (widget.board.shelf.isNotEmpty) section('Estante', widget.board.shelf),
             ]),

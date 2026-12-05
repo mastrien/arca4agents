@@ -26,6 +26,7 @@
   --birthday-tint: color-mix(in srgb, #b83280 14%, transparent);
   --birthday-line: color-mix(in srgb, #b83280 32%, transparent);
   --idle: #8a918c;
+  --others: #c3c8c3; /* fatia "outros" nos gráficos por projeto */
   --danger: #a3261f;
   --shadow: 0 1px 2px rgba(27, 31, 29, 0.05);
 
@@ -63,6 +64,7 @@
     --birthday-tint: color-mix(in srgb, #f48fb1 16%, transparent);
     --birthday-line: color-mix(in srgb, #f48fb1 36%, transparent);
     --idle: #6f7771;
+    --others: #454c47;
     --danger: #f08b84;
     --shadow: none;
     color-scheme: dark;
