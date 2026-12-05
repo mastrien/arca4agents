@@ -159,7 +159,7 @@ ThemeData arcaTheme(Brightness brightness) {
 }
 
 // Cor estável por projeto, derivada do nome (o app desktop usa a mesma conta).
-const _projectColors = [
+const projectPalette = [
   Color(0xFF3B6FD8),
   Color(0xFFC2691B),
   Color(0xFF7A4FC4),
@@ -175,5 +175,5 @@ Color projectColor(String name) {
   for (final unit in name.codeUnits) {
     hash = (hash * 31 + unit) & 0x7fffffff;
   }
-  return _projectColors[hash % _projectColors.length];
+  return projectPalette[hash % projectPalette.length];
 }
