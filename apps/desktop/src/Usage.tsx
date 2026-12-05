@@ -181,13 +181,20 @@ export default function Usage() {
 
   const series = useMemo(() => (samples ? buildSeries(samples, now) : []), [samples, now]);
   const visible = series.filter((s) => !isHidden(hidden, s.agent, s.latest.window_key));
-  const hiddenCount = series.length - visible.length;
-  // Agentes na ordem dos cards, cada um com as suas janelas.
+  // Agentes ocultos por inteiro sem leituras no período: o app para de ler um agente oculto, então
+  // ele some das leituras, e sem esta lista não haveria como mostrá-lo de novo.
+  const hiddenWithoutSeries = hidden.filter((k) => !k.includes("|") && !series.some((s) => s.agent === k));
+  const hiddenCount = series.length - visible.length + hiddenWithoutSeries.length;
+  // Agentes na ordem dos cards, cada um com as suas janelas; depois os ocultos sem leituras.
   const agents = useMemo(() => {
     const map = new Map<string, Series[]>();
     for (const s of series) map.set(s.agent, [...(map.get(s.agent) ?? []), s]);
+    for (const agent of hiddenWithoutSeries) map.set(agent, []);
     return [...map.entries()];
-  }, [series]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [series, hiddenWithoutSeries.join()]);
+  // O app só lê Codex e Antigravity; com os dois ocultos não há o que ler.
+  const readable = ["codex", "antigravity"].some((agent) => !hidden.includes(agent));
 
   const saveHidden = (next: string[]) => {
     setHidden(next);
@@ -212,10 +219,10 @@ export default function Usage() {
             </button>
           ))}
         </div>
-        <button className="small" onClick={() => refreshAgents()} disabled={refreshing} title="Lê a cota do Codex e do Antigravity">
+        <button className="small" onClick={() => refreshAgents()} disabled={refreshing || !readable} title="Lê a cota do Codex e do Antigravity">
           {refreshing ? "Lendo…" : "Ler agora"}
         </button>
-        {series.length > 0 && (
+        {(series.length > 0 || hidden.length > 0) && (
           <button className={choosing ? "small active" : "small"} onClick={() => setChoosing(!choosing)} aria-expanded={choosing}>
             {choosing ? "Pronto" : hiddenCount > 0 ? `Escolher cotas · ${hiddenCount} oculta${hiddenCount > 1 ? "s" : ""}` : "Escolher cotas"}
           </button>
@@ -233,6 +240,7 @@ export default function Usage() {
                   <input type="checkbox" checked={!agentHidden} onChange={() => saveHidden(toggle(hidden, agent))} />
                   {AGENT_NAMES[agent] ?? agent}
                 </label>
+                {list.length === 0 && <span className="muted small">sem leituras recentes</span>}
                 {list.map((s) => (
                   <label key={s.id} className={agentHidden ? "muted" : ""}>
                     <input

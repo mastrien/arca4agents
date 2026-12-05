@@ -154,11 +154,19 @@ class _UsagePanelState extends State<UsagePanel> {
     }).catchError((_) {});
   }
 
+  /// Agentes ocultos por inteiro que não têm leituras no período. O app para de ler um agente
+  /// oculto, então ele some das leituras; sem esta lista não haveria como mostrá-lo de novo.
+  List<String> _hiddenWithoutSeries(List<_Series> series) =>
+      _hidden.where((k) => !k.contains('|') && !series.any((s) => s.agent == k)).toList();
+
   Widget _chooser(BuildContext context, List<_Series> series) {
     final c = context.arca;
     final agents = <String, List<_Series>>{};
     for (final s in series) {
       agents.putIfAbsent(s.agent, () => []).add(s);
+    }
+    for (final agent in _hiddenWithoutSeries(series)) {
+      agents[agent] = [];
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const SizedBox(height: 10),
@@ -169,6 +177,7 @@ class _UsagePanelState extends State<UsagePanel> {
           dense: true,
           controlAffinity: ListTileControlAffinity.leading,
           title: Text(_agentNames[agent] ?? agent, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          subtitle: list.isEmpty ? Text('sem leituras recentes', style: TextStyle(fontSize: 12, color: c.muted)) : null,
           value: !_hidden.contains(agent),
           onChanged: (_) => _toggle(agent),
         ),
@@ -211,11 +220,11 @@ class _UsagePanelState extends State<UsagePanel> {
           }
           final series = _buildSeries(snap.data!, _now);
           final visible = series.where((s) => !isUsageHidden(_hidden, s.agent, s.latest.windowKey)).toList();
-          final hiddenCount = series.length - visible.length;
+          final hiddenCount = series.length - visible.length + _hiddenWithoutSeries(series).length;
           final from = _now.subtract(Duration(hours: _rangeHours[_range]!));
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             ...header,
-            if (series.isNotEmpty)
+            if (series.isNotEmpty || _hidden.isNotEmpty)
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(

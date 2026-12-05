@@ -122,4 +122,25 @@ void main() {
     expect(find.text('Escolher cotas · 1 oculta'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('agente oculto sem leituras recentes continua no seletor', (tester) async {
+    tester.view.physicalSize = const Size(360 * 3, 2400 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    // O app para de ler um agente oculto: depois de 30 dias ele não tem mais leituras.
+    final store = _FakeStore(samples.where((s) => s.agent == 'claude-code').toList(), hidden: ['codex']);
+    await tester.pumpWidget(MaterialApp(
+      theme: arcaTheme(Brightness.light),
+      home: Scaffold(body: SingleChildScrollView(child: UsagePanel(store: store))),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Escolher cotas · 1 oculta'));
+    await tester.pumpAndSettle();
+    expect(find.text('sem leituras recentes'), findsOneWidget);
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'Codex'));
+    await tester.pumpAndSettle();
+    expect(store.saved.last, isEmpty);
+    expect(find.widgetWithText(CheckboxListTile, 'Codex'), findsNothing, reason: 'visível e sem leituras: sai da lista');
+    expect(tester.takeException(), isNull);
+  });
 }
