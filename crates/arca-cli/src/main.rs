@@ -430,6 +430,8 @@ enum UsageCommands {
     Statusline,
     /// Ask Codex for its limits (runs `codex app-server`) and record them
     Codex,
+    /// Ask Antigravity for its limits (runs `agy usage --json`) and record them
+    Antigravity,
 }
 
 #[derive(Subcommand)]
@@ -470,6 +472,10 @@ enum ProjectCommands {
         #[arg(value_enum)]
         policy: PolicyArg,
     },
+    /// Mute a project: it leaves the apps' project pickers and filters, but stays in history and stats
+    Mute { name: String },
+    /// Unmute a project
+    Unmute { name: String },
     /// Link a folder to a project (default: current folder)
     Link { name: String, folder: Option<String> },
     /// Unlink a folder (default: current folder)
@@ -555,6 +561,8 @@ fn run(action: Commands) -> anyhow::Result<()> {
             ProjectCommands::Delete {name} => arca::project_delete(&db, &name),
             ProjectCommands::Window {name, minutes} => arca::project_window(&db, &name, minutes.as_deref()),
             ProjectCommands::Policy {name, policy} => arca::project_policy(&db, &name, policy.into()),
+            ProjectCommands::Mute {name} => arca::project_mute(&db, &name, true),
+            ProjectCommands::Unmute {name} => arca::project_mute(&db, &name, false),
             ProjectCommands::Link {name, folder} => arca::project_link(&db, &name, folder.as_deref()),
             ProjectCommands::Unlink {folder} => arca::project_unlink(&db, folder.as_deref()),
             ProjectCommands::Which {folder} => arca::project_which(&db, folder.as_deref()),
@@ -584,6 +592,7 @@ fn run(action: Commands) -> anyhow::Result<()> {
         Commands::Usage {action} => match action {
             None => arca::usage_show(&db),
             Some(UsageCommands::Codex) => arca::usage_codex(&db),
+            Some(UsageCommands::Antigravity) => arca::usage_antigravity(&db),
             Some(UsageCommands::Statusline) => unreachable!("handled in main"),
         },
         Commands::Birthday {action} => match action {

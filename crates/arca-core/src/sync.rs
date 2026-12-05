@@ -28,6 +28,9 @@ pub struct ProjectRow {
   pub active_window_minutes: Option<i64>,
   pub created_at: Option<String>,
   pub sync_clock: String,
+  /// Silenciado. `None` vem de versões anteriores, que não conhecem o campo: o valor local fica.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub muted: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -174,12 +177,12 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
   let mut set = ChangeSet { device: db.device_id(), ..Default::default() };
 
   let mut stmt = conn.prepare(
-    "SELECT uuid, project_name, agent_policy, active_window_minutes, created_at, sync_clock
+    "SELECT uuid, project_name, agent_policy, active_window_minutes, created_at, sync_clock, muted
       FROM projects WHERE sync_clock > ?1 ORDER BY sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(ProjectRow {
     uuid: r.get(0)?, name: r.get(1)?, agent_policy: r.get(2)?, active_window_minutes: r.get(3)?,
-    created_at: r.get(4)?, sync_clock: r.get(5)?,
+    created_at: r.get(4)?, sync_clock: r.get(5)?, muted: Some(r.get(6)?),
   }))? {
     let row = row?;
     if keep(&row.sync_clock) { set.projects.push(row); }
@@ -343,9 +346,10 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       Some((id, _)) => {
         let name = free_project_name(&tx, &row.name, Some(id))?;
         tx.execute(
-          "UPDATE projects SET project_name = ?1, agent_policy = ?2, active_window_minutes = ?3, sync_clock = ?4
+          "UPDATE projects SET project_name = ?1, agent_policy = ?2, active_window_minutes = ?3, sync_clock = ?4,
+              muted = COALESCE(?6, muted)
             WHERE project_id = ?5",
-          params![name, row.agent_policy, row.active_window_minutes, row.sync_clock, id],
+          params![name, row.agent_policy, row.active_window_minutes, row.sync_clock, id, row.muted],
         )?;
         true
       }
@@ -353,9 +357,9 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       None => {
         let name = free_project_name(&tx, &row.name, None)?;
         tx.execute(
-          "INSERT INTO projects (project_name, agent_policy, active_window_minutes, created_at, uuid, sync_clock)
-            VALUES (?1, ?2, ?3, COALESCE(?4, DATETIME('now', 'localtime')), ?5, ?6)",
-          params![name, row.agent_policy, row.active_window_minutes, row.created_at, row.uuid, row.sync_clock],
+          "INSERT INTO projects (project_name, agent_policy, active_window_minutes, created_at, uuid, sync_clock, muted)
+            VALUES (?1, ?2, ?3, COALESCE(?4, DATETIME('now', 'localtime')), ?5, ?6, COALESCE(?7, 0))",
+          params![name, row.agent_policy, row.active_window_minutes, row.created_at, row.uuid, row.sync_clock, row.muted],
         )?;
         true
       }
@@ -781,6 +785,37 @@ mod tests {
     let mut names: Vec<_> = pc.get_projects().unwrap().into_iter().map(|p| p.name).collect();
     names.sort();
     assert_eq!(names, vec!["mestrado", "mestrado (2)"]);
+  }
+
+  #[test]
+  fn muted_project_syncs_and_old_peers_keep_it() {
+    let pc = Database::open_in_memory().unwrap();
+    let phone = Database::open_in_memory().unwrap();
+    let mut cursors = Cursors::default();
+    let id = pc.add_project("tcc", Policy::Own).unwrap();
+    pc.set_project_muted(id, true).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    assert!(phone.get_projects().unwrap()[0].muted);
+
+    // Uma versão anterior não manda o campo: a mudança dela entra, o silêncio fica.
+    let mut set = changes_since(&pc, "", None, false).unwrap();
+    let row = &mut set.projects[0];
+    row.muted = None;
+    row.agent_policy = "ALL".into();
+    row.sync_clock = format!("9{}", row.sync_clock);
+    let json = serde_json::to_value(&set).unwrap();
+    assert!(json["projects"][0].get("muted").is_none());
+    let old: ChangeSet = serde_json::from_value(json).unwrap();
+    apply(&phone, &old, false).unwrap();
+    let project = phone.get_projects().unwrap().remove(0);
+    assert_eq!(project.policy, Policy::All);
+    assert!(project.muted);
+
+    // Dessilenciar também viaja.
+    let phone_id = project.id;
+    phone.set_project_muted(phone_id, false).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    assert!(!pc.get_projects().unwrap()[0].muted);
   }
 
   #[test]

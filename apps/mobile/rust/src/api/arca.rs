@@ -119,6 +119,17 @@ pub fn usage_samples(days: i64) -> Result<String> {
   with_db(|db| json(&arca_core::usage::samples(db, Some(since))?))
 }
 
+/// Cotas que os gráficos deste aparelho não mostram (`[String]`: agente ou `agente|janela`).
+pub fn usage_hidden() -> Result<String> {
+  with_db(|db| json(&arca_core::usage::hidden(db)?))
+}
+
+/// Grava as cotas ocultas (`keys`: lista JSON) e devolve a lista normalizada.
+pub fn set_usage_hidden(keys: String) -> Result<String> {
+  let keys: Vec<String> = serde_json::from_str(&keys)?;
+  with_db(|db| json(&arca_core::usage::set_hidden(db, &keys)?))
+}
+
 pub fn add_project(name: String, policy: String) -> Result<i64> {
   with_db(|db| api::add_project(db, &name, &policy))
 }

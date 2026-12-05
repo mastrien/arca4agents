@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -364,7 +365,7 @@ class _ProjectFilter extends StatelessWidget {
       onSelected: (value) => store.setProject(value.isEmpty ? null : value),
       itemBuilder: (_) => [
         CheckedPopupMenuItem(value: '', checked: store.project == null, child: const Text('Todos os projetos')),
-        for (final p in board.projects)
+        for (final p in selectableProjects(board.projects, store.project))
           CheckedPopupMenuItem(
             value: p.name,
             checked: store.project == p.name,
@@ -737,7 +738,7 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 8, children: [
               _Choice(label: 'Nenhum', selected: project == null, onTap: () => setState(() => project = null)),
-              for (final p in projects) _Choice(label: p.name, leading: ProjectDot(p.name), selected: project == p.name, onTap: () => setState(() => project = p.name)),
+              for (final p in selectableProjects(projects, project)) _Choice(label: p.name, leading: ProjectDot(p.name), selected: project == p.name, onTap: () => setState(() => project = p.name)),
             ]),
             const SizedBox(height: 10),
             SwitchListTile(
@@ -904,10 +905,112 @@ class AgentsScreen extends StatelessWidget {
               padding: const EdgeInsets.only(top: 8),
               child: Text('O celular vê as sessões do PC a cada sincronização.', style: TextStyle(fontSize: 12, color: c.muted)),
             ),
+            const SizedBox(height: 20),
+            const SectionTitle('Passar contexto'),
+            Panel(
+              child: Row(children: [
+                Expanded(
+                  child: Text('Escolha tarefas e copie numa mensagem para colar no agente.', style: TextStyle(fontSize: 14, color: c.text2, height: 1.4)),
+                ),
+                const SizedBox(width: 12),
+                FilledButton.tonalIcon(
+                  onPressed: board.cart.isEmpty && board.shelf.isEmpty
+                      ? null
+                      : () => Navigator.push(context, MaterialPageRoute(builder: (_) => TaskPickerScreen(board: board))),
+                  icon: const Icon(Icons.checklist, size: 18),
+                  label: const Text('Selecionar'),
+                ),
+              ]),
+            ),
           ]),
         ),
       ),
     ]);
+  }
+}
+
+/// Modo de seleção múltipla: marca tarefas do carrinho e da estante e copia uma mensagem com
+/// elas para a área de transferência (ver `tasksMessage`), para passar contexto a um agente.
+class TaskPickerScreen extends StatefulWidget {
+  final Board board;
+  const TaskPickerScreen({super.key, required this.board});
+
+  @override
+  State<TaskPickerScreen> createState() => _TaskPickerScreenState();
+}
+
+class _TaskPickerScreenState extends State<TaskPickerScreen> {
+  final selected = <int>{};
+
+  List<TaskView> get all => [...widget.board.cart, ...widget.board.shelf];
+
+  Future<void> copy() async {
+    // Na ordem do quadro (carrinho, depois estante), não na dos toques.
+    final tasks = all.where((t) => selected.contains(t.id)).toList();
+    if (tasks.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: tasksMessage(tasks)));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(tasks.length == 1 ? '1 tarefa copiada' : '${tasks.length} tarefas copiadas')));
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.arca;
+    final allSelected = all.isNotEmpty && all.every((t) => selected.contains(t.id));
+    Widget section(String title, List<TaskView> tasks) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SectionTitle('$title · ${tasks.length}'),
+          Panel(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            // Material próprio: o fundo do Panel esconderia o toque das linhas.
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(children: [
+                for (final t in tasks)
+                  CheckboxListTile(
+                    value: selected.contains(t.id),
+                    onChanged: (v) => setState(() => v == true ? selected.add(t.id) : selected.remove(t.id)),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    dense: true,
+                    title: Text(t.title, style: const TextStyle(fontSize: 15)),
+                    subtitle: Text(['#${t.id}', ?t.project, ?t.dueLabel].join(' · '), style: TextStyle(fontSize: 12, color: c.muted)),
+                  ),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ]);
+
+    return Scaffold(
+      body: SafeArea(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ScreenHeader(
+            'Selecionar tarefas',
+            back: true,
+            trailing: TextButton(
+              onPressed: all.isEmpty ? null : () => setState(() => allSelected ? selected.clear() : selected.addAll(all.map((t) => t.id))),
+              child: Text(allSelected ? 'Nenhuma' : 'Todas'),
+            ),
+          ),
+          Expanded(
+            child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), children: [
+              if (widget.board.cart.isNotEmpty) section('Carrinho', widget.board.cart),
+              if (widget.board.shelf.isNotEmpty) section('Estante', widget.board.shelf),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: FilledButton.icon(
+              onPressed: selected.isEmpty ? null : copy,
+              icon: const Icon(Icons.copy, size: 18),
+              label: Text(selected.isEmpty ? 'Marque as tarefas' : 'Copiar ${selected.length} para a área de transferência'),
+            ),
+          ),
+        ]),
+      ),
+    );
   }
 }
 
@@ -1320,17 +1423,20 @@ void openProjects(BuildContext context, ArcaStore store) {
                   child: projects.isEmpty
                       ? Center(child: Text('Nenhum projeto. As pastas vinculadas ficam no PC.', style: TextStyle(color: c.muted)))
                       : ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 96), children: [
-                          for (final p in projects)
+                          for (final p in [...projects.where((p) => !p.muted), ...projects.where((p) => p.muted)])
                             Padding(
                               padding: const EdgeInsets.only(bottom: 10),
                               child: Panel(
                                 padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
                                 child: Row(children: [
-                                  ProjectDot(p.name, size: 10),
+                                  Opacity(opacity: p.muted ? 0.45 : 1, child: ProjectDot(p.name, size: 10)),
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                      Text(p.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+                                      Text.rich(TextSpan(children: [
+                                        TextSpan(text: p.name),
+                                        if (p.muted) TextSpan(text: '  silenciado', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: c.muted)),
+                                      ]), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: p.muted ? c.muted : null)),
                                       const SizedBox(height: 2),
                                       Text('estante ${p.shelf} · carrinho ${p.cart} · feitas ${p.done}', style: TextStyle(fontSize: 13, color: c.muted)),
                                       Text(_policies[p.policy] ?? p.policy, style: TextStyle(fontSize: 13, color: c.muted)),
@@ -1338,10 +1444,18 @@ void openProjects(BuildContext context, ArcaStore store) {
                                   ),
                                   PopupMenuButton<String>(
                                     tooltip: 'Opções',
-                                    onSelected: (v) => v == 'delete' ? store.deleteProject(p.id) : store.setPolicy(p.id, v),
+                                    onSelected: (v) => switch (v) {
+                                      'delete' => store.deleteProject(p.id),
+                                      'mute' => store.setMuted(p.id, !p.muted),
+                                      _ => store.setPolicy(p.id, v),
+                                    },
                                     itemBuilder: (_) => [
                                       for (final e in _policies.entries) CheckedPopupMenuItem(value: e.key, checked: p.policy == e.key, child: Text(e.value)),
                                       const PopupMenuDivider(),
+                                      PopupMenuItem(
+                                        value: 'mute',
+                                        child: Text(p.muted ? 'Reativar (volta aos seletores)' : 'Silenciar (some dos seletores)'),
+                                      ),
                                       const PopupMenuItem(value: 'delete', child: Text('Apagar (as tarefas ficam)')),
                                     ],
                                   ),
@@ -2244,7 +2358,7 @@ Future<void> showTrackedDateSheet(BuildContext context, ArcaStore store, {Upcomi
                       selected: selectedProject.isEmpty,
                       onTap: () => setSheetState(() => selectedProject = ''),
                     ),
-                    for (final p in projects)
+                    for (final p in selectableProjects(projects, selectedProject))
                       _SmallChip(
                         label: p.name,
                         selected: selectedProject == p.name,

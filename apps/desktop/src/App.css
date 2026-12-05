@@ -1012,6 +1012,17 @@ input[type="checkbox"] {
   border-top: 1px solid var(--line-soft);
 }
 
+.project.is-muted > .row > input.grow,
+.project.is-muted > .row > .project-dot {
+  opacity: 0.55;
+}
+
+.projects-muted-title {
+  margin: 18px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .folders {
   display: flex;
   flex-wrap: wrap;
@@ -1657,6 +1668,39 @@ details textarea {
 
 .usage-panel .panel-head .segmented {
   margin-left: auto;
+}
+
+.usage-choose {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+}
+
+.usage-choose p {
+  margin: 0;
+}
+
+.usage-choose-agent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: center;
+}
+
+.usage-choose-agent label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.usage-choose-agent .usage-choose-name {
+  min-width: 130px;
+  font-weight: 600;
 }
 
 .usage-grid {

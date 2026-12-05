@@ -13,6 +13,7 @@ import {
   Policy,
   projectColor,
   ProjectView,
+  selectableProjects,
   SessionView,
   Status,
   SyncStatus,
@@ -285,7 +286,7 @@ export default function App() {
           setProject("");
         },
       },
-      ...(board?.projects ?? []).map<PaletteCommand>((p) => ({
+      ...selectableProjects(board?.projects ?? []).map<PaletteCommand>((p) => ({
         id: `project:${p.id}`,
         group: "Projetos",
         label: `Filtrar projeto: ${p.name}`,
@@ -339,7 +340,7 @@ export default function App() {
               <button className={project === "" ? "active" : ""} onClick={() => setProject("")}>
                 Todos
               </button>
-              {board.projects.map((p) => (
+              {selectableProjects(board.projects, project).map((p) => (
                 <button key={p.id} className={project === p.name ? "active" : ""} onClick={() => setProject(p.name)}>
                   <ProjectDot name={p.name} />
                   {p.name}
@@ -887,7 +888,7 @@ function AddBar({ projects, defaultProject, onAdd }: { projects: ProjectView[]; 
           {project && <ProjectDot name={project} />}
           <select value={project} onChange={(e) => setProject(e.target.value)} aria-label="Projeto">
             <option value="">sem projeto</option>
-            {projects.map((p) => (
+            {selectableProjects(projects, project).map((p) => (
               <option key={p.id} value={p.name}>
                 {p.name}
               </option>
@@ -1201,7 +1202,7 @@ function EditTask({ task, projects, onClose, run }: { task: TaskView; projects: 
           Projeto
           <select value={project} onChange={(e) => setProject(e.target.value)}>
             <option value="">sem projeto</option>
-            {projects.map((p) => (
+            {selectableProjects(projects, project).map((p) => (
               <option key={p.id} value={p.name}>
                 {p.name}
               </option>
@@ -1264,9 +1265,19 @@ function Projects({ projects, onClose, run }: { projects: ProjectView[]; onClose
       </form>
 
       {projects.length === 0 && <p className="muted">Nenhum projeto ainda.</p>}
-      {projects.map((p) => (
+      {projects.filter((p) => !p.muted).map((p) => (
         <ProjectRow key={p.id} project={p} run={run} onChooseFolder={() => chooseFolder(p)} />
       ))}
+      {projects.some((p) => p.muted) && (
+        <>
+          <h3 className="projects-muted-title">
+            Silenciados <span className="muted small">· fora dos seletores, mas no histórico e nas estatísticas</span>
+          </h3>
+          {projects.filter((p) => p.muted).map((p) => (
+            <ProjectRow key={p.id} project={p} run={run} onChooseFolder={() => chooseFolder(p)} />
+          ))}
+        </>
+      )}
     </Dialog>
   );
 }
@@ -1277,7 +1288,7 @@ function ProjectRow({ project, run, onChooseFolder }: { project: ProjectView; ru
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   return (
-    <div className="project">
+    <div className={project.muted ? "project is-muted" : "project"}>
       <div className="row">
         <ProjectDot name={project.name} />
         <input className="grow" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name !== project.name && run(() => api.editProject(project.id, { name }))} aria-label="Nome do projeto" />
@@ -1297,6 +1308,12 @@ function ProjectRow({ project, run, onChooseFolder }: { project: ProjectView; ru
           onChange={(e) => setWindowMinutes(e.target.value.replace(/\D/g, ""))}
           onBlur={() => run(() => api.editProject(project.id, { active_window: Number(windowMinutes || 0) }))}
         />
+        <button
+          onClick={() => run(() => api.editProject(project.id, { muted: !project.muted }))}
+          title={project.muted ? "Volta a aparecer para escolher nas tarefas" : "Some dos seletores e filtros; continua no histórico e nas estatísticas"}
+        >
+          {project.muted ? "Reativar" : "Silenciar"}
+        </button>
         {confirmDelete ? (
           <button className="danger" onClick={() => run(() => api.deleteProject(project.id))} onMouseLeave={() => setConfirmDelete(false)}>
             Apagar? (as tarefas ficam)

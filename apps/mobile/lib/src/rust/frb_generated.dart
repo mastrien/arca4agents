@@ -66,7 +66,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1511227919;
+  int get rustContentHash => 2140750766;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -142,11 +142,15 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiArcaSetDeviceName({required String name});
 
+  Future<String> crateApiArcaSetUsageHidden({required String keys});
+
   Future<String> crateApiArcaStatusSnapshots();
 
   Future<String> crateApiArcaSyncNow();
 
   Future<void> crateApiArcaUnpair({required String device});
+
+  Future<String> crateApiArcaUsageHidden();
 
   Future<String> crateApiArcaUsageSamples({required PlatformInt64 days});
 }
@@ -835,6 +839,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "set_device_name", argNames: ["name"]);
 
   @override
+  Future<String> crateApiArcaSetUsageHidden({required String keys}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(keys, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 24,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiArcaSetUsageHiddenConstMeta,
+        argValues: [keys],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiArcaSetUsageHiddenConstMeta =>
+      const TaskConstMeta(debugName: "set_usage_hidden", argNames: ["keys"]);
+
+  @override
   Future<String> crateApiArcaStatusSnapshots() {
     return handler.executeNormal(
       NormalTask(
@@ -843,7 +875,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 25,
             port: port_,
           );
         },
@@ -870,7 +902,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 26,
             port: port_,
           );
         },
@@ -898,7 +930,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 27,
             port: port_,
           );
         },
@@ -917,6 +949,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "unpair", argNames: ["device"]);
 
   @override
+  Future<String> crateApiArcaUsageHidden() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 28,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiArcaUsageHiddenConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiArcaUsageHiddenConstMeta =>
+      const TaskConstMeta(debugName: "usage_hidden", argNames: []);
+
+  @override
   Future<String> crateApiArcaUsageSamples({required PlatformInt64 days}) {
     return handler.executeNormal(
       NormalTask(
@@ -926,7 +985,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 29,
             port: port_,
           );
         },

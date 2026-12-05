@@ -64,6 +64,8 @@ arca project which                        # projeto da pasta atual (pasta vincul
 arca project list                         # pastas e contagem: estante · carrinho · feitas
 arca project policy mestrado none
 arca project rename mestrado dissertacao
+arca project mute mestrado                # some dos seletores e filtros dos apps; fica no histórico e nas estatísticas
+arca project unmute mestrado
 arca project unlink C:\pesquisa\mestrado
 arca project delete dissertacao           # as tarefas ficam sem projeto
 ```
@@ -164,8 +166,14 @@ página de gráficos do desktop.
 
 - **Codex**: `arca usage codex` sobe o `codex app-server` e chama `account/rateLimits/read`.
   Enquanto está aberto, o app desktop faz essa leitura a cada 15 min. Na página de gráficos, o
-  botão "Ler o Codex agora" faz uma leitura na hora.
-- **Antigravity**: ainda não há fonte de cota.
+  botão "Ler agora" faz uma leitura na hora.
+- **Antigravity**: `arca usage antigravity` roda o CLI oficial (`agy usage --json`) e grava as
+  janelas de cada grupo de modelos (`gemini`, `claude-gpt`; 5h e semanal). O app desktop lê
+  junto com o Codex, a cada 15 min e no botão "Ler agora".
+
+Nos gráficos (desktop e celular), "Escolher cotas" oculta um agente inteiro ou só algumas
+janelas dele, para quem não usa algum provedor. A escolha vale para o aparelho (fica em
+`app_meta`, sem sincronizar), e um agente oculto por inteiro também deixa de ser lido pelo app.
 
 Uma leitura igual à anterior só é gravada depois de 30 min, e as leituras com mais de 180 dias
 são apagadas. `arca usage` mostra a última leitura de cada janela.

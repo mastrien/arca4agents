@@ -27,6 +27,30 @@ class TaskView {
         doneTime = j['done_time'];
 }
 
+/// Mensagem para colar num agente com as tarefas escolhidas: uma linha por tarefa, com o id do
+/// Arca (que o agente usa nas ferramentas do MCP), projeto, prazo e onde a tarefa está.
+String tasksMessage(List<TaskView> tasks) {
+  if (tasks.isEmpty) return '';
+  String place(String status) => switch (status) { 'CART' => 'carrinho', 'SHELF' => 'estante', _ => 'concluída' };
+  final lines = [
+    for (final t in tasks)
+      [
+        '- #${t.id} ${t.title}',
+        if (t.project != null) 'projeto ${t.project}',
+        if (t.dueDate != null) 'prazo ${t.dueDate}${t.dueLabel == null ? '' : ' (${t.dueLabel})'}',
+        if (t.daily) 'diária',
+        place(t.status),
+      ].join(' · '),
+  ];
+  final header = tasks.length == 1 ? 'Tarefa do Arca:' : 'Tarefas do Arca (${tasks.length}):';
+  return [
+    header,
+    ...lines,
+    '',
+    'Os números (#) são os ids no Arca; use-os nas ferramentas do MCP arca (ex.: set_working_task, done_task).',
+  ].join('\n');
+}
+
 class SessionView {
   final String sessionId;
   final String agent;
@@ -81,6 +105,8 @@ class ProjectView {
   final String name;
   final String policy; // NONE, OWN, ALL
   final int shelf, cart, done;
+  /// Silenciado: fora dos seletores e filtros, mas segue no histórico e nas estatísticas.
+  final bool muted;
 
   ProjectView.fromJson(Map<String, dynamic> j)
       : id = j['id'],
@@ -88,8 +114,13 @@ class ProjectView {
         policy = j['policy'],
         shelf = j['shelf'],
         cart = j['cart'],
-        done = j['done'];
+        done = j['done'],
+        muted = j['muted'] ?? false;
 }
+
+/// Projetos que aparecem para escolher: os não silenciados, mais `keep` (o já escolhido).
+List<ProjectView> selectableProjects(List<ProjectView> projects, [String? keep]) =>
+    projects.where((p) => !p.muted || (keep != null && keep.isNotEmpty && p.name == keep)).toList();
 
 class UpcomingItemView {
   final int id;
