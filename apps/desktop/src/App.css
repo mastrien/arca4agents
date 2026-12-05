@@ -1670,6 +1670,39 @@ details textarea {
   margin-left: auto;
 }
 
+.usage-choose {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+}
+
+.usage-choose p {
+  margin: 0;
+}
+
+.usage-choose-agent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: center;
+}
+
+.usage-choose-agent label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.usage-choose-agent .usage-choose-name {
+  min-width: 130px;
+  font-weight: 600;
+}
+
 .usage-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));

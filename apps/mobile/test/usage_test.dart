@@ -23,10 +23,21 @@ UsageSample _sample(String agent, String key, double used, int minutes, DateTime
 
 class _FakeStore extends ArcaStore {
   final List<UsageSample> samples;
-  _FakeStore(this.samples);
+  List<String> hidden;
+  final saved = <List<String>>[];
+  _FakeStore(this.samples, {this.hidden = const []});
 
   @override
   Future<List<UsageSample>> usageSamples(int days) async => samples;
+
+  @override
+  Future<List<String>> usageHidden() async => hidden;
+
+  @override
+  Future<List<String>> setUsageHidden(List<String> keys) async {
+    saved.add(keys);
+    return hidden = keys;
+  }
 }
 
 void main() {
@@ -69,4 +80,67 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  test('regra de cota oculta: agente inteiro ou janela', () {
+    expect(isUsageHidden(['codex'], 'codex', 'x:primary'), isTrue);
+    expect(isUsageHidden(['antigravity|gemini:weekly'], 'antigravity', 'gemini:weekly'), isTrue);
+    expect(isUsageHidden(['antigravity|gemini:weekly'], 'antigravity', 'gemini:5h'), isFalse);
+    expect(isUsageHidden(['antigravity|gemini'], 'antigravity', 'gemini:weekly'), isFalse);
+  });
+
+  testWidgets('escolher cotas: oculta e volta a mostrar', (tester) async {
+    tester.view.physicalSize = const Size(360 * 3, 2400 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final store = _FakeStore(samples, hidden: ['codex']);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: arcaTheme(Brightness.light),
+      home: Scaffold(body: SingleChildScrollView(padding: const EdgeInsets.all(16), child: UsagePanel(store: store))),
+    ));
+    await tester.pumpAndSettle();
+
+    // O Codex vem oculto do banco.
+    expect(find.text('Codex · 30 dias'), findsNothing);
+    expect(find.text('Claude Code · 7 dias'), findsOneWidget);
+    expect(find.text('Escolher cotas · 1 oculta'), findsOneWidget);
+
+    // Oculta a janela de 7 dias do Claude Code e mostra o Codex de novo.
+    await tester.tap(find.text('Escolher cotas · 1 oculta'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilterChip, '7 dias'));
+    await tester.pumpAndSettle();
+    expect(store.saved.last, ['codex', 'claude-code|seven_day']);
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'Codex'));
+    await tester.pumpAndSettle();
+    expect(store.saved.last, ['claude-code|seven_day']);
+
+    await tester.tap(find.text('Pronto'));
+    await tester.pumpAndSettle();
+    expect(find.text('Codex · 30 dias'), findsOneWidget);
+    expect(find.text('Claude Code · 7 dias'), findsNothing);
+    expect(find.text('Escolher cotas · 1 oculta'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('agente oculto sem leituras recentes continua no seletor', (tester) async {
+    tester.view.physicalSize = const Size(360 * 3, 2400 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    // O app para de ler um agente oculto: depois de 30 dias ele não tem mais leituras.
+    final store = _FakeStore(samples.where((s) => s.agent == 'claude-code').toList(), hidden: ['codex']);
+    await tester.pumpWidget(MaterialApp(
+      theme: arcaTheme(Brightness.light),
+      home: Scaffold(body: SingleChildScrollView(child: UsagePanel(store: store))),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Escolher cotas · 1 oculta'));
+    await tester.pumpAndSettle();
+    expect(find.text('sem leituras recentes'), findsOneWidget);
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'Codex'));
+    await tester.pumpAndSettle();
+    expect(store.saved.last, isEmpty);
+    expect(find.widgetWithText(CheckboxListTile, 'Codex'), findsNothing, reason: 'visível e sem leituras: sai da lista');
+    expect(tester.takeException(), isNull);
+  });
 }
