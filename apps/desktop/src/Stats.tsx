@@ -466,14 +466,14 @@ function ProjectDayChart({ buckets }: { buckets: ProjectDayBucket[] }) {
         <div key={i} className="bar-slot" tabIndex={0} aria-label={`${b.tip}: ${totals[i]} concluídas`}>
           <div className="stack" style={{ height: `${(totals[i] / top) * 100}%` }}>
             {b.rows.map((row) => (
-              <div key={row.name} className="seg project" style={{ flexGrow: row.count, background: row.isNone ? "var(--idle)" : projectColor(row.name) }} />
+              <div key={row.isNone ? "" : row.name} className="seg project" style={{ flexGrow: row.count, background: row.isNone ? "var(--idle)" : projectColor(row.name) }} />
             ))}
           </div>
           {b.rows.length > 0 && (
             <div className={`bar-tip ${tipSide(i, buckets.length)}`} role="tooltip">
               <span>{b.tip}</span>
               {[...b.rows].reverse().map((row) => (
-                <div key={row.name} className="tip-row">
+                <div key={row.isNone ? "" : row.name} className="tip-row">
                   <span className="swatch" style={{ background: row.isNone ? "var(--idle)" : projectColor(row.name) }} />
                   {row.name}
                   <strong>{row.count}</strong>

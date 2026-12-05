@@ -1,6 +1,8 @@
 // Tela de gráficos: a mesma do app desktop (apps/desktop/src/Stats.tsx), em uma coluna.
 // Tudo é calculado aqui a partir do histórico, das fotos diárias de estante/carrinho e do board
 // sem filtro. No celular não há hover: tocar numa coluna mostra os números dela.
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'models.dart';
@@ -463,18 +465,22 @@ class _StatsScreenState extends State<StatsScreen> {
           Text('últimos 30 dias', style: TextStyle(fontSize: 12, color: c.muted)),
         ]),
         const SizedBox(height: 10),
-        SizedBox(
-          height: 48,
+        // Altura mínima para o gráfico não pular nos dias com poucos projetos; cresce quando há
+        // mais projetos do que cabem em uma linha (o número de projetos por dia não tem limite).
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
           child: selected == null
               ? Align(alignment: Alignment.centerLeft, child: Text('Toque numa coluna para ver os projetos.', style: TextStyle(fontSize: 12, color: c.muted)))
-              : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+              : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('${selected.tip} · ${selected.total} ${selected.total == 1 ? 'concluída' : 'concluídas'}', style: TextStyle(fontSize: 12, color: c.muted)),
-                  Wrap(spacing: 12, children: [
+                  const SizedBox(height: 2),
+                  Wrap(spacing: 12, runSpacing: 2, children: [
                     for (final row in selected.rows)
                       Row(mainAxisSize: MainAxisSize.min, children: [
                         _Swatch(row.isNone ? c.idle : projectColor(row.name)),
                         const SizedBox(width: 5),
-                        Text('${row.name} ', style: const TextStyle(fontSize: 13)),
+                        // Nome longo encolhe com reticências em vez de passar da largura.
+                        Flexible(child: Text('${row.name} ', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
                         Text('${row.count}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                       ]),
                   ]),
@@ -599,6 +605,9 @@ class _BarChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.arca;
     final totals = [for (final s in stacks) s.fold<int>(0, (sum, p) => sum + p.$2)];
+    // Respiro entre as fatias. Ele sai da altura disponível da coluna: sem isso, uma coluna no
+    // topo da escala com k fatias passaria da altura do gráfico em 1,5 px × (k − 1).
+    const gap = 1.5;
     final scale = _niceScale(totals.fold(0, (a, b) => a > b ? a : b));
     final n = stacks.length;
     // Rótulos contados a partir do fim: a coluna mais recente sempre tem o seu.
@@ -641,9 +650,8 @@ class _BarChart extends StatelessWidget {
                           child: Column(mainAxisSize: MainAxisSize.min, children: [
                             for (final (j, (color, v)) in stacks[i].where((p) => p.$2 > 0).toList().reversed.indexed)
                               Container(
-                                height: v / scale.top * height,
-                                // Respiro de 1,5 px da superfície entre as fatias.
-                                margin: EdgeInsets.only(top: j == 0 ? 0 : 1.5),
+                                height: v / scale.top * math.max(0.0, height - gap * (stacks[i].where((p) => p.$2 > 0).length - 1)),
+                                margin: EdgeInsets.only(top: j == 0 ? 0 : gap),
                                 decoration: BoxDecoration(
                                   color: color,
                                   borderRadius: j == 0 ? const BorderRadius.vertical(top: Radius.circular(3)) : null,
