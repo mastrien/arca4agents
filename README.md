@@ -64,6 +64,8 @@ arca project which                        # projeto da pasta atual (pasta vincul
 arca project list                         # pastas e contagem: estante · carrinho · feitas
 arca project policy mestrado none
 arca project rename mestrado dissertacao
+arca project mute mestrado                # some dos seletores e filtros dos apps; fica no histórico e nas estatísticas
+arca project unmute mestrado
 arca project unlink C:\pesquisa\mestrado
 arca project delete dissertacao           # as tarefas ficam sem projeto
 ```

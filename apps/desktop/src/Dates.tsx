@@ -5,6 +5,7 @@ import {
   DatesOverview,
   projectColor,
   ProjectView,
+  selectableProjects,
   UpcomingItemView,
   UpcomingKind,
 } from "./api";
@@ -443,7 +444,7 @@ export default function Dates({ projects, onBack, onBoardChanged, initialTab = "
             </div>
             <select value={newProject} onChange={(e) => setNewProject(e.target.value)}>
               <option value="">Sem projeto</option>
-              {projects.map((p) => (
+              {selectableProjects(projects, newProject).map((p) => (
                 <option key={p.id} value={p.name}>
                   {p.name}
                 </option>
@@ -789,7 +790,7 @@ export default function Dates({ projects, onBack, onBoardChanged, initialTab = "
                 onChange={(e) => setEventForm({ ...eventForm, project: e.target.value })}
               >
                 <option value="">Sem projeto</option>
-                {projects.map((p) => (
+                {selectableProjects(projects, eventForm.project).map((p) => (
                   <option key={p.id} value={p.name}>
                     {p.name}
                   </option>

@@ -260,6 +260,18 @@ pub fn project_policy(db: &Database, name: &str, policy: Policy) -> Result<()> {
   Ok(())
 }
 
+/// Silencia (ou não) um projeto: some dos seletores e filtros dos apps, mas fica no histórico.
+pub fn project_mute(db: &Database, name: &str, muted: bool) -> Result<()> {
+  let id = db.project_id(name)?;
+  db.set_project_muted(id, muted)?;
+  if muted {
+    println!("Projeto '{name}' silenciado: fora dos seletores dos apps, mas segue no histórico e nas estatísticas.");
+  } else {
+    println!("Projeto '{name}' voltou a aparecer nos seletores.");
+  }
+  Ok(())
+}
+
 fn folder_or_cwd(folder: Option<&str>) -> Result<String> {
   match folder {
     Some(f) => paths::normalize(f),

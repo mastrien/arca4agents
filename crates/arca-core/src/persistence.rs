@@ -166,6 +166,8 @@ pub struct Project {
   pub done: u32,
   /// Janela de "ativo agora" do projeto; `None` usa a global.
   pub active_window: Option<i64>,
+  /// Silenciado: fora dos seletores e filtros de tarefas, mas ainda no histórico e nas estatísticas.
+  pub muted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -683,7 +685,7 @@ impl Database {
           (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.project_id AND t.task_status = 'CART'),
           (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.project_id AND t.task_status = 'DONE')
             + (SELECT COUNT(*) FROM task_history h WHERE h.task_history_project_id = p.project_id),
-          p.active_window_minutes
+          p.active_window_minutes, p.muted
         FROM projects p ORDER BY p.project_name COLLATE NOCASE"
     )?;
     let mut projects = stmt.query_map([], |row| {
@@ -696,6 +698,7 @@ impl Database {
         cart: row.get(4)?,
         done: row.get(5)?,
         active_window: row.get(6)?,
+        muted: row.get(7)?,
       })
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
 
@@ -730,6 +733,11 @@ impl Database {
 
   pub fn set_project_window(&self, id: i64, minutes: Option<i64>) -> anyhow::Result<()> {
     self.conn.execute("UPDATE projects SET active_window_minutes = ?1 WHERE project_id = ?2", params![minutes, id])?;
+    Ok(())
+  }
+
+  pub fn set_project_muted(&self, id: i64, muted: bool) -> anyhow::Result<()> {
+    self.conn.execute("UPDATE projects SET muted = ?1 WHERE project_id = ?2", params![muted, id])?;
     Ok(())
   }
 

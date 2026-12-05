@@ -96,6 +96,9 @@ pub struct ProjectView {
   pub shelf: u32,
   pub cart: u32,
   pub done: u32,
+  /// Silenciado: os apps o tiram dos seletores e filtros de tarefas, mas ele segue no histórico,
+  /// nas estatísticas e na lista de projetos.
+  pub muted: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -250,6 +253,7 @@ fn project_view(project: &Project) -> ProjectView {
     shelf: project.shelf,
     cart: project.cart,
     done: project.done,
+    muted: project.muted,
   }
 }
 
@@ -447,6 +451,7 @@ pub struct ProjectChanges {
   pub policy: Option<String>,
   /// Minutos; 0 volta a usar a janela global.
   pub active_window: Option<i64>,
+  pub muted: Option<bool>,
 }
 
 pub fn edit_project(db: &Database, id: i64, changes: &ProjectChanges) -> Result<()> {
@@ -458,6 +463,9 @@ pub fn edit_project(db: &Database, id: i64, changes: &ProjectChanges) -> Result<
   }
   if let Some(minutes) = changes.active_window {
     db.set_project_window(id, (minutes > 0).then_some(minutes))?;
+  }
+  if let Some(muted) = changes.muted {
+    db.set_project_muted(id, muted)?;
   }
   Ok(())
 }
@@ -770,6 +778,22 @@ pub fn delete_tracked_date(db: &Database, id: i64) -> Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn muting_a_project_keeps_its_tasks_and_history() {
+    let db = Database::open_in_memory().unwrap();
+    let id = add_project(&db, "tcc", "OWN").unwrap();
+    add_task(&db, &TaskInput { title: "Revisar".into(), project: Some("tcc".into()), ..Default::default() }).unwrap();
+    edit_project(&db, id, &ProjectChanges { muted: Some(true), ..Default::default() }).unwrap();
+    let board = board(&db, &BoardFilter::default()).unwrap();
+    assert!(board.projects[0].muted);
+    assert_eq!(board.cart[0].project.as_deref(), Some("tcc"));
+    // Outras mudanças não mexem no silêncio.
+    edit_project(&db, id, &ProjectChanges { policy: Some("ALL".into()), ..Default::default() }).unwrap();
+    assert!(super::board(&db, &BoardFilter::default()).unwrap().projects[0].muted);
+    edit_project(&db, id, &ProjectChanges { muted: Some(false), ..Default::default() }).unwrap();
+    assert!(!super::board(&db, &BoardFilter::default()).unwrap().projects[0].muted);
+  }
 
   #[test]
   fn board_groups_and_humanizes() {
