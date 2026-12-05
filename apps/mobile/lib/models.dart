@@ -27,6 +27,30 @@ class TaskView {
         doneTime = j['done_time'];
 }
 
+/// Mensagem para colar num agente com as tarefas escolhidas: uma linha por tarefa, com o id do
+/// Arca (que o agente usa nas ferramentas do MCP), projeto, prazo e onde a tarefa está.
+String tasksMessage(List<TaskView> tasks) {
+  if (tasks.isEmpty) return '';
+  String place(String status) => switch (status) { 'CART' => 'carrinho', 'SHELF' => 'estante', _ => 'concluída' };
+  final lines = [
+    for (final t in tasks)
+      [
+        '- #${t.id} ${t.title}',
+        if (t.project != null) 'projeto ${t.project}',
+        if (t.dueDate != null) 'prazo ${t.dueDate}${t.dueLabel == null ? '' : ' (${t.dueLabel})'}',
+        if (t.daily) 'diária',
+        place(t.status),
+      ].join(' · '),
+  ];
+  final header = tasks.length == 1 ? 'Tarefa do Arca:' : 'Tarefas do Arca (${tasks.length}):';
+  return [
+    header,
+    ...lines,
+    '',
+    'Os números (#) são os ids no Arca; use-os nas ferramentas do MCP arca (ex.: set_working_task, done_task).',
+  ].join('\n');
+}
+
 class SessionView {
   final String sessionId;
   final String agent;
