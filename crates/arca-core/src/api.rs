@@ -780,7 +780,7 @@ mod tests {
   use super::*;
 
   #[test]
-  fn muting_a_project_keeps_its_tasks_and_history() {
+  fn muting_a_project_keeps_its_tasks_and_survives_other_edits() {
     let db = Database::open_in_memory().unwrap();
     let id = add_project(&db, "tcc", "OWN").unwrap();
     add_task(&db, &TaskInput { title: "Revisar".into(), project: Some("tcc".into()), ..Default::default() }).unwrap();
