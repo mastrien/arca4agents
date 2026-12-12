@@ -50,7 +50,7 @@ Tarefas **diárias** (`task_is_daily`) vivem normalmente no carrinho. Quando con
 - Política por projeto (`projects.agent_policy`):
   - `NONE`: agente só lê.
   - `OWN` (**padrão**): agente cria, edita, conclui, move e apaga apenas tarefas com o seu próprio `created_by`. Nunca toca nas do usuário.
-  - `ALL`: agente pode gerenciar todas as tarefas do projeto.
+  - `ALL`: agente pode criar, editar, mover e concluir todas as tarefas do projeto; **apagar** só as que ele mesmo criou (nas do usuário, usa `suggest_change`).
   - Tarefas sem projeto seguem a política `OWN`.
 - A regra é aplicada **no código do servidor MCP** (não confiar só em instruções no prompt).
 - Identidade do agente: variável de ambiente `ARCA_AGENT` na configuração do MCP/hook. É declarada pelo próprio agente (adequada para uso local, **não é segurança**).
