@@ -218,6 +218,16 @@ enum Commands {
         #[arg(long)]
         all: bool,
     },
+    /// Audit trail of what agents did through MCP (most recent first)
+    Log {
+        /// Only this agent (e.g. claude-code)
+        #[arg(long)]
+        agent: Option<String>,
+
+        /// How many entries to show
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+    },
     /// Apply a change proposed by an agent
     Approve { id: i64 },
     /// Discard a change proposed by an agent
@@ -575,6 +585,7 @@ fn run(action: Commands) -> anyhow::Result<()> {
             arca::mcp::serve(db, agent)
         }
         Commands::Suggestions {all} => arca::list_suggestions(&db, all),
+        Commands::Log {agent, limit} => arca::agent_log(&db, agent.as_deref(), limit),
         Commands::Approve {id} => arca::approve(&db, id),
         Commands::Reject {id} => arca::reject(&db, id),
         Commands::Agents {all, window} => arca::agents(&db, all, window),

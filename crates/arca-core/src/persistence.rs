@@ -400,10 +400,41 @@ fn register_sync_functions(conn: &Connection, clock: &Arc<Mutex<Hlc>>) -> rusqli
   })
 }
 
+/// Quanto tempo a trilha de auditoria dos agentes é mantida.
+pub const AUDIT_RETENTION_DAYS: i64 = 90;
+
+/// Uma chamada de ferramenta do MCP registrada na trilha de auditoria.
+#[derive(Clone, Debug)]
+pub struct AgentAction {
+  pub id: i64,
+  pub at: String,
+  pub agent: String,
+  pub tool: String,
+  pub task_id: Option<i64>,
+  pub summary: String,
+  pub ok: bool,
+}
+
+/// O banco guarda títulos de tarefas: em Unix, só o dono lê (0600). No Windows, o diretório de
+/// dados do usuário já é restrito. Falhas são ignoradas (ex.: sistema de arquivos sem permissões).
+fn restrict_permissions(path: &Path) {
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    if path.is_file() {
+      let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+  }
+  #[cfg(not(unix))]
+  let _ = path;
+}
+
 impl Database {
   pub fn init(db_path: impl AsRef<Path>) -> anyhow::Result<Self> {
+    let db_path = db_path.as_ref();
     let conn = Connection::open(db_path)
       .context("Failed to open SQLite database")?;
+    restrict_permissions(db_path);
     Self::setup(conn)
   }
 
@@ -427,7 +458,10 @@ impl Database {
       // Banco migrado por uma versão mais nova do Arca (ex.: o app desktop atualizou antes da CLI
       // dos hooks). As migrations são só acréscimos (ver MIGRATIONS_DIR), então o que esta
       // versão conhece continua lá: segue com o banco como está, em vez de quebrar.
-      Err(rusqlite_migration::Error::MigrationDefinition(MigrationDefinitionError::DatabaseTooFarAhead)) => {}
+      Err(rusqlite_migration::Error::MigrationDefinition(MigrationDefinitionError::DatabaseTooFarAhead)) => {
+        // stderr, nunca stdout: no `arca mcp` o stdout é do protocolo.
+        eprintln!("arca: o banco foi migrado por uma versão mais nova do Arca; atualize este binário.");
+      }
       Err(error) => return Err(error.into()),
     }
 
@@ -796,6 +830,55 @@ impl Database {
   }
 
   // ---------- Metadados ----------
+
+  // ---------- Auditoria das ações dos agentes ----------
+
+  /// Registra uma chamada de ferramenta do MCP que altera (ou tentou alterar) dados.
+  /// Também apaga o que passou de `AUDIT_RETENTION_DAYS`.
+  pub fn log_agent_action(&self, agent: &str, tool: &str, task_id: Option<i64>, summary: &str, ok: bool) -> anyhow::Result<()> {
+    self.conn.execute(
+      "INSERT INTO agent_actions (agent, tool, task_id, summary, ok) VALUES (?1, ?2, ?3, ?4, ?5)",
+      params![agent, tool, task_id, summary, ok],
+    ).context("Fail to log agent action")?;
+    self.conn.execute(
+      "DELETE FROM agent_actions WHERE at < DATETIME('now', 'localtime', ?1)",
+      params![format!("-{AUDIT_RETENTION_DAYS} days")],
+    )?;
+    Ok(())
+  }
+
+  /// Ações mais recentes primeiro. `agent` é o nome do autor (ex.: `agent:claude-code`).
+  pub fn get_agent_actions(&self, agent: Option<&str>, limit: i64) -> anyhow::Result<Vec<AgentAction>> {
+    let mut stmt = self.conn.prepare(
+      "SELECT agent_action_id, at, agent, tool, task_id, summary, ok FROM agent_actions
+        WHERE (?1 IS NULL OR agent = ?1)
+        ORDER BY agent_action_id DESC LIMIT ?2"
+    )?;
+    let rows = stmt.query_map(params![agent, limit], |row| {
+      Ok(AgentAction {
+        id: row.get(0)?, at: row.get(1)?, agent: row.get(2)?, tool: row.get(3)?,
+        task_id: row.get(4)?, summary: row.get(5)?, ok: row.get(6)?,
+      })
+    })?.collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+  }
+
+  /// Quantas chamadas bem-sucedidas de `tool` o agente fez na última hora (limite de uso).
+  pub fn count_recent_agent_actions(&self, agent: &str, tool: &str) -> anyhow::Result<i64> {
+    Ok(self.conn.query_row(
+      "SELECT COUNT(*) FROM agent_actions
+        WHERE agent = ?1 AND tool = ?2 AND ok = 1 AND at >= DATETIME('now', 'localtime', '-1 hour')",
+      params![agent, tool], |r| r.get(0),
+    )?)
+  }
+
+  /// Sugestões deste agente ainda sem resposta do usuário.
+  pub fn count_pending_suggestions_by(&self, created_by: &str) -> anyhow::Result<i64> {
+    Ok(self.conn.query_row(
+      "SELECT COUNT(*) FROM suggestions WHERE created_by = ?1 AND state = 'PENDING'",
+      params![created_by], |r| r.get(0),
+    )?)
+  }
 
   pub fn get_meta(&self, key: &str) -> anyhow::Result<Option<String>> {
     Ok(self.conn.query_row("SELECT value FROM app_meta WHERE key = ?1", params![key], |r| r.get(0)).optional()?)
@@ -1210,6 +1293,37 @@ mod tests {
 
     let db = Database::init(&path).unwrap();
     assert_eq!(db.get_tasks(TaskFilter::default()).unwrap()[0].title, "antes");
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn agent_actions_are_logged_counted_and_pruned() {
+    let db = Database::open_in_memory().unwrap();
+    db.log_agent_action("agent:claude-code", "add_task", Some(1), "criou", true).unwrap();
+    db.log_agent_action("agent:claude-code", "add_task", None, "recusada", false).unwrap();
+    db.log_agent_action("agent:outro", "add_task", Some(2), "criou", true).unwrap();
+
+    assert_eq!(db.count_recent_agent_actions("agent:claude-code", "add_task").unwrap(), 1);
+    assert_eq!(db.get_agent_actions(None, 10).unwrap().len(), 3);
+    let mine = db.get_agent_actions(Some("agent:claude-code"), 10).unwrap();
+    assert_eq!(mine.len(), 2);
+    assert!(!mine[0].ok, "a mais recente vem primeiro");
+
+    db.conn.execute("UPDATE agent_actions SET at = DATETIME('now', 'localtime', '-91 days') WHERE agent = 'agent:outro'", []).unwrap();
+    db.log_agent_action("agent:claude-code", "done_task", Some(1), "x", true).unwrap();
+    assert_eq!(db.get_agent_actions(None, 10).unwrap().len(), 3, "o registro de 91 dias foi apagado");
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn database_file_is_private_on_unix() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("arca-perm-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("perm.db");
+    let _ = std::fs::remove_file(&path);
+    Database::init(&path).unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     let _ = std::fs::remove_dir_all(&dir);
   }
 

@@ -35,6 +35,19 @@ pub fn can_modify(policy: Policy, agent_author: &str, task: &Task) -> Result<(),
   }
 }
 
+/// O agente pode apagar `task`? Apagar é irreversível, então mesmo em `ALL` só vale para as
+/// tarefas que o próprio agente criou; nas do usuário, ele propõe com `suggest_change`.
+pub fn can_delete(policy: Policy, agent_author: &str, task: &Task) -> Result<(), String> {
+  can_modify(policy, agent_author, task)?;
+  if task.created_by == agent_author {
+    return Ok(());
+  }
+  Err(format!(
+    "Tarefa #{} criada {} ({}): o agente só apaga as tarefas que ele mesmo criou, mesmo na política ALL",
+    task.id, describe_author(&task.created_by), describe_project(task.project_name.as_deref()),
+  ))
+}
+
 fn describe_project(name: Option<&str>) -> String {
   match name {
     Some(name) => format!("projeto '{name}'"),
@@ -88,6 +101,15 @@ mod tests {
   fn all_allows_everything() {
     assert!(can_modify(Policy::All, ME, &task(USER)).is_ok());
     assert!(can_create(Policy::All, None).is_ok());
+  }
+
+  #[test]
+  fn delete_is_limited_to_own_tasks_even_with_all() {
+    assert!(can_delete(Policy::All, ME, &task(ME)).is_ok());
+    let err = can_delete(Policy::All, ME, &task(USER)).unwrap_err();
+    assert!(err.contains("só apaga as tarefas que ele mesmo criou"), "{err}");
+    assert!(can_delete(Policy::Own, ME, &task(USER)).is_err());
+    assert!(can_delete(Policy::None, ME, &task(ME)).is_err());
   }
 
   #[test]

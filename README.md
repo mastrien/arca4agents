@@ -200,7 +200,10 @@ Todas operam por **id** e passam pela política do projeto, aplicada no servidor
 |---|---|
 | `NONE` | só ler |
 | `OWN` (padrão; também para tarefas sem projeto) | criar, e alterar/mover/concluir/apagar só as tarefas que ele criou |
-| `ALL` | gerenciar todas as tarefas do projeto |
+| `ALL` | criar, editar, mover e concluir todas as tarefas do projeto; **apagar** só as que ele criou |
+
+Apagar é irreversível, então mesmo em `ALL` o agente só apaga as próprias tarefas; nas suas ele propõe
+com `suggest_change` (ação `DELETE`).
 
 Uma violação devolve um erro de ferramenta com o motivo (ex.: "Tarefa #12 criada pelo usuário;
 política OWN ..."). `list_tasks` informa em `can_modify` o que o agente pode alterar. Tarefas criadas
@@ -216,6 +219,25 @@ Toda chamada de ferramenta conta como sinal de vida. Ela vai para a sessão dos 
 agente na mesma pasta (ou no mesmo projeto). Se o agente não tem hooks, o servidor registra uma
 sessão própria, encerrada quando ele fecha. `report_activity` informa um estado explícito, e
 `set_working_task` liga a sessão à tarefa em andamento.
+
+### Segurança do servidor MCP
+
+- **Texto não confiável.** Títulos e motivos podem vir de outros agentes ou de texto colado por você.
+  O servidor limita títulos a 200 caracteres e motivos a 500, recusa quebras de linha e caracteres de
+  controle, e as instruções dizem ao agente para tratá-los como dados, nunca como ordens. Isso reduz
+  o risco de injeção de prompt, mas não o elimina.
+- **Auditoria.** Toda chamada que altera dados (inclusive as recusadas pela política) fica registrada
+  só neste aparelho (não entra no `arca sync`) por 90 dias: `arca log [--agent claude-code] [--limit 50]`.
+- **Limites por agente.** Até 30 tarefas criadas por hora (`ARCA_MAX_TASKS_PER_HOUR`) e 20 sugestões
+  pendentes (`ARCA_MAX_PENDING_SUGGESTIONS`). `list_tasks` devolve até 200 tarefas (`limit`, máximo 1000);
+  se houver mais, o último item da lista traz `{"truncated": true, ...}`.
+- **Identidade do agente não é segurança.** `--agent`/`ARCA_AGENT` é declarado pelo próprio agente e serve
+  para separar o que cada um criou, não para impedir que um processo se passe por outro. Qualquer
+  processo do seu usuário também lê o banco SQLite diretamente. O `cwd` informado precisa ser um
+  caminho absoluto. Em Linux e macOS o arquivo do banco é criado com permissão 0600.
+- **Instalação.** Cada release publica `SHA256SUMS` com os hashes da CLI e do APK; confira antes de
+  registrar o `arca mcp` num agente (`sha256sum -c SHA256SUMS --ignore-missing`). Para compilar,
+  prefira `cargo install --locked --git https://github.com/mastrien/arca4agents --tag vX.Y.Z arca`.
 
 ### Sugestões
 

@@ -229,7 +229,7 @@ pub fn render_sessions(sessions: &[Session], now: NaiveDateTime, window: ActiveW
 
 // ---------- Sugestões ----------
 
-fn agent_display(created_by: &str) -> &str {
+pub fn agent_display(created_by: &str) -> &str {
   created_by.strip_prefix(AGENT_PREFIX).unwrap_or(created_by)
 }
 

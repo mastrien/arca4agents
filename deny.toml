@@ -1,0 +1,13 @@
+# cargo deny check advisories bans sources  (licenças ficam de fora por enquanto)
+[advisories]
+version = 2
+
+[bans]
+# Várias versões da mesma dependência são normais no ecossistema (Tauri, Flutter bridge).
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

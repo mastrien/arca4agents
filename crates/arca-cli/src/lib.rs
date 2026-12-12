@@ -481,6 +481,23 @@ pub fn list_suggestions(db: &Database, all: bool) -> Result<()> {
   Ok(())
 }
 
+/// Trilha de auditoria das ações dos agentes pelo MCP, da mais recente para a mais antiga.
+pub fn agent_log(db: &Database, agent: Option<&str>, limit: i64) -> Result<()> {
+  let author = agent.map(agents::agent_author);
+  let actions = db.get_agent_actions(author.as_deref(), limit.clamp(1, 1000))?;
+  if actions.is_empty() {
+    println!("{}", "Nenhuma ação de agente registrada.".dimmed());
+    return Ok(());
+  }
+  for action in actions {
+    let mark = if action.ok { "ok".green() } else { "recusada".red() };
+    let task = action.task_id.map(|id| format!(" #{id}")).unwrap_or_default();
+    println!("{} {} {}{} {}  {}", action.at.dimmed(), render::agent_display(&action.agent).yellow(),
+      action.tool.bold(), task.purple(), action.summary, mark);
+  }
+  Ok(())
+}
+
 pub fn approve(db: &Database, id: i64) -> Result<()> {
   let suggestion = suggestions::approve(db, id)?;
   println!("{} {} #{} {}", "Aprovada:".green(), suggestions::describe(&suggestion), suggestion.task_id, suggestion.task_title);
