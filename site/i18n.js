@@ -109,7 +109,8 @@ window.ARCA_I18N = {
     faq7Q: 'How much does it cost?', faq7A: 'Nothing. The code and the installers are on GitHub.',
     ctaH2: 'Catch the next idea on the go; the agent handles it at home.',
     basedOnHtml: 'Arca for Agents · based on <a href="https://github.com/mastrien/arca">Arca</a>',
-    creditsHtml: 'Icons from <a href="https://simpleicons.org">Simple Icons</a> and <a href="https://lobehub.com/icons">LobeHub Icons</a>. The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the <a href="https://creativecommons.org/licenses/by/3.0/">Creative Commons 3.0 Attribution License</a>. Trademarks belong to their owners.'
+    creditsHtml: 'Icons from <a href="https://simpleicons.org">Simple Icons</a> and <a href="https://lobehub.com/icons">LobeHub Icons</a>. The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the <a href="https://creativecommons.org/licenses/by/3.0/">Creative Commons 3.0 Attribution License</a>. Trademarks belong to their owners.',
+    analyticsNote: 'This site uses Cloudflare Web Analytics to count visits, with no cookies or personal tracking.'
   },
 
   js: {
