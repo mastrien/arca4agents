@@ -82,9 +82,12 @@ stdout dos hooks `SessionStart` e `UserPromptSubmit` entra no contexto do agente
 
 | Evento do hook | Estado |
 |---|---|
-| `SessionStart`, `UserPromptSubmit`, `PostToolUse` | `WORKING` |
-| `Stop`, `Notification` | `WAITING` |
+| `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PreInvocation` (Antigravity) | `WORKING` |
+| `Stop`, `Notification`, `PermissionRequest` e `Interrupt` (Codex) | `WAITING` |
 | `SessionEnd` | `ENDED` |
+
+O Antigravity manda os mesmos dados em camelCase (`conversationId`, `hookEventName`); o
+`arca ping` aceita os dois formatos.
 
 ```sh
 arca agents                       # sessões por projeto
@@ -110,10 +113,15 @@ aparecer.
 O nome do agente vem de `--agent` ou da variável `ARCA_AGENT`. Ele é declarado pelo próprio
 agente: serve para uso local e **não é** um mecanismo de segurança.
 
-### Hooks do Claude Code
+### Hooks dos agentes
 
-Adicione em `~/.claude/settings.json` (ou no `.claude/settings.json` de um projeto). O `arca`
-precisa estar no `PATH`. No Windows, o Claude Code executa hooks no Git Bash quando ele está instalado.
+Os três agentes chamam o mesmo `arca ping`; só muda o arquivo de configuração. O `arca`
+precisa estar no `PATH`. Use em `--agent` o mesmo nome do registro do MCP (`claude-code`,
+`codex`, `antigravity`): assim as chamadas de ferramenta do MCP caem na sessão dos hooks.
+
+#### Hooks do Claude Code
+
+Adicione em `~/.claude/settings.json` (ou no `.claude/settings.json` de um projeto). No Windows, o Claude Code executa hooks no Git Bash quando ele está instalado.
 
 ```json
 {
@@ -149,6 +157,56 @@ O `PostToolUse` existe porque uma pergunta ou um pedido de permissão disparam `
 ("esperando você"), mas a resposta não dispara `UserPromptSubmit`. Sem ele, a sessão ficaria
 "esperando" enquanto o agente trabalha. O ping é síncrono (cerca de 60 ms) de propósito: com
 `async`, ele poderia terminar depois do `Stop` e deixar a sessão como "trabalhando".
+
+#### Hooks do Codex
+
+Crie `~/.codex/hooks.json` (no Windows, `%USERPROFILE%\.codex\hooks.json`) ou o
+`.codex/hooks.json` de um projeto confiável. Os hooks já vêm ligados no Codex, mas cada hook novo
+ou alterado só roda depois de revisado: abra `/hooks` no Codex e marque-os como confiáveis.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }]
+  }
+}
+```
+
+O Codex manda no stdin o mesmo JSON do Claude Code. Ele não tem `Notification`: o pedido de
+aprovação chega pelo `PermissionRequest`, e a volta ao trabalho, pelo `PostToolUse`. O
+`SessionEnd` e o `Interrupt` têm no máximo 3 s de timeout, folga de sobra para o ping. Quem já
+declara hooks em `config.toml` pode usar a forma em TOML, `[[hooks.Stop]]` e
+`[[hooks.Stop.hooks]]`; não use os dois formatos no mesmo nível, porque o Codex avisa na abertura.
+
+#### Hooks do Antigravity
+
+Crie `.agents/hooks.json` na raiz do workspace ou o global `~/.gemini/config/hooks.json`. Os dois
+valem para o app, o IDE e o CLI (`agy`); hooks em `~/.gemini/antigravity-cli/settings.json` não são
+lidos. O formato é diferente: cada entrada tem um nome, e só os eventos de ferramenta levam
+`matcher`.
+
+```json
+{
+  "arca": {
+    "SessionStart": [{ "type": "command", "command": "arca ping --agent antigravity", "timeout": 5 }],
+    "PreInvocation": [{ "type": "command", "command": "arca ping --agent antigravity", "timeout": 5 }],
+    "PostToolUse": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "arca ping --agent antigravity", "timeout": 5 }] }
+    ],
+    "Stop": [{ "type": "command", "command": "arca ping --agent antigravity", "timeout": 5 }]
+  }
+}
+```
+
+Os hooks aparecem em Customizations › Hooks no painel do agente (app e IDE) e em `/hooks` no CLI.
+O Antigravity não tem evento de fim de sessão nem de "esperando você" no meio da resposta: a sessão
+fica "esperando" depois do `Stop` e vira "possivelmente parada" quando passa a janela de atividade.
 
 ## Cota dos agentes
 
@@ -209,10 +267,12 @@ Uma violação devolve um erro de ferramenta com o motivo (ex.: "Tarefa #12 cria
 política OWN ..."). `list_tasks` informa em `can_modify` o que o agente pode alterar. Tarefas criadas
 por agentes vão para a estante por padrão e ficam com `created_by = agent:<nome>`.
 
-Registro no Claude Code:
+Registro em cada agente:
 
 ```sh
 claude mcp add --scope user arca -- arca mcp --agent claude-code
+codex mcp add arca -- arca mcp --agent codex
+agy mcp add arca -- arca mcp --agent antigravity
 ```
 
 Toda chamada de ferramenta conta como sinal de vida. Ela vai para a sessão dos hooks do mesmo
@@ -299,7 +359,14 @@ repositório e **precisam de backup**: sem elas, os apps instalados deixam de ac
 ```
 crates/arca-core   núcleo (banco, migrations, rollover, política, sugestões, sync); não imprime nada
 crates/arca-cli    binário `arca` (CLI, MCP, hooks)
+site/              landing page (HTML, CSS e JS sem build), publicada no GitHub Pages
 ```
+
+A landing page é estática: abra `site/index.html` no navegador para ver. O workflow `pages.yml`
+publica a pasta a cada push em `main` que mexa nela (em Settings › Pages, a fonte precisa ser
+"GitHub Actions"). A imagem de prévia de link `site/og.png` sai de `scripts/og/og.html`; para
+gerá-la de novo, rode `bash scripts/og/render.sh` (usa o Chrome ou o Edge em modo headless).
+As novidades e a versão no topo da página são escritas à mão: atualize-as junto com cada release.
 
 ```sh
 cargo test
