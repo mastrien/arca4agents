@@ -23,13 +23,16 @@ pub fn agent_author(name: &str) -> String {
   format!("{AGENT_PREFIX}{name}")
 }
 
-/// Estado correspondente a cada evento de hook do Claude Code.
+/// Estado correspondente a cada evento de hook do Claude Code, do Codex e do Antigravity.
 pub fn state_for_hook_event(event: &str) -> Option<SessionState> {
   match event {
     // PostToolUse cobre a volta ao trabalho depois de uma pergunta ou pedido de permissão,
     // que disparam Notification (WAITING) mas não UserPromptSubmit.
-    "SessionStart" | "UserPromptSubmit" | "PostToolUse" => Some(SessionState::Working),
-    "Stop" | "Notification" => Some(SessionState::Waiting),
+    // PreInvocation (Antigravity) roda antes de cada chamada ao modelo: é o mais perto de um
+    // UserPromptSubmit que ele tem.
+    "SessionStart" | "UserPromptSubmit" | "PostToolUse" | "PreInvocation" => Some(SessionState::Working),
+    // PermissionRequest e Interrupt são do Codex.
+    "Stop" | "Notification" | "PermissionRequest" | "Interrupt" => Some(SessionState::Waiting),
     "SessionEnd" => Some(SessionState::Ended),
     _ => None,
   }
@@ -48,8 +51,21 @@ pub struct Ping<'a> {
 
 /// Registra o sinal de vida. `hook_input` é o JSON do hook (`session_id`, `cwd`,
 /// `hook_event_name`), ou `Null`. Eventos que não mudam o estado são ignorados.
+/// O Antigravity manda os mesmos dados em camelCase (`conversationId`, `hookEventName`,
+/// `transcriptPath`); por isso cada campo também é procurado pelo nome dele.
 pub fn record_ping(db: &Database, ping: Ping, hook_input: &serde_json::Value) -> Result<()> {
-  let field = |name: &str| hook_input.get(name).and_then(|v| v.as_str()).map(str::to_string);
+  let field = |name: &str| {
+    let alias = match name {
+      "session_id" => "conversationId",
+      "hook_event_name" => "hookEventName",
+      "transcript_path" => "transcriptPath",
+      other => other,
+    };
+    [name, alias].into_iter()
+      .find_map(|key| hook_input.get(key).and_then(|v| v.as_str()))
+      .filter(|v| !v.is_empty())
+      .map(str::to_string)
+  };
 
   let state = match ping.state {
     Some(state) => state,
@@ -252,6 +268,26 @@ mod tests {
     assert_eq!(state_for_hook_event("Notification"), Some(SessionState::Waiting));
     assert_eq!(state_for_hook_event("SessionEnd"), Some(SessionState::Ended));
     assert_eq!(state_for_hook_event("PreToolUse"), None);
+    // Codex
+    assert_eq!(state_for_hook_event("PermissionRequest"), Some(SessionState::Waiting));
+    assert_eq!(state_for_hook_event("Interrupt"), Some(SessionState::Waiting));
+    // Antigravity
+    assert_eq!(state_for_hook_event("PreInvocation"), Some(SessionState::Working));
+    assert_eq!(state_for_hook_event("PostInvocation"), None);
+  }
+
+  #[test]
+  fn ping_reads_antigravity_camel_case_input() {
+    let db = Database::open_in_memory().unwrap();
+    let input = serde_json::json!({
+      "conversationId": "ec33ebf9", "cwd": "/tmp/agy", "hookEventName": "Stop",
+      "workspacePaths": ["/tmp/agy"], "fullyIdle": true,
+    });
+    record_ping(&db, Ping { agent: Some("antigravity"), ..Default::default() }, &input).unwrap();
+    let session = db.get_sessions().unwrap().remove(0);
+    assert_eq!(session.session_id, "ec33ebf9");
+    assert_eq!(session.state, SessionState::Waiting);
+    assert!(session.cwd.ends_with("/tmp/agy"));
   }
 
   #[test]
