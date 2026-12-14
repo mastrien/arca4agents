@@ -4,6 +4,7 @@ Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e 
 
 ## Próxima versão
 
+- **Seção Agentes filtrada pelos últimos 7 dias:** tanto no desktop quanto no celular, apenas sessões com sinal há menos de 7 dias aparecem por padrão; sessões mais antigas ficam recolhidas atrás do botão `"Ver mais"`.
 - **Painel lateral no desktop:** altura dividida meio a meio entre Agentes e Sugestões quando ambos têm itens, mantendo cada card legível e compacto quando vazio.
 - **Tema claro, escuro e sistema:** seletor independente por aparelho no desktop (botão na barra superior e paleta `Ctrl+K`) e no celular (`Mais › Aparência`).
 

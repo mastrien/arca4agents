@@ -64,6 +64,8 @@ class SessionView {
   final String? origin;
   /// Link da sessão no controle remoto nativo do agente (Remote Control do Claude Code).
   final String? remoteUrl;
+  /// Verdadeiro se a sessão teve sinal há menos de 7 dias (visível por padrão em "Agentes").
+  final bool isRecent;
 
   SessionView.fromJson(Map<String, dynamic> j)
       : sessionId = j['session_id'],
@@ -75,7 +77,8 @@ class SessionView {
         taskId = j['task_id'],
         taskTitle = j['task_title'],
         origin = j['origin'],
-        remoteUrl = j['remote_url'];
+        remoteUrl = j['remote_url'],
+        isRecent = j['is_recent'] ?? true;
 
   /// Projeto, ou a origem quando não há projeto.
   String get place => project ?? origin ?? 'sem projeto';

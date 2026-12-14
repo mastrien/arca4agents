@@ -781,15 +781,72 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
 
 // ---------- Agentes e sugestões ----------
 
-class AgentsScreen extends StatelessWidget {
+class AgentsScreen extends StatefulWidget {
   final ArcaStore store;
   final Board board;
   const AgentsScreen({super.key, required this.store, required this.board});
 
   @override
+  State<AgentsScreen> createState() => _AgentsScreenState();
+}
+
+class _AgentsScreenState extends State<AgentsScreen> {
+  bool _showOlder = false;
+
+  Widget _buildSessionsPanel(BuildContext context, List<SessionView> list) {
+    final c = context.arca;
+    return Panel(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Column(children: [
+        for (final (i, s) in list.indexed)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(border: i == 0 ? null : Border(top: BorderSide(color: c.lineSoft))),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Padding(padding: const EdgeInsets.only(top: 6), child: StatusDot(s.activity)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text.rich(TextSpan(children: [
+                    TextSpan(text: s.agent, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    TextSpan(
+                      text: ' ${s.activityLabel}',
+                      style: TextStyle(color: switch (s.activity) { 'working' => c.accent, 'waiting' => c.attention, _ => c.muted }),
+                    ),
+                  ]), style: const TextStyle(fontSize: 15)),
+                  const SizedBox(height: 3),
+                  Text(
+                    [
+                      s.place,
+                      if (s.taskId != null && s.taskTitle != null) 'em #${s.taskId} ${s.taskTitle}',
+                      s.activity == 'possibly_stopped' ? 'último sinal ${s.lastSeenLabel}' : s.lastSeenLabel,
+                    ].join(' · '),
+                    style: TextStyle(fontSize: 13, color: c.muted),
+                  ),
+                  if (s.remoteUrl != null && s.activity != 'ended')
+                    TextButton.icon(
+                      style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                      onPressed: () => openRemote(context, s.remoteUrl!),
+                      icon: const Icon(Icons.open_in_new, size: 15),
+                      label: const Text('Abrir no Claude'),
+                    ),
+                ]),
+              ),
+            ]),
+          ),
+      ]),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.arca;
-    final waiting = board.sessions.where((s) => s.activity == 'waiting').toList();
+    final store = widget.store;
+    final board = widget.board;
+    final recent = board.sessions.where((s) => s.isRecent).toList();
+    final older = board.sessions.where((s) => !s.isRecent).toList();
+    final visible = _showOlder ? board.sessions : recent;
+    final waiting = visible.where((s) => s.activity == 'waiting').toList();
     final pending = waiting.length + board.suggestions.length;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -874,49 +931,30 @@ class AgentsScreen extends StatelessWidget {
               const SizedBox(height: 8),
             ],
             const SectionTitle('Sessões'),
-            if (board.sessions.isEmpty)
-              Panel(child: Text('Nenhuma sessão nos últimos minutos.', style: TextStyle(color: c.muted)))
-            else
+            if (recent.isEmpty)
               Panel(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                child: Column(children: [
-                  for (final (i, s) in board.sessions.indexed)
-                    Container(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      decoration: BoxDecoration(border: i == 0 ? null : Border(top: BorderSide(color: c.lineSoft))),
-                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Padding(padding: const EdgeInsets.only(top: 6), child: StatusDot(s.activity)),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text.rich(TextSpan(children: [
-                              TextSpan(text: s.agent, style: const TextStyle(fontWeight: FontWeight.w600)),
-                              TextSpan(
-                                text: ' ${s.activityLabel}',
-                                style: TextStyle(color: switch (s.activity) { 'working' => c.accent, 'waiting' => c.attention, _ => c.muted }),
-                              ),
-                            ]), style: const TextStyle(fontSize: 15)),
-                            const SizedBox(height: 3),
-                            Text(
-                              [
-                                s.place,
-                                if (s.taskId != null && s.taskTitle != null) 'em #${s.taskId} ${s.taskTitle}',
-                                s.activity == 'possibly_stopped' ? 'último sinal ${s.lastSeenLabel}' : s.lastSeenLabel,
-                              ].join(' · '),
-                              style: TextStyle(fontSize: 13, color: c.muted),
-                            ),
-                            if (s.remoteUrl != null && s.activity != 'ended')
-                              TextButton.icon(
-                                style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
-                                onPressed: () => openRemote(context, s.remoteUrl!),
-                                icon: const Icon(Icons.open_in_new, size: 15),
-                                label: const Text('Abrir no Claude'),
-                              ),
-                          ]),
-                        ),
-                      ]),
-                    ),
-                ]),
+                child: Text(
+                  older.isNotEmpty ? 'Nenhuma sessão nos últimos 7 dias.' : 'Nenhuma sessão nos últimos minutos.',
+                  style: TextStyle(color: c.muted),
+                ),
+              )
+            else
+              _buildSessionsPanel(context, recent),
+            if (_showOlder && older.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const SectionTitle('Há mais de 7 dias'),
+              _buildSessionsPanel(context, older),
+            ],
+            if (older.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton(
+                    onPressed: () => setState(() => _showOlder = !_showOlder),
+                    child: Text(_showOlder ? 'Ver menos' : 'Ver mais (${older.length})'),
+                  ),
+                ),
               ),
             Padding(
               padding: const EdgeInsets.only(top: 8),

@@ -6,6 +6,7 @@ import 'package:ota_update/ota_update.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'changelog.dart';
+import 'models.dart';
 import 'screens.dart';
 import 'src/rust/api/arca.dart' as arca;
 import 'src/rust/frb_generated.dart';
@@ -31,6 +32,9 @@ Future<void> main() async {
   await store.start();
   runApp(ArcaApp(store: store));
 }
+
+int agentsAttentionCount(Board? board) =>
+    board == null ? 0 : board.suggestions.length + board.sessions.where((s) => s.activity == 'waiting' && s.isRecent).length;
 
 class ArcaApp extends StatelessWidget {
   final ArcaStore store;
@@ -95,7 +99,7 @@ class _HomeScreenState extends State<HomeScreen> {
       listenable: store,
       builder: (context, _) {
         final board = store.board;
-        final attention = board == null ? 0 : board.suggestions.length + board.sessions.where((s) => s.activity == 'waiting').length;
+        final attention = agentsAttentionCount(board);
         return Scaffold(
           body: SafeArea(
             bottom: false,

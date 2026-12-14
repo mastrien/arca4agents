@@ -35,6 +35,8 @@ export interface SessionView {
   origin: string | null;
   // Link da sessão no controle remoto nativo do agente (Remote Control do Claude Code).
   remote_url: string | null;
+  // Verdadeiro se a sessão teve sinal há menos de 7 dias (visível por padrão em "Agentes").
+  is_recent: boolean;
 }
 
 export interface SuggestionView {
