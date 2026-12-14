@@ -2499,6 +2499,10 @@ button.link-button:hover {
   color: #fff;
 }
 
+:root[data-theme="dark"] .dates-page .btn-primary {
+  color: #0d1a15;
+}
+
 .dates-page .btn-primary:disabled {
   opacity: 0.55;
   cursor: default;

@@ -49,6 +49,12 @@ function normalizeThemeMode(raw: string | null | undefined): ThemeMode {
   return raw === "light" || raw === "dark" || raw === "system" ? raw : "system";
 }
 
+function applyResolvedTheme(mode: ThemeMode) {
+  const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+  const resolved = mode === "system" ? (media?.matches ? "dark" : "light") : mode;
+  document.documentElement.dataset.theme = resolved;
+}
+
 type Modal =
   | { kind: "edit"; task: TaskView }
   | { kind: "projects" }
@@ -74,23 +80,26 @@ export default function App() {
   const [version, setVersion] = useState<string | null>(null);
   const [changelog, setChangelog] = useState<ChangelogView | null>(null);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => normalizeThemeMode(localStorage.getItem(THEME_KEY)));
+  const themeSeqRef = useRef(0);
   const [update, setUpdate] = useState<Update | null>(null);
   const [updateProgress, setUpdateProgress] = useState<string | null>(null);
   useEffect(() => {
+    const mountThemeSeq = themeSeqRef.current;
     getVersion().then(setVersion).catch(() => {});
     api.changelog().then(setChangelog).catch(() => {});
     api
       .themeMode()
-      .then((mode) => setThemeMode(normalizeThemeMode(mode)))
+      .then((mode) => {
+        if (themeSeqRef.current === mountThemeSeq) {
+          setThemeMode(normalizeThemeMode(mode));
+        }
+      })
       .catch(() => {});
   }, []);
   useEffect(() => {
     localStorage.setItem(THEME_KEY, themeMode);
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const resolved = themeMode === "system" ? (media?.matches ? "dark" : "light") : themeMode;
-      document.documentElement.dataset.theme = resolved;
-    };
+    const apply = () => applyResolvedTheme(themeMode);
     apply();
     if (themeMode === "system" && media) {
       media.addEventListener("change", apply);
@@ -184,14 +193,31 @@ export default function App() {
     }
   }, [update]);
 
-  const changeThemeMode = useCallback((next: ThemeMode) => {
-    setThemeMode(next);
-    api.setThemeMode(next).catch(() => {});
-  }, []);
+  const changeThemeMode = useCallback(
+    async (next: ThemeMode) => {
+      const previous = themeMode;
+      const seq = ++themeSeqRef.current;
+      setThemeMode(next);
+      try {
+        const saved = normalizeThemeMode(await api.setThemeMode(next));
+        if (themeSeqRef.current === seq) {
+          setThemeMode(saved);
+          applyResolvedTheme(saved);
+          setError(null);
+        }
+      } catch (e) {
+        if (themeSeqRef.current === seq) {
+          setThemeMode(previous);
+          setError(errorText(e));
+        }
+      }
+    },
+    [themeMode],
+  );
 
   const cycleThemeMode = useCallback(() => {
     const next = THEME_CYCLE[(THEME_CYCLE.indexOf(themeMode) + 1) % THEME_CYCLE.length];
-    changeThemeMode(next);
+    void changeThemeMode(next);
   }, [changeThemeMode, themeMode]);
 
   const openChangelog = useCallback(async () => {
@@ -406,7 +432,9 @@ export default function App() {
         hint: themeMode === "light" ? "Ativo" : "Usar modo claro",
         keywords: "tema aparencia modo claro light branco",
         icon: "sun",
-        run: () => changeThemeMode("light"),
+        run: () => {
+          void changeThemeMode("light");
+        },
       },
       {
         id: "theme:dark",
@@ -415,7 +443,9 @@ export default function App() {
         hint: themeMode === "dark" ? "Ativo" : "Usar modo escuro",
         keywords: "tema aparencia modo escuro dark noturno",
         icon: "moon",
-        run: () => changeThemeMode("dark"),
+        run: () => {
+          void changeThemeMode("dark");
+        },
       },
       {
         id: "theme:system",
@@ -424,7 +454,9 @@ export default function App() {
         hint: themeMode === "system" ? "Ativo" : "Seguir o tema do sistema",
         keywords: "tema aparencia sistema automatico system",
         icon: "monitor",
-        run: () => changeThemeMode("system"),
+        run: () => {
+          void changeThemeMode("system");
+        },
       },
       ...selectableProjects(board?.projects ?? []).map<PaletteCommand>((p) => ({
         id: `project:${p.id}`,

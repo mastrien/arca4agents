@@ -47,12 +47,15 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> setThemeMode(ThemeMode mode) async {
     if (themeMode == mode) return;
+    final previous = themeMode;
     themeMode = mode;
     notifyListeners();
     try {
       themeMode = parseThemeMode(await arca.setThemeMode(mode: themeModeToWire(mode)));
+      error = null;
       notifyListeners();
     } catch (e) {
+      themeMode = previous;
       error = '$e';
       notifyListeners();
     }

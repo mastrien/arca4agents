@@ -1,11 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/main.dart';
+import 'package:mobile/models.dart';
 import 'package:mobile/screens.dart';
 import 'package:mobile/store.dart';
 import 'package:mobile/theme.dart';
 
-class _FakeThemeStore extends ArcaStore {
+class _FakeArcaAppStore extends ArcaStore {
   final List<ThemeMode> changes = [];
+
+  _FakeArcaAppStore() {
+    board = Board.fromJson({
+      'today': '2026-12-14',
+      'shelf': [],
+      'cart': [],
+      'done': [],
+      'sessions': [],
+      'suggestions': [],
+      'projects': [],
+      'window_minutes': 10,
+    });
+  }
 
   @override
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -29,52 +44,48 @@ void main() {
     expect(themeModeToWire(ThemeMode.system), 'system');
   });
 
-  testWidgets('MoreScreen alterna entre Claro, Escuro e Sistema no MaterialApp', (tester) async {
-    final store = _FakeThemeStore();
-    Brightness? observedBrightness;
+  test('ArcaStore.setThemeMode reverte tema quando a persistencia falha', () async {
+    final store = ArcaStore()..themeMode = ThemeMode.light;
+    await store.setThemeMode(ThemeMode.dark);
 
-    await tester.pumpWidget(
-      ListenableBuilder(
-        listenable: store,
-        builder: (context, _) => MaterialApp(
-          theme: arcaTheme(Brightness.light),
-          darkTheme: arcaTheme(Brightness.dark),
-          themeMode: store.themeMode,
-          home: Scaffold(
-            body: Builder(
-              builder: (innerContext) {
-                observedBrightness = Theme.of(innerContext).brightness;
-                return MoreScreen(store: store);
-              },
-            ),
-          ),
-        ),
-      ),
-    );
+    expect(store.themeMode, ThemeMode.light);
+    expect(store.error, isNotNull);
+  });
+
+  testWidgets('ArcaApp alterna entre Claro, Escuro e Sistema pela tela Mais', (tester) async {
+    final store = _FakeArcaAppStore();
 
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+    addTearDown(() => tester.platformDispatcher.clearPlatformBrightnessTestValue());
+
+    await tester.pumpWidget(ArcaApp(store: store));
     await tester.pumpAndSettle();
-    expect(observedBrightness, Brightness.light);
+
+    await tester.tap(find.text('Mais'));
+    await tester.pumpAndSettle();
+
+    Brightness currentBrightness() => Theme.of(tester.element(find.byType(MoreScreen))).brightness;
+    expect(currentBrightness(), Brightness.light);
 
     await tester.tap(find.text('Escuro'));
     await tester.pumpAndSettle();
     expect(store.themeMode, ThemeMode.dark);
-    expect(observedBrightness, Brightness.dark);
+    expect(currentBrightness(), Brightness.dark);
 
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     await tester.tap(find.text('Claro'));
     await tester.pumpAndSettle();
     expect(store.themeMode, ThemeMode.light);
-    expect(observedBrightness, Brightness.light);
+    expect(currentBrightness(), Brightness.light);
 
     await tester.tap(find.text('Sistema'));
     await tester.pumpAndSettle();
     expect(store.themeMode, ThemeMode.system);
-    expect(observedBrightness, Brightness.dark);
+    expect(currentBrightness(), Brightness.dark);
 
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
     await tester.pumpAndSettle();
-    expect(observedBrightness, Brightness.light);
+    expect(currentBrightness(), Brightness.light);
 
     expect(store.changes, [ThemeMode.dark, ThemeMode.light, ThemeMode.system]);
     expect(tester.takeException(), isNull);
