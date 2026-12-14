@@ -4,6 +4,7 @@ Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e 
 
 ## Próxima versão
 
+- **Painel lateral no desktop:** altura dividida meio a meio entre Agentes e Sugestões, mantendo as sugestões legíveis mesmo com muitas sessões.
 - **Tema claro, escuro e sistema:** seletor independente por aparelho no desktop (botão na barra superior e paleta `Ctrl+K`) e no celular (`Mais › Aparência`).
 
 ## v0.13.3 — 2026-12-14

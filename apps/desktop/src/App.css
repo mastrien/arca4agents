@@ -1967,20 +1967,25 @@ button.link-button:hover {
     flex: 0 1 auto;
   }
 
-  /* O painel lateral não rola inteiro: cada card (Agentes, Sugestões) encolhe até caber e rola a
-     própria lista, com a barra por dentro do card. */
+  /* O painel lateral divide a altura disponível meio a meio entre Agentes e Sugestões;
+     cada card rola a própria lista por dentro. */
   .app.board-view .side {
     min-height: 0;
   }
 
   .app.board-view .side > .panel {
-    flex: 0 1 auto;
-    min-height: 96px;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  .app.board-view .side > .panel > .panel-head {
+    flex: none;
   }
 
   .app.board-view .panel-body {
     max-height: none;
-    flex: 0 1 auto;
+    flex: 1 1 0;
+    min-height: 0;
   }
 }
 
