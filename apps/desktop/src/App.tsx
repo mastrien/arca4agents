@@ -1258,7 +1258,7 @@ function Sessions({ sessions, windowMinutes }: { sessions: SessionView[]; window
   }, [sessions]);
 
   return (
-    <section className="panel">
+    <section className={`panel ${sessions.length === 0 ? "is-empty" : ""}`}>
       <div className="panel-head">
         <h2>Agentes</h2>
         <span className="hint">janela de {windowMinutes} min</span>
@@ -1334,7 +1334,7 @@ function RemoteLink({ session }: { session: SessionView }) {
 
 function Suggestions({ board, run }: { board: Board; run: Run }) {
   return (
-    <section className="panel">
+    <section className={`panel ${board.suggestions.length === 0 ? "is-empty" : ""}`}>
       <div className="panel-head">
         <h2>Sugestões</h2>
         <span className="count">{board.suggestions.length}</span>
