@@ -19,6 +19,7 @@ import {
   Status,
   SyncStatus,
   TaskView,
+  ThemeMode,
 } from "./api";
 import Stats from "./Stats";
 import Dates, { DatesFocusRequest, PARTY_HAT_PATHS } from "./Dates";
@@ -30,6 +31,23 @@ import "./App.css";
 // O board é relido periodicamente: hooks, MCP, CLI e a sincronização escrevem no mesmo banco.
 const REFRESH_MS = 3000;
 const AUTHORS_KEY = "arca.authors";
+const THEME_KEY = "arca.theme";
+
+const THEME_CYCLE: ThemeMode[] = ["system", "light", "dark"];
+const THEME_LABEL: Record<ThemeMode, string> = {
+  system: "Sistema",
+  light: "Claro",
+  dark: "Escuro",
+};
+const THEME_ICON: Record<ThemeMode, "monitor" | "sun" | "moon"> = {
+  system: "monitor",
+  light: "sun",
+  dark: "moon",
+};
+
+function normalizeThemeMode(raw: string | null | undefined): ThemeMode {
+  return raw === "light" || raw === "dark" || raw === "system" ? raw : "system";
+}
 
 type Modal =
   | { kind: "edit"; task: TaskView }
@@ -55,12 +73,30 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
   const [changelog, setChangelog] = useState<ChangelogView | null>(null);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => normalizeThemeMode(localStorage.getItem(THEME_KEY)));
   const [update, setUpdate] = useState<Update | null>(null);
   const [updateProgress, setUpdateProgress] = useState<string | null>(null);
   useEffect(() => {
     getVersion().then(setVersion).catch(() => {});
     api.changelog().then(setChangelog).catch(() => {});
+    api
+      .themeMode()
+      .then((mode) => setThemeMode(normalizeThemeMode(mode)))
+      .catch(() => {});
   }, []);
+  useEffect(() => {
+    localStorage.setItem(THEME_KEY, themeMode);
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const resolved = themeMode === "system" ? (media?.matches ? "dark" : "light") : themeMode;
+      document.documentElement.dataset.theme = resolved;
+    };
+    apply();
+    if (themeMode === "system" && media) {
+      media.addEventListener("change", apply);
+      return () => media.removeEventListener("change", apply);
+    }
+  }, [themeMode]);
   useEffect(() => {
     const look = () => check().then(setUpdate).catch(() => {}); // sem rede: tenta de novo depois
     look();
@@ -147,6 +183,16 @@ export default function App() {
       setUpdateProgress(`falhou: ${errorText(e)}`);
     }
   }, [update]);
+
+  const changeThemeMode = useCallback((next: ThemeMode) => {
+    setThemeMode(next);
+    api.setThemeMode(next).catch(() => {});
+  }, []);
+
+  const cycleThemeMode = useCallback(() => {
+    const next = THEME_CYCLE[(THEME_CYCLE.indexOf(themeMode) + 1) % THEME_CYCLE.length];
+    changeThemeMode(next);
+  }, [changeThemeMode, themeMode]);
 
   const openChangelog = useCallback(async () => {
     let data = changelog;
@@ -353,6 +399,33 @@ export default function App() {
           setProject("");
         },
       },
+      {
+        id: "theme:light",
+        group: "Aparência",
+        label: "Tema: Claro",
+        hint: themeMode === "light" ? "Ativo" : "Usar modo claro",
+        keywords: "tema aparencia modo claro light branco",
+        icon: "sun",
+        run: () => changeThemeMode("light"),
+      },
+      {
+        id: "theme:dark",
+        group: "Aparência",
+        label: "Tema: Escuro",
+        hint: themeMode === "dark" ? "Ativo" : "Usar modo escuro",
+        keywords: "tema aparencia modo escuro dark noturno",
+        icon: "moon",
+        run: () => changeThemeMode("dark"),
+      },
+      {
+        id: "theme:system",
+        group: "Aparência",
+        label: "Tema: Sistema",
+        hint: themeMode === "system" ? "Ativo" : "Seguir o tema do sistema",
+        keywords: "tema aparencia sistema automatico system",
+        icon: "monitor",
+        run: () => changeThemeMode("system"),
+      },
       ...selectableProjects(board?.projects ?? []).map<PaletteCommand>((p) => ({
         id: `project:${p.id}`,
         group: "Projetos",
@@ -376,7 +449,7 @@ export default function App() {
         run: () => setModal({ kind: "edit", task: t }),
       })),
     ];
-  }, [authors, board, changelog, focusElement, openChangelog, openDatesWith, project]);
+  }, [authors, board, changeThemeMode, changelog, focusElement, openChangelog, openDatesWith, project, themeMode]);
 
   if (!board) {
     return (
@@ -474,6 +547,21 @@ export default function App() {
           >
             <Icon name="chart" />
           </button>
+          {(() => {
+            const next = THEME_CYCLE[(THEME_CYCLE.indexOf(themeMode) + 1) % THEME_CYCLE.length];
+            const label = `Tema: ${THEME_LABEL[themeMode]} (clique para ${THEME_LABEL[next]})`;
+            return (
+              <button
+                type="button"
+                className="icon"
+                aria-label={label}
+                title={label}
+                onClick={cycleThemeMode}
+              >
+                <Icon name={THEME_ICON[themeMode]} />
+              </button>
+            );
+          })()}
         </div>
       </header>
 
@@ -722,6 +810,19 @@ const ICONS: Record<string, React.ReactNode> = {
     </>
   ),
   party: PARTY_HAT_PATHS,
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+    </>
+  ),
+  moon: <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />,
+  monitor: (
+    <>
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M8 21h8M12 17v4" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 18 }: { name: keyof typeof ICONS; size?: number }) {

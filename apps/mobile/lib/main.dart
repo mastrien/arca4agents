@@ -38,12 +38,16 @@ class ArcaApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Arca4agents',
-      debugShowCheckedModeBanner: false,
-      theme: arcaTheme(Brightness.light),
-      darkTheme: arcaTheme(Brightness.dark),
-      home: HomeScreen(store: store),
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => MaterialApp(
+        title: 'Arca4agents',
+        debugShowCheckedModeBanner: false,
+        theme: arcaTheme(Brightness.light),
+        darkTheme: arcaTheme(Brightness.dark),
+        themeMode: store.themeMode,
+        home: HomeScreen(store: store),
+      ),
     );
   }
 }

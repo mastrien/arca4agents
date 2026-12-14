@@ -118,6 +118,16 @@ pub fn mark_changelog_seen(version: Option<String>) -> Result<String> {
   with_db(|db| arca_core::changelog::mark_seen(db, version.as_deref()))
 }
 
+/// Tema escolhido neste aparelho (`system`, `light` ou `dark`).
+pub fn theme_mode() -> Result<String> {
+  with_db(api::theme_mode)
+}
+
+/// Grava o tema escolhido neste aparelho (`system`, `light` ou `dark`).
+pub fn set_theme_mode(mode: String) -> Result<String> {
+  with_db(|db| api::set_theme_mode(db, &mode))
+}
+
 /// Fotos diárias de estante/carrinho (`[{date, shelf, cart}]`), para os gráficos.
 pub fn status_snapshots() -> Result<String> {
   with_db(|db| json(&api::status_snapshots(db)?))

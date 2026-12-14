@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 export type Status = "SHELF" | "CART" | "DONE";
 export type Policy = "NONE" | "OWN" | "ALL";
 export type Authors = "user" | "all" | "agents";
+export type ThemeMode = "system" | "light" | "dark";
 
 export interface TaskView {
   id: number;
@@ -240,6 +241,8 @@ export const api = {
   history: () => invoke<HistoryView[]>("history"),
   changelog: () => invoke<ChangelogView>("changelog"),
   markChangelogSeen: (version?: string) => invoke<string>("mark_changelog_seen", { version: version ?? null }),
+  themeMode: () => invoke<ThemeMode>("theme_mode"),
+  setThemeMode: (mode: ThemeMode) => invoke<ThemeMode>("set_theme_mode", { mode }),
   statusSnapshots: () => invoke<StatusSnapshot[]>("status_snapshots"),
   usageSamples: (days: number) => invoke<UsageSample[]>("usage_samples", { days }),
   refreshCodexUsage: () => invoke<void>("refresh_codex_usage"),

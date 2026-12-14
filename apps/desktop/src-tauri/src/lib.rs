@@ -51,7 +51,7 @@ use arca_core::net::{self, server};
 use arca_core::persistence::Database;
 use arca_core::usage::{self, UsageSample};
 use serde::Serialize;
-use tauri::State;
+use tauri::{Manager, State};
 
 const META_SYNC_ENABLED: &str = "desktop_sync_enabled";
 const MAX_LOG: usize = 50;
@@ -211,6 +211,27 @@ fn changelog(state: State<AppState>) -> CmdResult<ChangelogView> {
 #[tauri::command]
 fn mark_changelog_seen(state: State<AppState>, version: Option<String>) -> CmdResult<String> {
   state.with_db(|db| changelog::mark_seen(db, version.as_deref()))
+}
+
+fn apply_window_theme(window: &tauri::WebviewWindow, mode: &str) {
+  let theme = match mode {
+    "light" => Some(tauri::Theme::Light),
+    "dark" => Some(tauri::Theme::Dark),
+    _ => None,
+  };
+  let _ = window.set_theme(theme);
+}
+
+#[tauri::command]
+fn theme_mode(state: State<AppState>) -> CmdResult<String> {
+  state.with_db(api::theme_mode)
+}
+
+#[tauri::command]
+fn set_theme_mode(state: State<AppState>, window: tauri::WebviewWindow, mode: String) -> CmdResult<String> {
+  let saved = state.with_db(|db| api::set_theme_mode(db, &mode))?;
+  apply_window_theme(&window, &saved);
+  Ok(saved)
 }
 
 #[tauri::command]
@@ -404,9 +425,17 @@ pub fn run() {
     .plugin(tauri_plugin_updater::Builder::new().build())
     .plugin(tauri_plugin_process::init())
     .manage(state)
+    .setup(|app| {
+      if let Some(window) = app.get_webview_window("main")
+        && let Ok(mode) = app.state::<AppState>().with_db(api::theme_mode)
+      {
+        apply_window_theme(&window, &mode);
+      }
+      Ok(())
+    })
     .invoke_handler(tauri::generate_handler![
       board, add_task, edit_task, move_task, delete_task, approve_suggestion, reject_suggestion, history,
-      changelog, mark_changelog_seen,
+      changelog, mark_changelog_seen, theme_mode, set_theme_mode,
       status_snapshots, usage_samples, refresh_codex_usage, refresh_antigravity_usage, usage_hidden, set_usage_hidden,
       add_project, edit_project, delete_project, link_folder, unlink_folder,
       sync_status, set_sync_enabled, pairing, rotate_token,

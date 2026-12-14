@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import 'models.dart';
 import 'src/rust/api/arca.dart' as arca;
+import 'theme.dart';
 
 /// Estado do app: board atual, filtros e sincronização. Toda escrita passa pelo núcleo em Rust.
 class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
@@ -20,6 +21,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
   /// Resultado da última tentativa: `null` antes da primeira.
   bool? lastSyncOk;
   bool hasUnreadChangelog = false;
+  ThemeMode themeMode = ThemeMode.system;
 
   Timer? _timer;
 
@@ -31,8 +33,29 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     await reload();
     await loadPeers();
     await _refreshChangelogBadge();
+    await _loadThemeMode();
     unawaited(sync(quiet: true));
     _timer = Timer.periodic(syncEvery, (_) => sync(quiet: true));
+  }
+
+  Future<void> _loadThemeMode() async {
+    try {
+      themeMode = parseThemeMode(await arca.themeMode());
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (themeMode == mode) return;
+    themeMode = mode;
+    notifyListeners();
+    try {
+      themeMode = parseThemeMode(await arca.setThemeMode(mode: themeModeToWire(mode)));
+      notifyListeners();
+    } catch (e) {
+      error = '$e';
+      notifyListeners();
+    }
   }
 
   Future<void> _refreshChangelogBadge() async {
