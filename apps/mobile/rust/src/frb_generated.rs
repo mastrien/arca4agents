@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2140750766;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -580953860;
 
 // Section: executor
 
@@ -252,6 +252,40 @@ fn wire__crate__api__arca__board_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
                         let output_ok = crate::api::arca::board(api_project, api_authors)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__arca__changelog_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "changelog",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::arca::changelog()?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )
@@ -642,6 +676,41 @@ fn wire__crate__api__arca__init_app_impl(
                     })?;
                     std::result::Result::Ok(output_ok)
                 })())
+            }
+        },
+    )
+}
+fn wire__crate__api__arca__mark_changelog_seen_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "mark_changelog_seen",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_version = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::arca::mark_changelog_seen(api_version)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
             }
         },
     )
@@ -1164,29 +1233,31 @@ fn pde_ffi_dispatcher_primary_impl(
         4 => wire__crate__api__arca__add_tracked_date_impl(port, ptr, rust_vec_len, data_len),
         5 => wire__crate__api__arca__approve_suggestion_impl(port, ptr, rust_vec_len, data_len),
         6 => wire__crate__api__arca__board_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__arca__dates_overview_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__arca__delete_birthday_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__arca__delete_project_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__arca__delete_task_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__arca__delete_tracked_date_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__arca__edit_birthday_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__arca__edit_project_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__arca__edit_task_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__arca__edit_tracked_date_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__arca__history_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__arca__init_app_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__arca__move_task_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__arca__open_database_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__arca__pair_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__arca__peers_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__arca__reject_suggestion_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__arca__set_device_name_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__arca__set_usage_hidden_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__arca__status_snapshots_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__arca__sync_now_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__arca__unpair_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__arca__usage_hidden_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__arca__usage_samples_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__arca__changelog_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__arca__dates_overview_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__arca__delete_birthday_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__arca__delete_project_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__arca__delete_task_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__arca__delete_tracked_date_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__arca__edit_birthday_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__arca__edit_project_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__arca__edit_task_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__arca__edit_tracked_date_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__arca__history_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__arca__init_app_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__arca__mark_changelog_seen_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__arca__move_task_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__arca__open_database_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__arca__pair_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__arca__peers_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__arca__reject_suggestion_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__arca__set_device_name_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__arca__set_usage_hidden_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__arca__status_snapshots_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__arca__sync_now_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__arca__unpair_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__arca__usage_hidden_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__arca__usage_samples_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

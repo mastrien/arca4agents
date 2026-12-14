@@ -343,6 +343,9 @@ exponha a porta na internet. No primeiro `arca serve`, o Windows pede para liber
 
 Para publicar uma versão:
 
+1. Atualize o [`CHANGELOG.md`](CHANGELOG.md) (ele alimenta a tela de novidades dos apps e o texto do release no GitHub).
+2. Rode:
+
 ```sh
 python scripts/version.py 0.5.0     # acerta Cargo, Tauri, package.json e pubspec
 git commit -am "v0.5.0" && git tag v0.5.0 && git push && git push --tags

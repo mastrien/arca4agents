@@ -13,7 +13,8 @@ export type PaletteIconName =
   | "history"
   | "sync"
   | "filter"
-  | "edit";
+  | "edit"
+  | "notes";
 
 export interface PaletteCommand {
   id: string;
@@ -115,6 +116,14 @@ const PALETTE_ICONS: Record<PaletteIconName, React.ReactNode> = {
     <>
       <path d="M12 20h9" />
       <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </>
+  ),
+  notes: (
+    <>
+      <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
+      <path d="M14 3v6h6" />
+      <path d="M8 13h8" />
+      <path d="M8 17h5" />
     </>
   ),
 };

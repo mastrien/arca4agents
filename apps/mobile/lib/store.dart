@@ -19,6 +19,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
   String? lastSyncMessage;
   /// Resultado da última tentativa: `null` antes da primeira.
   bool? lastSyncOk;
+  bool hasUnreadChangelog = false;
 
   Timer? _timer;
 
@@ -29,8 +30,17 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     await reload();
     await loadPeers();
+    await _refreshChangelogBadge();
     unawaited(sync(quiet: true));
     _timer = Timer.periodic(syncEvery, (_) => sync(quiet: true));
+  }
+
+  Future<void> _refreshChangelogBadge() async {
+    try {
+      final view = await changelog();
+      hasUnreadChangelog = view.hasUnread;
+      notifyListeners();
+    } catch (_) {}
   }
 
   @override
@@ -188,6 +198,16 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<List<HistoryView>> history() async =>
       (jsonDecode(await arca.history()) as List).map((e) => HistoryView.fromJson(e)).toList();
+
+  Future<ChangelogView> changelog() async => ChangelogView.fromJson(jsonDecode(await arca.changelog()));
+
+  Future<void> markChangelogSeen([String? version]) async {
+    await arca.markChangelogSeen(version: version);
+    if (hasUnreadChangelog) {
+      hasUnreadChangelog = false;
+      notifyListeners();
+    }
+  }
 
   Future<List<StatusSnapshot>> statusSnapshots() async =>
       (jsonDecode(await arca.statusSnapshots()) as List).map((e) => StatusSnapshot.fromJson(e)).toList();

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:ota_update/ota_update.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'changelog.dart';
 import 'screens.dart';
 import 'src/rust/api/arca.dart' as arca;
 import 'src/rust/frb_generated.dart';
@@ -99,7 +100,22 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (update != null)
                   Notice(
                     text: updateStatus ?? 'Nova versão ${update!.version} disponível.',
+                    onTap: () => openChangelog(
+                      context,
+                      store,
+                      availableUpdate: update,
+                      onInstallUpdate: updateStatus == null ? installUpdate : null,
+                    ),
                     actions: [
+                      TextButton(
+                        onPressed: () => openChangelog(
+                          context,
+                          store,
+                          availableUpdate: update,
+                          onInstallUpdate: updateStatus == null ? installUpdate : null,
+                        ),
+                        child: const Text('Novidades'),
+                      ),
                       TextButton(onPressed: () => setState(() => update = null), child: const Text('Depois')),
                       TextButton(onPressed: updateStatus == null ? installUpdate : null, child: Text('Atualizar', style: TextStyle(color: c.accent, fontWeight: FontWeight.w600))),
                     ],
@@ -129,7 +145,11 @@ class _HomeScreenState extends State<HomeScreen> {
                               onTab: (v) => setState(() => datesTab = v),
                             ),
                           2 => AgentsScreen(store: store, board: board),
-                          _ => MoreScreen(store: store),
+                          _ => MoreScreen(
+                              store: store,
+                              availableUpdate: update,
+                              onInstallUpdate: update != null && updateStatus == null ? installUpdate : null,
+                            ),
                         },
                 ),
               ],
@@ -175,7 +195,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 label: 'Agentes',
               ),
-              const NavigationDestination(icon: Icon(Icons.more_horiz), label: 'Mais'),
+              NavigationDestination(
+                icon: Badge(
+                  isLabelVisible: store.hasUnreadChangelog,
+                  backgroundColor: c.attentionDot,
+                  child: const Icon(Icons.more_horiz),
+                ),
+                label: 'Mais',
+              ),
             ],
           ),
         );
@@ -188,19 +215,23 @@ class _HomeScreenState extends State<HomeScreen> {
 class Notice extends StatelessWidget {
   final String text;
   final bool warning;
+  final VoidCallback? onTap;
   final List<Widget> actions;
-  const Notice({super.key, required this.text, this.warning = false, this.actions = const []});
+  const Notice({super.key, required this.text, this.warning = false, this.onTap, this.actions = const []});
 
   @override
   Widget build(BuildContext context) {
     final c = context.arca;
+    final label = Text(text, style: TextStyle(fontSize: 13, color: warning ? c.attention : c.accent));
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
       decoration: BoxDecoration(color: warning ? c.attentionTint : c.accentTint, borderRadius: BorderRadius.circular(12)),
       child: Row(children: [
-        Expanded(child: Text(text, style: TextStyle(fontSize: 13, color: warning ? c.attention : c.accent))),
+        Expanded(
+          child: onTap == null ? label : GestureDetector(onTap: onTap, child: label),
+        ),
         ...actions,
       ]),
     );

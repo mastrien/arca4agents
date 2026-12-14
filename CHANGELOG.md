@@ -1,0 +1,83 @@
+# Novidades do Arca4agents
+
+Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
+
+## Próxima versão
+
+- **Patch notes no app:** modal de novidades no desktop (clique na versão ou `Ctrl+K`) e tela no celular (Mais › Novidades), com destaque para o que chegou desde a última leitura.
+- **Hooks do Codex e do Antigravity:** `arca ping` aceita os eventos e o formato JSON dos dois agentes, além do Claude Code.
+- **Segurança do MCP e releases:** limites de tamanho e taxa no servidor MCP, log local de auditoria (`arca log`) e arquivo `SHA256SUMS` nos releases.
+- **Site oficial:** página de apresentação e download publicada no GitHub Pages.
+
+## v0.13.2 — 2026-12-05
+
+- **Passar tarefas no cabeçalho:** botão para enviar tarefas para um agente movido para o cabeçalho da aba Agentes no celular.
+- **Gráfico de projetos coerente:** gráfico de tarefas concluídas por projeto passa a respeitar os filtros ativos.
+
+## v0.13.1 — 2026-12-04
+
+- **Concluídas por projeto:** gráfico de tarefas concluídas por projeto disponível no desktop e no celular.
+
+## v0.13.0 — 2026-12-04
+
+- **Escolher cotas ocultas:** botão "Escolher cotas" nos gráficos permite ocultar um agente inteiro ou janelas específicas por aparelho; agentes ocultos por inteiro deixam de ser lidos.
+
+## v0.12.0 — 2026-12-04
+
+- **Cota do Antigravity:** acompanhamento da cota do Antigravity (`agy usage`) no desktop e sincronizada para o celular.
+
+## v0.11.0 — 2026-12-04
+
+- **Copiar tarefas para agentes:** envie tarefas diretamente para um agente pela aba Agentes no celular.
+
+## v0.10.0 — 2026-12-04
+
+- **Silenciar projetos:** opção de silenciar projetos para tirá-los dos seletores e filtros mantendo histórico e estatísticas intactos.
+
+## v0.9.2 — 2026-11-14
+
+- **Paleta de comandos `Ctrl+K`:** busca rápida e atalhos na barra de título do app desktop.
+- **Pacotes Linux:** instaladores `.deb` e `.AppImage` e binário da CLI para Linux publicados nos releases.
+
+## v0.9.1 — 2026-11-14
+
+- **Nova identidade visual:** logo oficial do Arca nos apps desktop e celular e nos instaladores.
+
+## v0.9.0 — 2026-11-14
+
+- **Datas e aniversários:** anotador de aniversários agrupado e acompanhamento de datas futuras com faixa de aviso no quadro.
+- **Sincronização na atualização:** sincronização endurecida ao atualizar a versão do app.
+
+## v0.8.2 — 2026-11-01
+
+- **Painéis com rolagem própria:** cartões do painel lateral (Agentes e Sugestões) rolam internamente e o desktop ganha barras de rolagem discretas.
+
+## v0.8.1 — 2026-10-31
+
+- **Colunas independentes e versão no topo:** colunas do quadro rolam de forma independente e a versão aparece no topo do desktop.
+- **Desfazer no celular:** ação "Desfazer" ao mover ou concluir tarefas no app Android.
+
+## v0.8.0 — 2026-10-31
+
+- **Sessões com origem e Remote Control:** dica de origem em sessões sem projeto e botão "Abrir no Claude" quando o Remote Control está ativo.
+- **Compatibilidade reversa:** versões anteriores conseguem abrir bancos migrados por versões mais novas.
+
+## v0.7.0 — 2026-10-31
+
+- **Cota dos agentes:** coleta automática da cota de uso do Claude Code e do Codex com gráficos no desktop e sincronização para o celular.
+
+## v0.6.0 — 2026-10-31
+
+- **Gráficos e histórico paginado:** página de gráficos no desktop e no celular, histórico paginado (20 por página) com tags coloridas por projeto e hover dos cartões sem deslocar o layout.
+
+## v0.5.0 — 2026-10-30
+
+- **Novo design do Arca4agents:** visual unificado no desktop e no celular com fonte IBM Plex embutida, cores estáveis por projeto e identificação do aparelho na sincronização.
+
+## v0.4.1 — 2026-10-29
+
+- **Atualizador Android:** habilitado core library desugaring no build Android para suportar o atualizador OTA.
+
+## v0.4.0 — 2026-10-29
+
+- **Primeira versão pública:** apps desktop (Tauri) e celular (Flutter), sincronização na rede local via QR code e atualização automática.

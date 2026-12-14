@@ -11,6 +11,7 @@ use arca_core::api::{
   self, BirthdayChanges, BirthdayInput, Board, BoardFilter, DatesOverview, HistoryView, ProjectChanges,
   StatusSnapshotView, TaskChanges, TaskInput, TrackedDateChanges, TrackedDateInput,
 };
+use arca_core::changelog::{self, ChangelogView};
 
 #[tauri::command]
 fn dates_overview(state: tauri::State<'_, AppState>, max_days: Option<i64>) -> Result<DatesOverview, String> {
@@ -200,6 +201,16 @@ fn reject_suggestion(state: State<AppState>, id: i64) -> CmdResult<()> {
 #[tauri::command]
 fn history(state: State<AppState>) -> CmdResult<Vec<HistoryView>> {
   state.with_db(api::history)
+}
+
+#[tauri::command]
+fn changelog(state: State<AppState>) -> CmdResult<ChangelogView> {
+  state.with_db(changelog::view)
+}
+
+#[tauri::command]
+fn mark_changelog_seen(state: State<AppState>, version: Option<String>) -> CmdResult<String> {
+  state.with_db(|db| changelog::mark_seen(db, version.as_deref()))
 }
 
 #[tauri::command]
@@ -395,6 +406,7 @@ pub fn run() {
     .manage(state)
     .invoke_handler(tauri::generate_handler![
       board, add_task, edit_task, move_task, delete_task, approve_suggestion, reject_suggestion, history,
+      changelog, mark_changelog_seen,
       status_snapshots, usage_samples, refresh_codex_usage, refresh_antigravity_usage, usage_hidden, set_usage_hidden,
       add_project, edit_project, delete_project, link_folder, unlink_folder,
       sync_status, set_sync_enabled, pairing, rotate_token,
