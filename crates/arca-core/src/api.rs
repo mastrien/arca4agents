@@ -775,6 +775,39 @@ pub fn delete_tracked_date(db: &Database, id: i64) -> Result<()> {
   db.delete_tracked_date(id)
 }
 
+/// Chave local em `app_meta` (não sincronizada entre aparelhos) com o tema escolhido:
+/// `system`, `light` ou `dark`.
+pub const META_THEME_MODE: &str = "theme_mode";
+
+/// Normaliza uma string de modo de tema (`system`, `light` ou `dark`).
+pub fn parse_theme_mode(raw: &str) -> Option<&'static str> {
+  match raw.trim().to_ascii_lowercase().as_str() {
+    "system" => Some("system"),
+    "light" => Some("light"),
+    "dark" => Some("dark"),
+    _ => None,
+  }
+}
+
+/// Tema escolhido neste aparelho (`system` por padrão ou se houver valor inválido no banco).
+pub fn theme_mode(db: &Database) -> Result<String> {
+  Ok(
+    db.get_meta(META_THEME_MODE)?
+      .as_deref()
+      .and_then(parse_theme_mode)
+      .unwrap_or("system")
+      .to_string(),
+  )
+}
+
+/// Grava o tema escolhido neste aparelho (`system`, `light` ou `dark`).
+pub fn set_theme_mode(db: &Database, mode: &str) -> Result<String> {
+  let normalized = parse_theme_mode(mode)
+    .ok_or_else(|| anyhow::anyhow!("Modo de tema inválido: {mode} (use system, light ou dark)"))?;
+  db.set_meta(META_THEME_MODE, normalized)?;
+  Ok(normalized.to_string())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -913,5 +946,24 @@ mod tests {
     let b = board(&db, &BoardFilter::default()).unwrap();
     let soon_titles: Vec<&str> = b.upcoming_soon.iter().map(|i| i.title.as_str()).collect();
     assert_eq!(soon_titles, vec!["Subir build", "Ana", "Dentista"]);
+  }
+
+  #[test]
+  fn theme_mode_defaults_validates_and_persists() {
+    let db = Database::open_in_memory().unwrap();
+    assert_eq!(theme_mode(&db).unwrap(), "system");
+
+    assert_eq!(set_theme_mode(&db, "dark").unwrap(), "dark");
+    assert_eq!(theme_mode(&db).unwrap(), "dark");
+
+    assert_eq!(set_theme_mode(&db, " LIGHT ").unwrap(), "light");
+    assert_eq!(db.get_meta(META_THEME_MODE).unwrap().as_deref(), Some("light"));
+    assert_eq!(theme_mode(&db).unwrap(), "light");
+
+    assert!(set_theme_mode(&db, "sepia").is_err());
+    assert_eq!(theme_mode(&db).unwrap(), "light");
+
+    db.set_meta(META_THEME_MODE, "corrompido").unwrap();
+    assert_eq!(theme_mode(&db).unwrap(), "system");
   }
 }

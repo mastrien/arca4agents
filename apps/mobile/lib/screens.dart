@@ -1074,9 +1074,25 @@ class MoreScreen extends StatelessWidget {
             onSelectionChanged: (s) => store.setAuthors(s.first),
           ),
           const SizedBox(height: 22),
+          const SectionTitle('Aparência'),
+          SegmentedButton<ThemeMode>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: ThemeMode.light, label: Text('Claro')),
+              ButtonSegment(value: ThemeMode.dark, label: Text('Escuro')),
+              ButtonSegment(value: ThemeMode.system, label: Text('Sistema')),
+            ],
+            selected: {store.themeMode},
+            onSelectionChanged: (s) => store.setThemeMode(s.first),
+          ),
+          const SizedBox(height: 22),
           Panel(
             padding: EdgeInsets.zero,
-            child: Column(children: [
+            child: Material(
+              type: MaterialType.transparency,
+              borderRadius: BorderRadius.circular(14),
+              clipBehavior: Clip.antiAlias,
+              child: Column(children: [
               ListTile(
                 leading: const Icon(Icons.folder_outlined),
                 title: const Text('Projetos'),
@@ -1122,7 +1138,8 @@ class MoreScreen extends StatelessWidget {
                   onInstallUpdate: onInstallUpdate,
                 ),
               ),
-            ]),
+              ]),
+            ),
           ),
           const SizedBox(height: 22),
           FutureBuilder<PackageInfo>(

@@ -2,6 +2,10 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
+## Próxima versão
+
+- **Tema claro, escuro e sistema:** seletor independente por aparelho no desktop (botão na barra superior e paleta `Ctrl+K`) e no celular (`Mais › Aparência`).
+
 ## v0.13.3 — 2026-12-14
 
 - **Patch notes no app:** modal de novidades no desktop (clique na versão ou `Ctrl+K`) e tela no celular (Mais › Novidades), com destaque para o que chegou desde a última leitura.

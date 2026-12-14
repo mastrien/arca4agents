@@ -38,37 +38,35 @@
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ground: #141715;
-    --surface: #1c201e;
-    --recessed: #181b19;
-    --recessed-card: #1f2321;
-    --line: #2d332f;
-    --line-soft: #252a27;
-    --text: #e8ebe7;
-    --text-2: #c5cbc6;
-    --muted: #9aa29c;
-    --accent: #5cc29b;
-    --accent-strong: #7fd6b3;
-    --accent-tint: #1d3229;
-    --accent-line: #2f5a49;
-    --ok: #5cc29b;
-    --attention: #f0b27a;
-    --attention-dot: #e08a3c;
-    --attention-tint: #3a2a1a;
-    --attention-line: #5c4026;
-    --agent: #a9b4f0;
-    --agent-tint: #262b45;
-    --birthday: #f48fb1;
-    --birthday-tint: color-mix(in srgb, #f48fb1 16%, transparent);
-    --birthday-line: color-mix(in srgb, #f48fb1 36%, transparent);
-    --idle: #6f7771;
-    --others: #454c47;
-    --danger: #f08b84;
-    --shadow: none;
-    color-scheme: dark;
-  }
+:root[data-theme="dark"] {
+  --ground: #141715;
+  --surface: #1c201e;
+  --recessed: #181b19;
+  --recessed-card: #1f2321;
+  --line: #2d332f;
+  --line-soft: #252a27;
+  --text: #e8ebe7;
+  --text-2: #c5cbc6;
+  --muted: #9aa29c;
+  --accent: #5cc29b;
+  --accent-strong: #7fd6b3;
+  --accent-tint: #1d3229;
+  --accent-line: #2f5a49;
+  --ok: #5cc29b;
+  --attention: #f0b27a;
+  --attention-dot: #e08a3c;
+  --attention-tint: #3a2a1a;
+  --attention-line: #5c4026;
+  --agent: #a9b4f0;
+  --agent-tint: #262b45;
+  --birthday: #f48fb1;
+  --birthday-tint: color-mix(in srgb, #f48fb1 16%, transparent);
+  --birthday-line: color-mix(in srgb, #f48fb1 36%, transparent);
+  --idle: #6f7771;
+  --others: #454c47;
+  --danger: #f08b84;
+  --shadow: none;
+  color-scheme: dark;
 }
 
 * {
@@ -154,10 +152,8 @@ button.primary {
   font-weight: 600;
 }
 
-@media (prefers-color-scheme: dark) {
-  button.primary {
-    color: #0d1a15;
-  }
+:root[data-theme="dark"] button.primary {
+  color: #0d1a15;
 }
 
 button.primary:hover {
@@ -1551,12 +1547,10 @@ details textarea {
   --series-done: #1baf7a;
 }
 
-@media (prefers-color-scheme: dark) {
-  .stats {
-    --series-shelf: #3987e5;
-    --series-cart: #d95926;
-    --series-done: #199e70;
-  }
+:root[data-theme="dark"] .stats {
+  --series-shelf: #3987e5;
+  --series-cart: #d95926;
+  --series-done: #199e70;
 }
 
 .swatch {
@@ -2232,11 +2226,9 @@ button.link-button:hover {
   font-size: 13px;
 }
 
-@media (prefers-color-scheme: dark) {
-  .upcoming-chip.due-overdue .upcoming-chip-due,
-  .dates-error {
-    color: #ff6b6b;
-  }
+:root[data-theme="dark"] .upcoming-chip.due-overdue .upcoming-chip-due,
+:root[data-theme="dark"] .dates-error {
+  color: #ff6b6b;
 }
 
 .dates-quickadd {
@@ -2403,10 +2395,8 @@ button.link-button:hover {
   flex: none;
 }
 
-@media (prefers-color-scheme: dark) {
-  .kind-badge.kind-event {
-    color: #6ea8ff;
-  }
+:root[data-theme="dark"] .kind-badge.kind-event {
+  color: #6ea8ff;
 }
 
 .dates-row-main {
@@ -2452,10 +2442,8 @@ button.link-button:hover {
   color: #9c276e;
 }
 
-@media (prefers-color-scheme: dark) {
-  .dates-group-pill {
-    color: #f48fb1;
-  }
+:root[data-theme="dark"] .dates-group-pill {
+  color: #f48fb1;
 }
 
 .dates-meta {
@@ -2509,6 +2497,10 @@ button.link-button:hover {
   border: none;
   background: var(--accent);
   color: #fff;
+}
+
+:root[data-theme="dark"] .dates-page .btn-primary {
+  color: #0d1a15;
 }
 
 .dates-page .btn-primary:disabled {

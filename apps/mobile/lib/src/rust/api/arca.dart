@@ -71,6 +71,13 @@ Future<String> changelog() => RustLib.instance.api.crateApiArcaChangelog();
 Future<String> markChangelogSeen({String? version}) =>
     RustLib.instance.api.crateApiArcaMarkChangelogSeen(version: version);
 
+/// Tema escolhido neste aparelho (`system`, `light` ou `dark`).
+Future<String> themeMode() => RustLib.instance.api.crateApiArcaThemeMode();
+
+/// Grava o tema escolhido neste aparelho (`system`, `light` ou `dark`).
+Future<String> setThemeMode({required String mode}) =>
+    RustLib.instance.api.crateApiArcaSetThemeMode(mode: mode);
+
 /// Fotos diárias de estante/carrinho (`[{date, shelf, cart}]`), para os gráficos.
 Future<String> statusSnapshots() =>
     RustLib.instance.api.crateApiArcaStatusSnapshots();
