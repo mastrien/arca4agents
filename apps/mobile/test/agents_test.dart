@@ -87,13 +87,13 @@ void main() {
     expect(find.textContaining('antigo-esperando'), findsNothing);
     expect(find.textContaining('antigo-working'), findsNothing);
     expect(find.text('Precisa de você · 1'), findsNothing);
-    expect(find.text('Há mais de 7 dias'), findsNothing);
+    expect(find.text('Há 7 dias ou mais'), findsNothing);
     expect(find.text('Ver mais (2)'), findsOneWidget);
 
     await tester.tap(find.text('Ver mais (2)'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Há mais de 7 dias'), findsOneWidget);
+    expect(find.text('Há 7 dias ou mais'), findsOneWidget);
     expect(find.textContaining('antigo-esperando'), findsWidgets);
     expect(find.textContaining('antigo-working'), findsOneWidget);
     expect(find.text('Precisa de você · 1'), findsOneWidget);
@@ -128,6 +128,77 @@ void main() {
 
     expect(find.text('Nenhuma sessão nos últimos 7 dias.'), findsOneWidget);
     expect(find.textContaining('antigo-sozinho'), findsNothing);
+    expect(find.text('Ver mais (1)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('SessionView.fromJson assume isRecent=true quando is_recent falta e respeita false', () {
+    final omitted = _session('m1', 'working', project: 'proj')..remove('is_recent');
+    expect(SessionView.fromJson(omitted).isRecent, isTrue);
+
+    final older = _session('m2', 'working', project: 'proj', isRecent: false);
+    expect(SessionView.fromJson(older).isRecent, isFalse);
+  });
+
+  testWidgets('recolhe Ver mais quando não há mais sessões antigas na atualização', (tester) async {
+    Board makeBoard(List<Map<String, dynamic>> sessions) => Board.fromJson({
+          'today': '2026-10-31',
+          'shelf': [],
+          'cart': [],
+          'done': [],
+          'suggestions': [],
+          'projects': [],
+          'window_minutes': 10,
+          'sessions': sessions,
+        });
+
+    final store = ArcaStore();
+    await tester.pumpWidget(MaterialApp(
+      theme: arcaTheme(Brightness.light),
+      home: Scaffold(
+        body: AgentsScreen(
+          store: store,
+          board: makeBoard([
+            _session('r1', 'working', project: 'recente', isRecent: true),
+            _session('o1', 'working', project: 'antigo-1', isRecent: false),
+          ]),
+        ),
+      ),
+    ));
+
+    await tester.tap(find.text('Ver mais (1)'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('antigo-1'), findsOneWidget);
+
+    // Atualiza removendo todas as sessões antigas -> deve resetar _showOlder.
+    await tester.pumpWidget(MaterialApp(
+      theme: arcaTheme(Brightness.light),
+      home: Scaffold(
+        body: AgentsScreen(
+          store: store,
+          board: makeBoard([_session('r1', 'working', project: 'recente', isRecent: true)]),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // Volta a ter uma sessão antiga -> deve continuar recolhida ("Ver mais (1)").
+    await tester.pumpWidget(MaterialApp(
+      theme: arcaTheme(Brightness.light),
+      home: Scaffold(
+        body: AgentsScreen(
+          store: store,
+          board: makeBoard([
+            _session('r1', 'working', project: 'recente', isRecent: true),
+            _session('o2', 'working', project: 'antigo-2', isRecent: false),
+          ]),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('antigo-2'), findsNothing);
+    expect(find.text('Há 7 dias ou mais'), findsNothing);
     expect(find.text('Ver mais (1)'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

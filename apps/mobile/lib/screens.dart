@@ -793,6 +793,14 @@ class AgentsScreen extends StatefulWidget {
 class _AgentsScreenState extends State<AgentsScreen> {
   bool _showOlder = false;
 
+  @override
+  void didUpdateWidget(covariant AgentsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_showOlder && widget.board.sessions.every((s) => s.isRecent)) {
+      _showOlder = false;
+    }
+  }
+
   Widget _buildSessionsPanel(BuildContext context, List<SessionView> list) {
     final c = context.arca;
     return Panel(
@@ -942,7 +950,7 @@ class _AgentsScreenState extends State<AgentsScreen> {
               _buildSessionsPanel(context, recent),
             if (_showOlder && older.isNotEmpty) ...[
               const SizedBox(height: 12),
-              const SectionTitle('Há mais de 7 dias'),
+              const SectionTitle('Há 7 dias ou mais'),
               _buildSessionsPanel(context, older),
             ],
             if (older.isNotEmpty)

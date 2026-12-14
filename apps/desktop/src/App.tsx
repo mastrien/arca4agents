@@ -636,7 +636,7 @@ export default function App() {
                 <Column kind="done" title="Feito hoje" hint="vai pro histórico amanhã" status="DONE" tasks={board.done} run={run} onEdit={edit} showProject={!project} />
               </section>
               <aside className="side">
-                <Sessions sessions={board.sessions} windowMinutes={board.window_minutes} />
+                <Sessions key={project ?? ""} sessions={board.sessions} windowMinutes={board.window_minutes} />
                 <Suggestions board={board} run={run} />
               </aside>
             </div>
@@ -1300,6 +1300,9 @@ function Sessions({ sessions, windowMinutes }: { sessions: SessionView[]; window
   const [showOlder, setShowOlder] = useState(false);
   const recent = useMemo(() => sessions.filter((s) => s.is_recent), [sessions]);
   const older = useMemo(() => sessions.filter((s) => !s.is_recent), [sessions]);
+  useEffect(() => {
+    if (older.length === 0) setShowOlder(false);
+  }, [older.length]);
   const visible = showOlder ? sessions : recent;
   const waiting = visible.filter((s) => s.activity === "waiting");
   const recentGroups = useMemo(() => groupSessions(recent), [recent]);
@@ -1338,7 +1341,7 @@ function Sessions({ sessions, windowMinutes }: { sessions: SessionView[]; window
 
         {showOlder && olderGroups.length > 0 && (
           <>
-            <div className="sessions-older-divider">Há mais de 7 dias</div>
+            <div className="sessions-older-divider">Há 7 dias ou mais</div>
             <SessionGroups groups={olderGroups} />
           </>
         )}
