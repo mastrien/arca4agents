@@ -221,7 +221,7 @@ class TasksScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.arca;
-    final waiting = board.sessions.where((s) => s.activity == 'waiting').toList();
+    final waiting = board.sessions.where((s) => s.activity == 'waiting' && s.isRecent).toList();
     final tasks = board.tasks(list);
     final showProject = store.project == null;
 

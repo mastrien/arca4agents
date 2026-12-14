@@ -202,4 +202,56 @@ void main() {
     expect(find.text('Ver mais (1)'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('TasksScreen ignora sessões antigas em waiting no banner de atenção', (tester) async {
+    Board makeBoard(List<Map<String, dynamic>> sessions) => Board.fromJson({
+          'today': '2026-10-31',
+          'shelf': [],
+          'cart': [],
+          'done': [],
+          'suggestions': [],
+          'projects': [],
+          'window_minutes': 10,
+          'sessions': sessions,
+        });
+
+    await tester.pumpWidget(MaterialApp(
+      theme: arcaTheme(Brightness.light),
+      home: Scaffold(
+        body: TasksScreen(
+          store: ArcaStore(),
+          board: makeBoard([_session('o1', 'waiting', project: 'antigo-proj', isRecent: false)]),
+          list: 'CART',
+          onList: (_) {},
+          onAttention: () {},
+          onOpenDates: () {},
+        ),
+      ),
+    ));
+
+    expect(find.textContaining('está esperando você'), findsNothing);
+    expect(find.textContaining('esperando você'), findsNothing);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: arcaTheme(Brightness.light),
+      home: Scaffold(
+        body: TasksScreen(
+          store: ArcaStore(),
+          board: makeBoard([
+            _session('r1', 'waiting', project: 'recente-proj', isRecent: true),
+            _session('o1', 'waiting', project: 'antigo-proj', isRecent: false),
+          ]),
+          list: 'CART',
+          onList: (_) {},
+          onAttention: () {},
+          onOpenDates: () {},
+        ),
+      ),
+    ));
+
+    expect(find.textContaining('está esperando você'), findsOneWidget);
+    expect(find.textContaining('e mais 1 esperando você'), findsNothing);
+    expect(find.textContaining('recente-proj'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
