@@ -27,11 +27,23 @@ void openChangelog(
   );
 }
 
-bool _isNewerVersion(String candidate, String reference) {
-  List<int> parts(String v) => v.trim().replaceFirst(RegExp(r'^[vV]'), '').split('-').first.split('.').map((p) => int.tryParse(p) ?? 0).toList();
-  final a = parts(candidate);
-  final b = parts(reference);
-  if (a.length < 3 || b.length < 3) return false;
+List<int>? _parseSemver(String v) {
+  final clean = v.trim().replaceFirst(RegExp(r'^[vV]'), '').split('-').first;
+  final rawParts = clean.split('.');
+  if (rawParts.length != 3) return null;
+  final nums = <int>[];
+  for (final part in rawParts) {
+    final n = int.tryParse(part);
+    if (n == null || n < 0) return null;
+    nums.add(n);
+  }
+  return nums;
+}
+
+bool isNewerVersion(String candidate, String reference) {
+  final a = _parseSemver(candidate);
+  final b = _parseSemver(reference);
+  if (a == null || b == null) return false;
   for (var i = 0; i < 3; i++) {
     if (a[i] != b[i]) return a[i] > b[i];
   }
@@ -158,8 +170,8 @@ class _ChangelogScreenState extends State<ChangelogScreen> {
               isCurrent: !entry.unreleased && entry.version == view.currentVersion,
               isNew: !entry.unreleased &&
                   _seenBeforeOpen != null &&
-                  _isNewerVersion(entry.version, _seenBeforeOpen!) &&
-                  !_isNewerVersion(entry.version, view.currentVersion),
+                  isNewerVersion(entry.version, _seenBeforeOpen!) &&
+                  !isNewerVersion(entry.version, view.currentVersion),
             ),
             const SizedBox(height: 10),
           ],
@@ -199,7 +211,7 @@ class _UpdateCard extends StatelessWidget {
           ),
           if (update.body != null) ...[
             const SizedBox(height: 6),
-            Text(update.body!, style: TextStyle(fontSize: 13, color: c.text2, height: 1.4)),
+            ..._buildUpdateBody(update.body!, c),
           ],
           if (onInstall != null) ...[
             const SizedBox(height: 10),
@@ -291,30 +303,63 @@ class _ChangelogLine extends StatelessWidget {
     final spans = <InlineSpan>[
       TextSpan(text: '•  ', style: TextStyle(color: c.muted, fontWeight: FontWeight.w600)),
       if (item.lead != null) TextSpan(text: '${item.lead}: ', style: TextStyle(color: c.text, fontWeight: FontWeight.w600)),
-      ..._inlineCodeSpans(item.text, c),
+      ..._inlineFormattedSpans(item.text, c),
     ];
     return Text.rich(TextSpan(style: baseStyle, children: spans));
   }
+}
 
-  List<InlineSpan> _inlineCodeSpans(String text, ArcaColors c) {
-    final regex = RegExp(r'`([^`]+)`');
-    final spans = <InlineSpan>[];
-    var start = 0;
-    for (final match in regex.allMatches(text)) {
-      if (match.start > start) {
-        spans.add(TextSpan(text: text.substring(start, match.start)));
-      }
+List<Widget> _buildUpdateBody(String body, ArcaColors c) {
+  final widgets = <Widget>[];
+  final baseStyle = TextStyle(fontSize: 13, height: 1.4, color: c.text2);
+  for (final rawLine in body.split(RegExp(r'\r?\n'))) {
+    final trimmed = rawLine.trim();
+    if (trimmed.isEmpty) continue;
+    final isBullet = trimmed.startsWith('- ') || trimmed.startsWith('* ');
+    final content = isBullet ? trimmed.substring(2).trimLeft() : trimmed;
+    if (widgets.isNotEmpty) widgets.add(const SizedBox(height: 4));
+    widgets.add(
+      Text.rich(
+        TextSpan(
+          style: baseStyle,
+          children: [
+            if (isBullet) TextSpan(text: '•  ', style: TextStyle(color: c.muted, fontWeight: FontWeight.w600)),
+            ..._inlineFormattedSpans(content, c),
+          ],
+        ),
+      ),
+    );
+  }
+  return widgets;
+}
+
+List<InlineSpan> _inlineFormattedSpans(String text, ArcaColors c) {
+  final regex = RegExp(r'`([^`]+)`|\*\*([^*]+)\*\*');
+  final spans = <InlineSpan>[];
+  var start = 0;
+  for (final match in regex.allMatches(text)) {
+    if (match.start > start) {
+      spans.add(TextSpan(text: text.substring(start, match.start)));
+    }
+    if (match.group(1) != null) {
       spans.add(
         TextSpan(
           text: match.group(1),
           style: TextStyle(fontFamily: mono, fontSize: 12.5, color: c.text, backgroundColor: c.lineSoft),
         ),
       );
-      start = match.end;
+    } else if (match.group(2) != null) {
+      spans.add(
+        TextSpan(
+          text: match.group(2),
+          style: TextStyle(fontWeight: FontWeight.w600, color: c.text),
+        ),
+      );
     }
-    if (start < text.length) {
-      spans.add(TextSpan(text: text.substring(start)));
-    }
-    return spans;
+    start = match.end;
   }
+  if (start < text.length) {
+    spans.add(TextSpan(text: text.substring(start)));
+  }
+  return spans;
 }

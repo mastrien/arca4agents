@@ -56,7 +56,7 @@ fn is_iso_date(s: &str) -> bool {
 fn parse_release_heading(heading: &str) -> (String, String, Option<String>, bool) {
   let trimmed = heading.trim();
   let without_v = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')).unwrap_or(trimmed);
-  let token_end = without_v.find(|c: char| c.is_whitespace() || matches!(c, '—' | '–' | '-')).unwrap_or(without_v.len());
+  let token_end = without_v.find(|c: char| c.is_whitespace() || matches!(c, '—' | '–')).unwrap_or(without_v.len());
   let candidate = &without_v[..token_end];
   if parse_version_triple(candidate).is_some() {
     let rest = without_v[token_end..]
@@ -211,6 +211,10 @@ mod tests {
 
 ## Seção vazia
 
+## v1.0.0-beta — 2026-12-15
+
+- Pré-lançamento.
+
 ## v0.13.2 — 2026-12-05
 
 - Item simples sem negrito.
@@ -224,7 +228,7 @@ mod tests {
 - Sem data explícita.
 ";
     let entries = parse(md);
-    assert_eq!(entries.len(), 4);
+    assert_eq!(entries.len(), 5);
 
     assert!(entries[0].unreleased);
     assert_eq!(entries[0].version, "");
@@ -237,20 +241,26 @@ mod tests {
     assert_eq!(entries[0].items[1].text, "segundo item.");
 
     assert!(!entries[1].unreleased);
-    assert_eq!(entries[1].version, "0.13.2");
-    assert_eq!(entries[1].label, "v0.13.2");
-    assert_eq!(entries[1].date.as_deref(), Some("2026-12-05"));
-    assert_eq!(entries[1].items[0].lead, None);
-    assert_eq!(entries[1].items[0].text, "Item simples sem negrito.");
+    assert_eq!(entries[1].version, "1.0.0-beta");
+    assert_eq!(entries[1].label, "v1.0.0-beta");
+    assert_eq!(entries[1].date.as_deref(), Some("2026-12-15"));
+    assert_eq!(entries[1].items[0].text, "Pré-lançamento.");
 
-    assert_eq!(entries[2].version, "0.13.1");
-    assert_eq!(entries[2].label, "v0.13.1");
-    assert_eq!(entries[2].date.as_deref(), Some("2026-12-04"));
-    assert_eq!(entries[2].items[0].lead.as_deref(), Some("Gráfico"));
-    assert_eq!(entries[2].items[0].text, "por projeto.");
+    assert!(!entries[2].unreleased);
+    assert_eq!(entries[2].version, "0.13.2");
+    assert_eq!(entries[2].label, "v0.13.2");
+    assert_eq!(entries[2].date.as_deref(), Some("2026-12-05"));
+    assert_eq!(entries[2].items[0].lead, None);
+    assert_eq!(entries[2].items[0].text, "Item simples sem negrito.");
 
-    assert_eq!(entries[3].version, "0.13.0");
-    assert_eq!(entries[3].date, None);
+    assert_eq!(entries[3].version, "0.13.1");
+    assert_eq!(entries[3].label, "v0.13.1");
+    assert_eq!(entries[3].date.as_deref(), Some("2026-12-04"));
+    assert_eq!(entries[3].items[0].lead.as_deref(), Some("Gráfico"));
+    assert_eq!(entries[3].items[0].text, "por projeto.");
+
+    assert_eq!(entries[4].version, "0.13.0");
+    assert_eq!(entries[4].date, None);
   }
 
   #[test]
@@ -309,9 +319,14 @@ mod tests {
     assert_eq!(after_mark.seen_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert!(!after_mark.has_unread);
 
-    mark_seen(&db, Some("v0.12.0")).unwrap();
+    let older_marked = mark_seen(&db, Some("v0.12.0")).unwrap();
+    assert_eq!(older_marked, "0.12.0");
+    assert_eq!(db.get_meta(META_SEEN_VERSION).unwrap().as_deref(), Some("0.12.0"));
     let older = view(&db).unwrap();
     assert_eq!(older.seen_version.as_deref(), Some("0.12.0"));
     assert!(older.has_unread);
+
+    db.set_meta(META_SEEN_VERSION, "v0.11.0").unwrap();
+    assert_eq!(seen_version(&db).unwrap().as_deref(), Some("0.11.0"));
   }
 }

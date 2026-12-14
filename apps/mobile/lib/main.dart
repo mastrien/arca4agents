@@ -195,7 +195,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 label: 'Agentes',
               ),
-              const NavigationDestination(icon: Icon(Icons.more_horiz), label: 'Mais'),
+              NavigationDestination(
+                icon: Badge(
+                  isLabelVisible: store.hasUnreadChangelog,
+                  backgroundColor: c.attentionDot,
+                  child: const Icon(Icons.more_horiz),
+                ),
+                label: 'Mais',
+              ),
             ],
           ),
         );

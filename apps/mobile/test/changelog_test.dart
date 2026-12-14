@@ -6,6 +6,34 @@ import 'package:mobile/store.dart';
 import 'package:mobile/theme.dart';
 import 'package:mobile/updater.dart';
 
+class _FakeChangelogStore extends ArcaStore {
+  final ChangelogView response;
+  final List<String?> markedVersions = [];
+
+  _FakeChangelogStore(this.response) {
+    hasUnreadChangelog = response.hasUnread;
+  }
+
+  @override
+  Future<ChangelogView> changelog() async => response;
+
+  @override
+  Future<void> markChangelogSeen([String? version]) async {
+    markedVersions.add(version);
+    hasUnreadChangelog = false;
+    notifyListeners();
+  }
+}
+
+Iterable<TextSpan> _collectSpans(InlineSpan root) sync* {
+  if (root is TextSpan) {
+    yield root;
+    for (final child in root.children ?? const <InlineSpan>[]) {
+      yield* _collectSpans(child);
+    }
+  }
+}
+
 void main() {
   test('ChangelogView.fromJson decodifica versoes e itens', () {
     final view = ChangelogView.fromJson({
@@ -43,7 +71,16 @@ void main() {
     expect(view.releases[1].date, '2026-12-05');
   });
 
-  testWidgets('ChangelogScreen exibe badges atual, novo, em breve e update disponivel', (tester) async {
+  test('isNewerVersion valida semver estrito e rejeita entradas invalidas', () {
+    expect(isNewerVersion('0.10.0', '0.9.2'), isTrue);
+    expect(isNewerVersion('1.0.0-beta', '0.99.99'), isTrue);
+    expect(isNewerVersion('v0.13.2', '0.13.2'), isFalse);
+    expect(isNewerVersion('invalid', '0.1.0'), isFalse);
+    expect(isNewerVersion('0.x.1', '0.0.0'), isFalse);
+    expect(isNewerVersion('0.1.0', 'invalid'), isFalse);
+  });
+
+  testWidgets('ChangelogScreen formata codigo inline, negrito e corpo do update', (tester) async {
     const view = ChangelogView(
       currentVersion: '0.13.2',
       seenVersion: '0.12.0',
@@ -54,7 +91,7 @@ void main() {
           label: 'Próxima versão',
           date: null,
           unreleased: true,
-          items: [ChangelogItem(lead: 'Patch notes', text: 'Use `arca ping` nos hooks.')],
+          items: [ChangelogItem(lead: 'Patch notes', text: 'Use `arca ping` e **hooks** nativos.')],
         ),
         ReleaseEntry(
           version: '0.13.2',
@@ -80,7 +117,12 @@ void main() {
       ],
     );
 
-    final update = AppUpdate('0.14.0', 'https://example.com/arca.apk', null, 'Notas da nova versão.');
+    final update = AppUpdate(
+      '0.14.0',
+      'https://example.com/arca.apk',
+      null,
+      '- **Android:** instale `arca-0.14.0.apk`.',
+    );
 
     await tester.pumpWidget(
       MaterialApp(
@@ -96,13 +138,72 @@ void main() {
 
     expect(find.text('Novidades'), findsOneWidget);
     expect(find.text('Nova versão v0.14.0 disponível'), findsOneWidget);
-    expect(find.text('Notas da nova versão.'), findsOneWidget);
     expect(find.text('Atualizar agora'), findsOneWidget);
     expect(find.text('em breve'), findsOneWidget);
     expect(find.text('atual'), findsOneWidget);
     expect(find.text('novo'), findsOneWidget);
     expect(find.text('05/12/2026'), findsOneWidget);
-    expect(find.textContaining('arca ping', findRichText: true), findsOneWidget);
+
+    // Marcadores Markdown nao devem aparecer literais; codigo e negrito recebem estilos proprios.
+    expect(find.textContaining('`', findRichText: true), findsNothing);
+    expect(find.textContaining('**', findRichText: true), findsNothing);
+
+    final spans = tester
+        .widgetList<RichText>(find.byType(RichText))
+        .expand((w) => _collectSpans(w.text))
+        .toList();
+
+    expect(spans.any((s) => s.text == 'arca ping' && s.style?.fontFamily == mono), isTrue);
+    expect(spans.any((s) => s.text == 'hooks' && s.style?.fontWeight == FontWeight.w600), isTrue);
+    expect(spans.any((s) => s.text == 'Android:' && s.style?.fontWeight == FontWeight.w600), isTrue);
+    expect(spans.any((s) => s.text == 'arca-0.14.0.apk' && s.style?.fontFamily == mono), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ChangelogScreen carrega da store e marca versao atual como lida mantendo badge novo', (tester) async {
+    const view = ChangelogView(
+      currentVersion: '0.13.2',
+      seenVersion: '0.13.0',
+      hasUnread: true,
+      releases: [
+        ReleaseEntry(
+          version: '0.13.2',
+          label: 'v0.13.2',
+          date: '2026-12-05',
+          unreleased: false,
+          items: [ChangelogItem(lead: null, text: 'Passar tarefas no cabeçalho.')],
+        ),
+        ReleaseEntry(
+          version: '0.13.1',
+          label: 'v0.13.1',
+          date: '2026-12-04',
+          unreleased: false,
+          items: [ChangelogItem(lead: null, text: 'Concluídas por projeto.')],
+        ),
+        ReleaseEntry(
+          version: '0.13.0',
+          label: 'v0.13.0',
+          date: '2026-12-04',
+          unreleased: false,
+          items: [ChangelogItem(lead: null, text: 'Cotas ocultas.')],
+        ),
+      ],
+    );
+    final store = _FakeChangelogStore(view);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: arcaTheme(Brightness.light),
+        home: ChangelogScreen(store: store),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(store.markedVersions, ['0.13.2']);
+    expect(store.hasUnreadChangelog, isFalse);
+    expect(find.text('atual'), findsOneWidget);
+    expect(find.text('novo'), findsOneWidget);
+    expect(find.textContaining('Passar tarefas', findRichText: true), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

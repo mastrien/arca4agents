@@ -30,8 +30,8 @@ export function formatIsoDate(iso: string): string {
   return y && m && d ? `${d}/${m}/${y}` : iso;
 }
 
-export function renderInlineCode(text: string): React.ReactNode {
-  const parts = text.split(/(`[^`]+`)/g);
+export function renderInlineText(text: string): React.ReactNode {
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
   return parts.map((part, idx) => {
     if (part.length >= 2 && part.startsWith("`") && part.endsWith("`")) {
       return (
@@ -40,8 +40,53 @@ export function renderInlineCode(text: string): React.ReactNode {
         </code>
       );
     }
+    if (part.length >= 4 && part.startsWith("**") && part.endsWith("**")) {
+      return (
+        <strong key={idx} className="changelog-lead">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
     return <Fragment key={idx}>{part}</Fragment>;
   });
+}
+
+function renderUpdateBody(body: string): React.ReactNode {
+  const blocks: React.ReactNode[] = [];
+  let bullets: string[] = [];
+
+  const flushBullets = (key: string) => {
+    if (bullets.length === 0) return;
+    blocks.push(
+      <ul key={key} className="changelog-items">
+        {bullets.map((line, i) => (
+          <li key={i}>{renderInlineText(line)}</li>
+        ))}
+      </ul>,
+    );
+    bullets = [];
+  };
+
+  const lines = body.split(/\r?\n/);
+  lines.forEach((raw, idx) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      flushBullets(`ul-${idx}`);
+      return;
+    }
+    if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+      bullets.push(trimmed.slice(2).trimStart());
+    } else {
+      flushBullets(`ul-${idx}`);
+      blocks.push(
+        <p key={`p-${idx}`} className="changelog-update-line">
+          {renderInlineText(trimmed)}
+        </p>,
+      );
+    }
+  });
+  flushBullets("ul-end");
+  return <div className="changelog-update-body">{blocks}</div>;
 }
 
 export function ChangelogModal({
@@ -70,7 +115,7 @@ export function ChangelogModal({
           <div className="changelog-update-head">
             <div>
               <strong>Nova versão v{availableUpdate.version} disponível</strong>
-              {availableUpdate.body && <p className="changelog-update-body">{availableUpdate.body}</p>}
+              {availableUpdate.body && renderUpdateBody(availableUpdate.body)}
             </div>
             {updateProgress ? (
               <span className="muted small">{updateProgress}</span>
@@ -115,7 +160,7 @@ export function ChangelogModal({
                   {entry.items.map((item, idx) => (
                     <li key={idx}>
                       {item.lead && <strong className="changelog-lead">{item.lead}: </strong>}
-                      <span>{renderInlineCode(item.text)}</span>
+                      <span>{renderInlineText(item.text)}</span>
                     </li>
                   ))}
                 </ul>

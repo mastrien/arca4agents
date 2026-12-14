@@ -1,8 +1,9 @@
 """Versão única do Arca for Agents em todos os pacotes.
 
-    python scripts/version.py              # mostra a versão de cada arquivo
-    python scripts/version.py 0.4.0        # grava 0.4.0 em todos
-    python scripts/version.py --check v0.4.0   # CI: falha se algum arquivo não tiver essa versão
+    python scripts/version.py                        # mostra a versão de cada arquivo
+    python scripts/version.py 0.4.0                  # grava 0.4.0 em todos
+    python scripts/version.py --check v0.4.0         # CI: falha se algum arquivo não tiver essa versão
+    python scripts/version.py --release-body v0.4.0  # notas do CHANGELOG.md + instruções de instalação
 
 No Android, o versionCode é derivado (MAJOR*10000 + MINOR*100 + PATCH) e precisa crescer a cada
 release, senão o instalador recusa a atualização.
@@ -77,7 +78,7 @@ def extract_release_notes(tag: str) -> str:
             if collecting:
                 break
             heading = line[3:].strip().lstrip("vV")
-            token = re.split(r"[\s—–-]+", heading, maxsplit=1)[0]
+            token = re.split(r"(?:\s|[—–])+", heading, maxsplit=1)[0]
             if token == target:
                 collecting = True
             continue
