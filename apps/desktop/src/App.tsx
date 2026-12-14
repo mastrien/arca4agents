@@ -9,6 +9,7 @@ import {
   api,
   Authors,
   Board,
+  ChangelogView,
   HistoryView,
   Policy,
   projectColor,
@@ -21,6 +22,7 @@ import {
 } from "./api";
 import Stats from "./Stats";
 import Dates, { DatesFocusRequest, PARTY_HAT_PATHS } from "./Dates";
+import { ChangelogModal } from "./Changelog";
 import { CommandPalette, PaletteButton, PaletteCommand, useCommandPaletteShortcut } from "./CommandPalette";
 import { UpcomingItemView } from "./api";
 import "./App.css";
@@ -34,6 +36,7 @@ type Modal =
   | { kind: "projects" }
   | { kind: "sync" }
   | { kind: "history" }
+  | { kind: "changelog"; seenBeforeOpen: string | null }
   | null;
 
 function errorText(e: unknown): string {
@@ -51,8 +54,18 @@ export default function App() {
   const [datesRequest, setDatesRequest] = useState<DatesFocusRequest>({ seq: 0, target: "upcoming" });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
+  const [changelog, setChangelog] = useState<ChangelogView | null>(null);
+  const [update, setUpdate] = useState<Update | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<string | null>(null);
   useEffect(() => {
     getVersion().then(setVersion).catch(() => {});
+    api.changelog().then(setChangelog).catch(() => {});
+  }, []);
+  useEffect(() => {
+    const look = () => check().then(setUpdate).catch(() => {}); // sem rede: tenta de novo depois
+    look();
+    const timer = setInterval(look, UPDATE_CHECK_MS);
+    return () => clearInterval(timer);
   }, []);
   const [error, setError] = useState<string | null>(null);
 
@@ -114,6 +127,49 @@ export default function App() {
     setView("dates");
     setDatesRequest((prev) => ({ seq: prev.seq + 1, target }));
   }, []);
+
+  const installUpdate = useCallback(async () => {
+    if (!update) return;
+    let total = 0;
+    let received = 0;
+    setUpdateProgress("baixando…");
+    try {
+      await update.downloadAndInstall((event) => {
+        if (event.event === "Started") total = event.data.contentLength ?? 0;
+        if (event.event === "Progress") {
+          received += event.data.chunkLength;
+          if (total) setUpdateProgress(`baixando ${Math.round((received / total) * 100)}%`);
+        }
+        if (event.event === "Finished") setUpdateProgress("instalando…");
+      });
+      await relaunch();
+    } catch (e) {
+      setUpdateProgress(`falhou: ${errorText(e)}`);
+    }
+  }, [update]);
+
+  const openChangelog = useCallback(async () => {
+    let data = changelog;
+    if (!data) {
+      try {
+        data = await api.changelog();
+        setChangelog(data);
+      } catch (e) {
+        setError(errorText(e));
+        return;
+      }
+    }
+    const seenBeforeOpen = data.seen_version;
+    setModal({ kind: "changelog", seenBeforeOpen });
+    if (data.has_unread) {
+      try {
+        const marked = await api.markChangelogSeen(data.current_version);
+        setChangelog((prev) => (prev ? { ...prev, has_unread: false, seen_version: marked } : prev));
+      } catch {
+        // Ignora falha pontual ao gravar estado de leitura.
+      }
+    }
+  }, [changelog]);
 
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
     const activeTasks = new Map<number, TaskView>();
@@ -235,6 +291,17 @@ export default function App() {
         run: () => setModal({ kind: "sync" }),
       },
       {
+        id: "nav:changelog",
+        group: "Ir para",
+        label: "Abrir Novidades (patch notes)",
+        hint: changelog?.has_unread ? "Novas notas" : "Histórico de versões",
+        keywords: "novidades patch notes changelog versoes release atualizacoes mudancas",
+        icon: "notes",
+        run: () => {
+          void openChangelog();
+        },
+      },
+      {
         id: "filter:author-user",
         group: "Filtrar quadro",
         label: "Ver tarefas: Você",
@@ -309,7 +376,7 @@ export default function App() {
         run: () => setModal({ kind: "edit", task: t }),
       })),
     ];
-  }, [authors, board, focusElement, openDatesWith, project]);
+  }, [authors, board, changelog, focusElement, openChangelog, openDatesWith, project]);
 
   if (!board) {
     return (
@@ -331,7 +398,18 @@ export default function App() {
           <span className="wordmark">
             Arca<span>4agents</span>
           </span>
-          {version && <span className="version">v{version}</span>}
+          {(version ?? changelog?.current_version) && (
+            <button
+              type="button"
+              className="version-btn"
+              onClick={() => void openChangelog()}
+              title={changelog?.has_unread ? "Novidades desta versão (não lido)" : "Ver novidades (patch notes)"}
+              aria-label={changelog?.has_unread ? "Ver novidades desta versão" : "Ver novidades"}
+            >
+              <span className="version">v{version ?? changelog?.current_version}</span>
+              {changelog?.has_unread && <span className="version-dot" aria-hidden="true" />}
+            </button>
+          )}
         </div>
 
         {view === "board" && (
@@ -399,7 +477,12 @@ export default function App() {
         </div>
       </header>
 
-      <UpdateBanner />
+      <UpdateBanner
+        update={update}
+        progress={updateProgress}
+        onInstall={installUpdate}
+        onOpenChangelog={() => void openChangelog()}
+      />
 
       <main className="content">
         {error && (
@@ -445,6 +528,17 @@ export default function App() {
       {modal?.kind === "projects" && <Projects projects={board.projects} onClose={() => setModal(null)} run={run} />}
       {modal?.kind === "sync" && <Sync onClose={() => setModal(null)} />}
       {modal?.kind === "history" && <History onClose={() => setModal(null)} />}
+      {modal?.kind === "changelog" && (
+        <ChangelogModal
+          data={changelog}
+          seenBeforeOpen={modal.seenBeforeOpen}
+          installedVersion={version}
+          availableUpdate={update}
+          updateProgress={updateProgress}
+          onInstallUpdate={installUpdate}
+          onClose={() => setModal(null)}
+        />
+      )}
       {paletteOpen && <CommandPalette commands={paletteCommands} onClose={() => setPaletteOpen(false)} />}
     </div>
   );
@@ -786,48 +880,31 @@ function SyncPill({ status, onClick }: { status: SyncStatus | null; onClick: () 
 // Procura uma versão nova no último release do GitHub ao abrir e a cada 6 h.
 const UPDATE_CHECK_MS = 6 * 60 * 60 * 1000;
 
-function UpdateBanner() {
-  const [update, setUpdate] = useState<Update | null>(null);
-  const [progress, setProgress] = useState<string | null>(null);
-
-  useEffect(() => {
-    const look = () => check().then(setUpdate).catch(() => {}); // sem rede: tenta de novo depois
-    look();
-    const timer = setInterval(look, UPDATE_CHECK_MS);
-    return () => clearInterval(timer);
-  }, []);
-
+function UpdateBanner({
+  update,
+  progress,
+  onInstall,
+  onOpenChangelog,
+}: {
+  update: Update | null;
+  progress: string | null;
+  onInstall: () => void;
+  onOpenChangelog: () => void;
+}) {
   if (!update) return null;
-
-  async function install() {
-    if (!update) return;
-    let total = 0;
-    let received = 0;
-    setProgress("baixando…");
-    try {
-      await update.downloadAndInstall((event) => {
-        if (event.event === "Started") total = event.data.contentLength ?? 0;
-        if (event.event === "Progress") {
-          received += event.data.chunkLength;
-          if (total) setProgress(`baixando ${Math.round((received / total) * 100)}%`);
-        }
-        if (event.event === "Finished") setProgress("instalando…");
-      });
-      await relaunch();
-    } catch (e) {
-      setProgress(`falhou: ${errorText(e)}`);
-    }
-  }
 
   return (
     <div className="update">
       <span>
         Nova versão <strong>{update.version}</strong> disponível.
       </span>
+      <button type="button" className="small" onClick={onOpenChangelog}>
+        Ver novidades
+      </button>
       {progress ? (
         <span className="muted">{progress}</span>
       ) : (
-        <button className="primary small" onClick={install}>
+        <button type="button" className="primary small" onClick={onInstall}>
           Atualizar e reiniciar
         </button>
       )}
@@ -1153,7 +1230,7 @@ function Suggestions({ board, run }: { board: Board; run: Run }) {
 
 // ---------- Janelas ----------
 
-function Dialog({ title, subtitle, onClose, children, wide }: { title: string; subtitle?: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+export function Dialog({ title, subtitle, onClose, children, wide }: { title: string; subtitle?: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);

@@ -158,6 +158,26 @@ export interface HistoryView {
   agent: string | null;
 }
 
+export interface ChangelogItem {
+  lead: string | null;
+  text: string;
+}
+
+export interface ReleaseEntry {
+  version: string;
+  label: string;
+  date: string | null;
+  unreleased: boolean;
+  items: ChangelogItem[];
+}
+
+export interface ChangelogView {
+  current_version: string;
+  seen_version: string | null;
+  has_unread: boolean;
+  releases: ReleaseEntry[];
+}
+
 // Tamanho da estante e do carrinho no fim de um dia; um dia ausente repete o anterior.
 export interface StatusSnapshot {
   date: string;
@@ -218,6 +238,8 @@ export const api = {
   approve: (id: number) => invoke<void>("approve_suggestion", { id }),
   reject: (id: number) => invoke<void>("reject_suggestion", { id }),
   history: () => invoke<HistoryView[]>("history"),
+  changelog: () => invoke<ChangelogView>("changelog"),
+  markChangelogSeen: (version?: string) => invoke<string>("mark_changelog_seen", { version: version ?? null }),
   statusSnapshots: () => invoke<StatusSnapshot[]>("status_snapshots"),
   usageSamples: (days: number) => invoke<UsageSample[]>("usage_samples", { days }),
   refreshCodexUsage: () => invoke<void>("refresh_codex_usage"),

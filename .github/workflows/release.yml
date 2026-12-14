@@ -37,6 +37,16 @@ jobs:
       - run: npm ci
         working-directory: apps/desktop
 
+      - name: Notas do release
+        id: notes
+        shell: bash
+        run: |
+          {
+            echo "body<<__ARCA_RELEASE_EOF__"
+            python scripts/version.py --release-body "${{ github.ref_name }}"
+            echo "__ARCA_RELEASE_EOF__"
+          } >> "$GITHUB_OUTPUT"
+
       # Instalador NSIS assinado para o updater + latest.json.
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
@@ -47,11 +57,7 @@ jobs:
           projectPath: apps/desktop
           tagName: ${{ github.ref_name }}
           releaseName: Arca for Agents ${{ github.ref_name }}
-          releaseBody: |
-            - **Windows:** instale o `Arca for Agents_*_x64-setup.exe`. As próximas versões chegam pelo próprio app.
-            - **Linux:** instale o `.deb` (Ubuntu/Debian) ou execute o `.AppImage`.
-            - **Android:** instale o `arca-*.apk` (permita "instalar apps desta fonte"). As próximas versões chegam pelo próprio app.
-            - **CLI:** `arca-cli-windows-x64.exe` (Windows) ou `arca-cli-linux-x64` (Linux), ou `cargo install --path crates/arca-cli`.
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           includeUpdaterJson: true
 
@@ -86,6 +92,15 @@ jobs:
       - run: npm ci
         working-directory: apps/desktop
 
+      - name: Notas do release
+        id: notes
+        run: |
+          {
+            echo "body<<__ARCA_RELEASE_EOF__"
+            python3 scripts/version.py --release-body "${{ github.ref_name }}"
+            echo "__ARCA_RELEASE_EOF__"
+          } >> "$GITHUB_OUTPUT"
+
       # Pacotes .deb e .AppImage assinados para o updater + latest.json.
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
@@ -96,11 +111,7 @@ jobs:
           projectPath: apps/desktop
           tagName: ${{ github.ref_name }}
           releaseName: Arca for Agents ${{ github.ref_name }}
-          releaseBody: |
-            - **Windows:** instale o `Arca for Agents_*_x64-setup.exe`. As próximas versões chegam pelo próprio app.
-            - **Linux:** instale o `.deb` (Ubuntu/Debian) ou execute o `.AppImage`.
-            - **Android:** instale o `arca-*.apk` (permita "instalar apps desta fonte"). As próximas versões chegam pelo próprio app.
-            - **CLI:** `arca-cli-windows-x64.exe` (Windows) ou `arca-cli-linux-x64` (Linux), ou `cargo install --path crates/arca-cli`.
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           includeUpdaterJson: true
 

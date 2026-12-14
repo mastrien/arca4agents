@@ -64,6 +64,13 @@ Future<void> rejectSuggestion({required PlatformInt64 id}) =>
 
 Future<String> history() => RustLib.instance.api.crateApiArcaHistory();
 
+/// Notas de versão (`ChangelogView` em JSON) com o estado de leitura deste aparelho.
+Future<String> changelog() => RustLib.instance.api.crateApiArcaChangelog();
+
+/// Grava `version` (ou a versão atual do pacote) como lida neste aparelho.
+Future<String> markChangelogSeen({String? version}) =>
+    RustLib.instance.api.crateApiArcaMarkChangelogSeen(version: version);
+
 /// Fotos diárias de estante/carrinho (`[{date, shelf, cart}]`), para os gráficos.
 Future<String> statusSnapshots() =>
     RustLib.instance.api.crateApiArcaStatusSnapshots();

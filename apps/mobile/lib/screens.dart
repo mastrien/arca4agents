@@ -6,10 +6,12 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import 'changelog.dart';
 import 'models.dart';
 import 'stats.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'updater.dart';
 
 // ---------- Peças comuns ----------
 
@@ -1028,7 +1030,14 @@ Future<void> openRemote(BuildContext context, String url) async {
 
 class MoreScreen extends StatelessWidget {
   final ArcaStore store;
-  const MoreScreen({super.key, required this.store});
+  final AppUpdate? availableUpdate;
+  final VoidCallback? onInstallUpdate;
+  const MoreScreen({
+    super.key,
+    required this.store,
+    this.availableUpdate,
+    this.onInstallUpdate,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1088,15 +1097,52 @@ class MoreScreen extends StatelessWidget {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => openStats(context, store),
               ),
+              Divider(height: 1, color: c.lineSoft),
+              ListTile(
+                leading: const Icon(Icons.new_releases_outlined),
+                title: const Text('Novidades'),
+                subtitle: store.hasUnreadChangelog ? const Text('Notas desta versão') : null,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (store.hasUnreadChangelog)
+                      Container(
+                        width: 8,
+                        height: 8,
+                        margin: const EdgeInsets.only(right: 8),
+                        decoration: BoxDecoration(color: c.attentionDot, shape: BoxShape.circle),
+                      ),
+                    const Icon(Icons.chevron_right),
+                  ],
+                ),
+                onTap: () => openChangelog(
+                  context,
+                  store,
+                  availableUpdate: availableUpdate,
+                  onInstallUpdate: onInstallUpdate,
+                ),
+              ),
             ]),
           ),
           const SizedBox(height: 22),
           FutureBuilder<PackageInfo>(
             future: PackageInfo.fromPlatform(),
-            builder: (context, snap) => Text(
-              snap.hasData ? 'Arca4agents ${snap.data!.version}' : '',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: c.muted),
+            builder: (context, snap) => InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => openChangelog(
+                context,
+                store,
+                availableUpdate: availableUpdate,
+                onInstallUpdate: onInstallUpdate,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
+                child: Text(
+                  snap.hasData ? 'Arca4agents ${snap.data!.version}' : '',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: c.muted),
+                ),
+              ),
             ),
           ),
         ]),

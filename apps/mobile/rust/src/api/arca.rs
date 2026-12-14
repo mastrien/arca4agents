@@ -108,6 +108,16 @@ pub fn history() -> Result<String> {
   with_db(|db| json(&api::history(db)?))
 }
 
+/// Notas de versão (`ChangelogView` em JSON) com o estado de leitura deste aparelho.
+pub fn changelog() -> Result<String> {
+  with_db(|db| json(&arca_core::changelog::view(db)?))
+}
+
+/// Grava `version` (ou a versão atual do pacote) como lida neste aparelho.
+pub fn mark_changelog_seen(version: Option<String>) -> Result<String> {
+  with_db(|db| arca_core::changelog::mark_seen(db, version.as_deref()))
+}
+
 /// Fotos diárias de estante/carrinho (`[{date, shelf, cart}]`), para os gráficos.
 pub fn status_snapshots() -> Result<String> {
   with_db(|db| json(&api::status_snapshots(db)?))
