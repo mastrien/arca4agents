@@ -2,7 +2,7 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
-## Próxima versão
+## v0.13.3 — 2026-12-14
 
 - **Patch notes no app:** modal de novidades no desktop (clique na versão ou `Ctrl+K`) e tela no celular (Mais › Novidades), com destaque para o que chegou desde a última leitura.
 - **Hooks do Codex e do Antigravity:** `arca ping` aceita os eventos e o formato JSON dos dois agentes, além do Claude Code.
