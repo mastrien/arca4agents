@@ -71,6 +71,8 @@ pub struct SessionView {
   pub origin: Option<String>,
   /// Link da sessão no controle remoto nativo do agente (Remote Control do Claude Code).
   pub remote_url: Option<String>,
+  /// Verdadeiro se a sessão teve sinal há menos de 7 dias (visível por padrão em "Agentes").
+  pub is_recent: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -228,6 +230,7 @@ fn session_view(session: &Session, now: chrono::NaiveDateTime, window: ActiveWin
     task_title: session.task_title.clone(),
     origin: session.project_name.is_none().then(|| agents::origin(&session.session_id, &session.cwd)),
     remote_url: session.remote_url.clone(),
+    is_recent: agents::is_within_recent_days(&session.last_seen_at, now),
   }
 }
 
@@ -965,5 +968,22 @@ mod tests {
 
     db.set_meta(META_THEME_MODE, "corrompido").unwrap();
     assert_eq!(theme_mode(&db).unwrap(), "system");
+  }
+
+  #[test]
+  fn session_view_marks_recent_and_older_than_seven_days() {
+    let db = Database::open_in_memory().unwrap();
+    db.upsert_session("s1", "claude-code", None, "/x", crate::persistence::SessionState::Working).unwrap();
+    let mut recent = db.get_sessions().unwrap().remove(0);
+    recent.last_seen_at = "2026-03-31 12:00:00".into();
+
+    let mut older = recent.clone();
+    older.session_id = "s2".into();
+    older.last_seen_at = "2026-03-20 12:00:00".into();
+
+    let now = dates::parse_datetime("2026-04-01 12:00:00").unwrap();
+    let window = ActiveWindow { forced: None, default: 10 };
+    assert!(session_view(&recent, now, window).is_recent);
+    assert!(!session_view(&older, now, window).is_recent);
   }
 }

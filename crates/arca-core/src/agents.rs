@@ -245,6 +245,16 @@ pub fn activity(session: &Session, now: NaiveDateTime, window: ActiveWindow) -> 
   }
 }
 
+/// Janela (em dias) para mostrar sessões por padrão na seção "Agentes".
+pub const RECENT_SESSION_DAYS: i64 = 7;
+
+/// Verdadeiro se `last_seen_at` estiver dentro da janela padrão de 7 dias (`< 7 dias` antes de `now`).
+/// Datas inválidas ou futuras são tratadas como recentes para não ocultar sessões por erro de relógio/formato.
+pub fn is_within_recent_days(last_seen_at: &str, now: NaiveDateTime) -> bool {
+  dates::parse_datetime(last_seen_at)
+    .is_none_or(|t| now - t < chrono::Duration::days(RECENT_SESSION_DAYS))
+}
+
 /// Sessões abertas e as encerradas nas últimas 24h (ou todas com `all`), da mais recente à mais antiga.
 pub fn recent_sessions(db: &Database, all: bool, now: NaiveDateTime) -> Result<Vec<Session>> {
   Ok(db.get_sessions()?.into_iter()
@@ -379,5 +389,17 @@ mod tests {
     session.project_window = Some(30);
     assert_eq!(activity(&session, later, window), Activity::Working);
     assert_eq!(activity(&session, later, ActiveWindow { forced: Some(5), default: 10 }), Activity::PossiblyStopped);
+  }
+
+  #[test]
+  fn classifies_recent_seven_day_cutoff() {
+    let base = dates::parse_datetime("2026-04-01 12:00:00").unwrap();
+    assert!(is_within_recent_days("2026-04-01 12:00:00", base));
+    assert!(is_within_recent_days("2026-03-25 12:00:01", base));
+    assert!(!is_within_recent_days("2026-03-25 12:00:00", base));
+    assert!(!is_within_recent_days("2026-03-20 12:00:00", base));
+    // Data inválida ou futura não oculta sessão silenciosamente.
+    assert!(is_within_recent_days("invalida", base));
+    assert!(is_within_recent_days("2026-04-02 12:00:00", base));
   }
 }

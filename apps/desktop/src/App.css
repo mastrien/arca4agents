@@ -845,6 +845,34 @@ button.icon.tiny {
   color: var(--muted);
 }
 
+.sessions-older-divider {
+  margin: 10px 0 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.sessions-toggle {
+  margin-top: 8px;
+  align-self: flex-start;
+  flex-shrink: 0;
+  height: auto;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.sessions-toggle:hover {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
 .suggestion {
   display: flex;
   flex-direction: column;
