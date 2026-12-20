@@ -78,6 +78,8 @@ mod tests {
       project_name: Some("arca".into()),
       project_policy: Some(Policy::Own),
       created_by: created_by.into(),
+      repeat_every_days: None,
+      repeat_anchor: None,
     }
   }
 

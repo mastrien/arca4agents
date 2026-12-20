@@ -388,7 +388,7 @@ mod tests {
     let port = 40000 + (std::process::id() % 20000) as u16;
 
     let pc = Database::init(&pc_path).unwrap();
-    pc.add_task(NewTask { title: "Do PC", daily: false, status: Status::Cart, due_date: None, project_id: None, created_by: USER }).unwrap();
+    pc.add_task(NewTask { title: "Do PC", daily: false, status: Status::Cart, due_date: None, project_id: None, created_by: USER, ..Default::default() }).unwrap();
     let reading = crate::usage::Reading { window_key: "five_hour".into(), used_percent: 42.0, window_minutes: Some(300), resets_at: None };
     crate::usage::record(&pc, crate::usage::CLAUDE_CODE, &[reading], crate::dates::now()).unwrap();
     let mut pairing = server::pairing(&pc, port).unwrap();

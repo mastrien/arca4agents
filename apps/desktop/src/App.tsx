@@ -25,6 +25,7 @@ import Stats from "./Stats";
 import Dates, { DatesFocusRequest, PARTY_HAT_PATHS } from "./Dates";
 import { ChangelogModal } from "./Changelog";
 import { CommandPalette, PaletteButton, PaletteCommand, useCommandPaletteShortcut } from "./CommandPalette";
+import { clampRepeatDays, localToday, RecurrenceMode, RecurrencePicker, toIsoDate } from "./RecurrencePicker";
 import { UpcomingItemView } from "./api";
 import "./App.css";
 
@@ -1054,16 +1055,31 @@ function AddBar({ projects, defaultProject, onAdd }: { projects: ProjectView[]; 
   const [title, setTitle] = useState("");
   const [due, setDue] = useState("");
   const [project, setProject] = useState(defaultProject);
-  const [daily, setDaily] = useState(false);
+  const [recurrence, setRecurrence] = useState<RecurrenceMode>("none");
+  const [repeatDays, setRepeatDays] = useState(15);
+  const [repeatAnchor, setRepeatAnchor] = useState(() => toIsoDate(localToday()));
 
   useEffect(() => setProject(defaultProject), [defaultProject]);
 
   async function add(status: Status) {
     if (!title.trim()) return;
-    await onAdd({ title, due: due || undefined, project: project || undefined, daily, status });
+    if (recurrence === "periodic") {
+      await onAdd({
+        title,
+        project: project || undefined,
+        daily: false,
+        repeat_every_days: clampRepeatDays(repeatDays),
+        repeat_anchor: repeatAnchor,
+        status,
+      });
+    } else {
+      await onAdd({ title, due: due || undefined, project: project || undefined, daily: recurrence === "daily", status });
+    }
     setTitle("");
     setDue("");
-    setDaily(false);
+    setRecurrence("none");
+    setRepeatDays(15);
+    setRepeatAnchor(toIsoDate(localToday()));
   }
 
   return (
@@ -1093,10 +1109,12 @@ function AddBar({ projects, defaultProject, onAdd }: { projects: ProjectView[]; 
         autoFocus
       />
       <div className="addbar-options">
-        <label className="field">
-          Prazo
-          <input className="mono" placeholder="+3d" value={due} onChange={(e) => setDue(e.target.value)} title="AAAA-MM-DD, hoje, amanhã, +3d, +2w" />
-        </label>
+        {recurrence !== "periodic" && (
+          <label className="field">
+            Prazo
+            <input className="mono" placeholder="+3d" value={due} onChange={(e) => setDue(e.target.value)} title="AAAA-MM-DD, hoje, amanhã, +3d, +2w" />
+          </label>
+        )}
         <label className="field select">
           {project && <ProjectDot name={project} />}
           <select value={project} onChange={(e) => setProject(e.target.value)} aria-label="Projeto">
@@ -1108,10 +1126,24 @@ function AddBar({ projects, defaultProject, onAdd }: { projects: ProjectView[]; 
             ))}
           </select>
         </label>
-        <label className="field">
-          <input type="checkbox" checked={daily} onChange={(e) => setDaily(e.target.checked)} />
-          diária
-        </label>
+        <div className="segmented addbar-recurrence" role="group" aria-label="Repetição da nova tarefa">
+          {(
+            [
+              ["none", "Única"],
+              ["daily", "Diária"],
+              ["periodic", "Periódica"],
+            ] as [RecurrenceMode, string][]
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={recurrence === value ? "active" : ""}
+              onClick={() => setRecurrence(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <button type="button" onClick={() => add("SHELF")}>
           Na estante
         </button>
@@ -1119,6 +1151,19 @@ function AddBar({ projects, defaultProject, onAdd }: { projects: ProjectView[]; 
           Adicionar ao carrinho
         </button>
       </div>
+      {recurrence === "periodic" && (
+        <div className="addbar-periodic">
+          <RecurrencePicker
+            mode={recurrence}
+            intervalDays={repeatDays}
+            anchorIso={repeatAnchor}
+            onModeChange={setRecurrence}
+            onIntervalChange={setRepeatDays}
+            onAnchorChange={setRepeatAnchor}
+            compact
+          />
+        </div>
+      )}
     </form>
   );
 }
@@ -1209,6 +1254,12 @@ function Card({ task, position, run, onEdit, showProject }: { task: TaskView; po
             <StreakBadge streak={task.streak} />
           </>
         )}
+        {!task.daily && task.repeat_label && (
+          <span className="meta-daily">
+            <Icon name="repeat" size={12} />
+            {task.repeat_label}
+          </span>
+        )}
         {task.due_label && <span className={`due ${task.due_state ?? ""}`}>{task.due_label}</span>}
         {task.agent && <AgentChip agent={task.agent} />}
         <span className="mono id">#{task.id}</span>
@@ -1243,7 +1294,11 @@ function Card({ task, position, run, onEdit, showProject }: { task: TaskView; po
 function DoneRow({ task, run, showProject }: { task: TaskView; run: Run; showProject: boolean }) {
   const details = [
     showProject ? task.project : null,
-    task.daily ? "diária · volta amanhã" : null,
+    task.daily
+      ? "diária · volta amanhã"
+      : task.repeat_label
+        ? `${task.repeat_label}${task.next_repeat_date ? ` · próxima em ${task.next_repeat_date}` : ""}`
+        : null,
     task.agent ? `por ${task.agent}` : null,
     task.done_time,
   ].filter(Boolean);
@@ -1453,11 +1508,35 @@ function EditTask({ task, projects, onClose, run }: { task: TaskView; projects: 
   const [title, setTitle] = useState(task.title);
   const [due, setDue] = useState(task.due_date ?? "");
   const [project, setProject] = useState(task.project ?? "");
-  const [daily, setDaily] = useState(task.daily);
+  const [recurrence, setRecurrence] = useState<RecurrenceMode>(
+    task.daily ? "daily" : task.repeat_every_days ? "periodic" : "none",
+  );
+  const [repeatDays, setRepeatDays] = useState(task.repeat_every_days ?? 15);
+  const [repeatAnchor, setRepeatAnchor] = useState(task.repeat_anchor ?? task.due_date ?? toIsoDate(localToday()));
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    await run(() => api.editTask(task.id, { title, due, project, daily }));
+    if (recurrence === "periodic") {
+      await run(() =>
+        api.editTask(task.id, {
+          title,
+          project,
+          daily: false,
+          repeat_every_days: clampRepeatDays(repeatDays),
+          repeat_anchor: repeatAnchor,
+        }),
+      );
+    } else {
+      await run(() =>
+        api.editTask(task.id, {
+          title,
+          due,
+          project,
+          daily: recurrence === "daily",
+          repeat_every_days: 0,
+        }),
+      );
+    }
     onClose();
   }
 
@@ -1468,10 +1547,14 @@ function EditTask({ task, projects, onClose, run }: { task: TaskView; projects: 
           Título
           <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
         </label>
-        <label>
-          Prazo <span className="muted">· só referência; vazio para remover</span>
-          <input className="mono" value={due} onChange={(e) => setDue(e.target.value)} placeholder="2026-11-05, +3d, amanhã" />
-        </label>
+        {recurrence !== "periodic" ? (
+          <label>
+            Prazo <span className="muted">· só referência; vazio para remover</span>
+            <input className="mono" value={due} onChange={(e) => setDue(e.target.value)} placeholder="2026-11-05, +3d, amanhã" />
+          </label>
+        ) : (
+          <div className="muted small">Prazo definido automaticamente pela repetição periódica.</div>
+        )}
         <label>
           Projeto
           <select value={project} onChange={(e) => setProject(e.target.value)}>
@@ -1483,9 +1566,14 @@ function EditTask({ task, projects, onClose, run }: { task: TaskView; projects: 
             ))}
           </select>
         </label>
-        <label className="inline">
-          <input type="checkbox" checked={daily} onChange={(e) => setDaily(e.target.checked)} /> Diária: volta ao carrinho todo dia depois de feita
-        </label>
+        <RecurrencePicker
+          mode={recurrence}
+          intervalDays={repeatDays}
+          anchorIso={repeatAnchor}
+          onModeChange={setRecurrence}
+          onIntervalChange={setRepeatDays}
+          onAnchorChange={setRepeatAnchor}
+        />
         <div className="dialog-actions">
           <button type="button" onClick={onClose}>
             Cancelar
@@ -1765,6 +1853,7 @@ function History({ onClose }: { onClose: () => void }) {
             </span>
             <span className="meta">
               {h.daily && <span className="meta-daily">diária</span>}
+              {!h.daily && h.repeat_every_days && <span className="meta-daily">a cada {h.repeat_every_days} dias</span>}
               {h.agent && <AgentChip agent={h.agent} />}
             </span>
           </div>

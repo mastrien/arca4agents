@@ -37,9 +37,10 @@ pub struct Database {
   clock: Arc<Mutex<Hlc>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Status {
   Done,
+  #[default]
   Cart,
   Shelf,
 }
@@ -138,6 +139,10 @@ pub struct Task {
   /// Política de agentes do projeto da tarefa (`None` quando não tem projeto).
   pub project_policy: Option<Policy>,
   pub created_by: String,
+  /// Intervalo de repetição em dias (`>= 2`) para tarefas periódicas.
+  pub repeat_every_days: Option<i64>,
+  /// Data âncora usada para calcular todas as próximas ocorrências da tarefa periódica.
+  pub repeat_anchor: Option<NaiveDate>,
 }
 
 impl Task {
@@ -155,6 +160,7 @@ pub struct HistoryEntry {
   pub due_date: Option<NaiveDate>,
   pub project_name: Option<String>,
   pub created_by: String,
+  pub repeat_every_days: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -284,6 +290,7 @@ impl Default for TaskFilter {
   }
 }
 
+#[derive(Default)]
 pub struct NewTask<'a> {
   pub title: &'a str,
   pub daily: bool,
@@ -291,6 +298,8 @@ pub struct NewTask<'a> {
   pub due_date: Option<NaiveDate>,
   pub project_id: Option<i64>,
   pub created_by: &'a str,
+  pub repeat_every_days: Option<i64>,
+  pub repeat_anchor: Option<NaiveDate>,
 }
 
 /// Campos editáveis. `Some(None)` limpa o valor (ex.: `--due none`).
@@ -300,6 +309,8 @@ pub struct TaskEdit<'a> {
   pub daily: Option<bool>,
   pub due_date: Option<Option<NaiveDate>>,
   pub project_id: Option<Option<i64>>,
+  pub repeat_every_days: Option<Option<i64>>,
+  pub repeat_anchor: Option<Option<NaiveDate>>,
 }
 
 #[derive(Clone, Debug)]
@@ -360,7 +371,8 @@ pub struct TrackedDateEdit<'a> {
 }
 
 const TASK_SELECT: &str = "SELECT t.task_id, t.task_title, t.task_status, t.task_is_daily, t.created_at,
-    t.due_date, t.done_at, t.project_id, p.project_name, t.created_by, p.agent_policy, COALESCE(t.uuid, '')
+    t.due_date, t.done_at, t.project_id, p.project_name, t.created_by, p.agent_policy, COALESCE(t.uuid, ''),
+    t.repeat_every_days, t.repeat_anchor
   FROM tasks t LEFT JOIN projects p ON p.project_id = t.project_id";
 
 fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
@@ -377,6 +389,8 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
     created_by: row.get(9)?,
     project_policy: row.get::<_, Option<String>>(10)?.map(|p| Policy::parse(&p)).transpose()?,
     uuid: row.get(11)?,
+    repeat_every_days: row.get(12)?,
+    repeat_anchor: parse_date_column(row.get(13)?),
   })
 }
 
@@ -586,17 +600,60 @@ impl Database {
     let archived = tx.execute(
       // uuid determinístico: dois aparelhos que fazem a mesma virada geram a mesma linha.
       &format!("INSERT OR IGNORE INTO task_history (task_history_title, task_history_is_daily, task_history_date,
-          task_history_due_date, task_history_project_id, task_history_created_by, uuid)
+          task_history_due_date, task_history_project_id, task_history_created_by, task_history_repeat_every_days, uuid)
         SELECT task_title, task_is_daily, COALESCE(done_at, updated_at), due_date, project_id, created_by,
-          'h:' || uuid || ':' || COALESCE(done_at, updated_at)
+          repeat_every_days, 'h:' || uuid || ':' || COALESCE(done_at, updated_at)
         FROM tasks WHERE {finished} ORDER BY COALESCE(done_at, updated_at), task_id"),
       params![cutoff],
     )?;
-    tx.execute(&format!("DELETE FROM tasks WHERE task_is_daily = 0 AND {finished}"), params![cutoff])?;
+    tx.execute(&format!("DELETE FROM tasks WHERE task_is_daily = 0 AND repeat_every_days IS NULL AND {finished}"), params![cutoff])?;
     tx.execute(
       &format!("UPDATE tasks SET task_status = 'CART', done_at = NULL WHERE task_is_daily = 1 AND {finished}"),
       params![cutoff],
     )?;
+
+    // Tarefas periódicas voltam ao carrinho avançadas na grade `anchor + k * interval_days`.
+    struct PeriodicRow {
+      task_id: i64,
+      interval: i64,
+      repeat_anchor: Option<NaiveDate>,
+      due_date: Option<NaiveDate>,
+      done_date: Option<NaiveDate>,
+    }
+    let periodic: Vec<PeriodicRow> = {
+      let mut stmt = tx.prepare(&format!(
+        "SELECT task_id, repeat_every_days, repeat_anchor, due_date, DATE(COALESCE(done_at, updated_at))
+          FROM tasks WHERE task_is_daily = 0 AND repeat_every_days IS NOT NULL AND {finished}"
+      ))?;
+      stmt.query_map(params![cutoff], |r| {
+        Ok(PeriodicRow {
+          task_id: r.get(0)?,
+          interval: r.get(1)?,
+          repeat_anchor: parse_date_column(r.get(2)?),
+          due_date: parse_date_column(r.get(3)?),
+          done_date: parse_date_column(r.get(4)?),
+        })
+      })?.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    for row in periodic {
+      let done_date = row.done_date.unwrap_or_else(crate::dates::today);
+      if row.interval < crate::dates::MIN_REPEAT_DAYS {
+        tx.execute("UPDATE tasks SET task_status = 'CART', done_at = NULL WHERE task_id = ?1", params![row.task_id])?;
+        continue;
+      }
+      let anchor = row.repeat_anchor.or(row.due_date).unwrap_or(done_date);
+      let after = match row.due_date {
+        Some(due) => done_date.max(due),
+        None => done_date,
+      };
+      let next_due = crate::dates::next_periodic_after(anchor, row.interval, after);
+      tx.execute(
+        "UPDATE tasks SET task_status = 'CART', done_at = NULL, due_date = ?1 WHERE task_id = ?2",
+        params![date_to_sql(Some(next_due)), row.task_id],
+      )?;
+    }
+
     Ok(archived)
   }
 
@@ -685,16 +742,48 @@ impl Database {
   }
 
   pub fn add_task(&self, task: NewTask) -> anyhow::Result<i64> {
+    if task.daily && task.repeat_every_days.is_some() {
+      bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
+    }
+    let (repeat_every_days, repeat_anchor) = match task.repeat_every_days {
+      Some(days) => {
+        let valid = crate::dates::validate_repeat_days(days)?;
+        let anchor = task.repeat_anchor.or(task.due_date).unwrap_or_else(crate::dates::today);
+        (Some(valid), Some(anchor))
+      }
+      None => (None, None),
+    };
     self.conn.execute(
-      "INSERT INTO tasks (task_title, task_is_daily, task_status, due_date, project_id, created_by, done_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, CASE WHEN ?3 = 'DONE' THEN DATETIME('now', 'localtime') END)",
-      params![task.title, task.daily, task.status.as_str(), date_to_sql(task.due_date), task.project_id, task.created_by],
+      "INSERT INTO tasks (task_title, task_is_daily, task_status, due_date, project_id, created_by, done_at,
+          repeat_every_days, repeat_anchor)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, CASE WHEN ?3 = 'DONE' THEN DATETIME('now', 'localtime') END, ?7, ?8)",
+      params![
+        task.title,
+        task.daily,
+        task.status.as_str(),
+        date_to_sql(task.due_date),
+        task.project_id,
+        task.created_by,
+        repeat_every_days,
+        date_to_sql(repeat_anchor),
+      ],
     ).context("Fail to insert task")?;
 
     Ok(self.conn.last_insert_rowid())
   }
 
   pub fn edit_task(&self, id: i64, edit: TaskEdit) -> anyhow::Result<()> {
+    let current = self.get_task(id)?;
+    let next_daily = edit.daily.unwrap_or(current.daily);
+    let next_repeat = match edit.repeat_every_days {
+      Some(Some(days)) => Some(crate::dates::validate_repeat_days(days)?),
+      Some(None) => None,
+      None => current.repeat_every_days,
+    };
+    if next_daily && next_repeat.is_some() {
+      bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
+    }
+
     let (set_due, due) = match edit.due_date {
       Some(value) => (true, date_to_sql(value)),
       None => (false, None),
@@ -703,15 +792,41 @@ impl Database {
       Some(value) => (true, value),
       None => (false, None),
     };
+    let (set_repeat_days, repeat_days) = match edit.repeat_every_days {
+      Some(value) => (true, value.map(crate::dates::validate_repeat_days).transpose()?),
+      None => (false, None),
+    };
+    let (set_repeat_anchor, repeat_anchor) = match edit.repeat_anchor {
+      Some(value) => (true, date_to_sql(value)),
+      None if matches!(edit.repeat_every_days, Some(None)) => (true, None),
+      None if next_repeat.is_some() && current.repeat_anchor.is_none() => {
+        (true, date_to_sql(current.due_date.or_else(|| Some(crate::dates::today()))))
+      }
+      None => (false, None),
+    };
 
     let rows = self.conn.execute(
       "UPDATE tasks SET
         task_title = COALESCE(?1, task_title),
         task_is_daily = COALESCE(?2, task_is_daily),
         due_date = CASE WHEN ?3 THEN ?4 ELSE due_date END,
-        project_id = CASE WHEN ?5 THEN ?6 ELSE project_id END
-      WHERE task_id = ?7",
-      params![edit.title, edit.daily, set_due, due, set_project, project, id],
+        project_id = CASE WHEN ?5 THEN ?6 ELSE project_id END,
+        repeat_every_days = CASE WHEN ?7 THEN ?8 ELSE repeat_every_days END,
+        repeat_anchor = CASE WHEN ?9 THEN ?10 ELSE repeat_anchor END
+      WHERE task_id = ?11",
+      params![
+        edit.title,
+        edit.daily,
+        set_due,
+        due,
+        set_project,
+        project,
+        set_repeat_days,
+        repeat_days,
+        set_repeat_anchor,
+        repeat_anchor,
+        id,
+      ],
     ).context("Fail to update task")?;
 
     if rows == 0 {
@@ -752,7 +867,7 @@ impl Database {
   pub fn get_history(&self) -> anyhow::Result<Vec<HistoryEntry>> {
     let mut stmt = self.conn.prepare(
       "SELECT h.task_history_id, h.task_history_title, h.task_history_is_daily, h.task_history_date,
-          h.task_history_due_date, p.project_name, h.task_history_created_by
+          h.task_history_due_date, p.project_name, h.task_history_created_by, h.task_history_repeat_every_days
         FROM task_history h LEFT JOIN projects p ON p.project_id = h.task_history_project_id
         ORDER BY h.task_history_date ASC, h.task_history_id ASC"
     ).context("Fail while preparing SQL query")?;
@@ -766,6 +881,7 @@ impl Database {
         due_date: parse_date_column(row.get(4)?),
         project_name: row.get(5)?,
         created_by: row.get(6)?,
+        repeat_every_days: row.get(7)?,
       })
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
 
@@ -1333,7 +1449,7 @@ mod tests {
 
   fn add(db: &Database, title: &str, daily: bool) -> i64 {
     db.add_task(NewTask {
-      title, daily, status: Status::Cart, due_date: None, project_id: None, created_by: USER,
+      title, daily, status: Status::Cart, due_date: None, project_id: None, created_by: USER, ..Default::default()
     }).unwrap()
   }
 
@@ -1377,7 +1493,7 @@ mod tests {
     let path = dir.join("ahead.db");
     let _ = std::fs::remove_file(&path);
     Database::init(&path).unwrap().add_task(NewTask {
-      title: "antes", daily: false, status: Status::Cart, due_date: None, project_id: None, created_by: USER,
+      title: "antes", daily: false, status: Status::Cart, due_date: None, project_id: None, created_by: USER, ..Default::default()
     }).unwrap();
 
     // Uma versão futura acrescentou uma coluna e avançou o user_version.
@@ -1489,7 +1605,7 @@ mod tests {
     let project = db.add_project("arca", Policy::Own).unwrap();
     db.link_folder(project, "c:/root_lab/arca").unwrap();
     let id = db.add_task(NewTask {
-      title: "x", daily: false, status: Status::Shelf, due_date: None, project_id: Some(project), created_by: USER,
+      title: "x", daily: false, status: Status::Shelf, due_date: None, project_id: Some(project), created_by: USER, ..Default::default()
     }).unwrap();
 
     db.delete_project(project).unwrap();
@@ -1518,7 +1634,7 @@ mod tests {
     let db = Database::open_in_memory().unwrap();
     add(&db, "do usuário", false);
     db.add_task(NewTask {
-      title: "do agente", daily: false, status: Status::Shelf, due_date: None, project_id: None, created_by: "agent:claude-code",
+      title: "do agente", daily: false, status: Status::Shelf, due_date: None, project_id: None, created_by: "agent:claude-code", ..Default::default()
     }).unwrap();
 
     let titles = |authors| -> Vec<String> {
@@ -1629,7 +1745,7 @@ mod tests {
     let db = Database::open_in_memory().unwrap();
     let proj = db.add_project("saude", Policy::Own).unwrap();
     let daily = db.add_task(NewTask {
-      title: "Correr", daily: true, status: Status::Cart, due_date: None, project_id: Some(proj), created_by: USER,
+      title: "Correr", daily: true, status: Status::Cart, due_date: None, project_id: Some(proj), created_by: USER, ..Default::default()
     }).unwrap();
     let normal = add(&db, "Comum", false);
     let today = d("2026-12-19");
@@ -1677,13 +1793,63 @@ mod tests {
 
     // Dia pulado quebra a sequência: só 2026-12-10 no histórico -> 0 pendente, 1 se concluir hoje.
     let gapped = db.add_task(NewTask {
-      title: "Meditar", daily: true, status: Status::Cart, due_date: None, project_id: None, created_by: USER,
+      title: "Meditar", daily: true, status: Status::Cart, due_date: None, project_id: None, created_by: USER, ..Default::default()
     }).unwrap();
     let gapped_uuid = db.get_task(gapped).unwrap().uuid;
     insert_hist("Meditar", None, "2026-12-10 08:00:00", &format!("h:{gapped_uuid}:2026-12-10 08:00:00"));
     assert_eq!(streak_of(gapped), 0);
     set_done_at(&db, gapped, "2026-12-19 10:00:00");
     assert_eq!(streak_of(gapped), 1);
+  }
+
+  #[test]
+  fn rollover_advances_periodic_tasks_on_anchor_grid() {
+    let db = Database::open_in_memory().unwrap();
+    let anchor = d("2026-12-05");
+
+    // Concluída no dia exato (2026-12-05) -> volta com prazo 2026-12-20 (+15d).
+    let on_time = db.add_task(NewTask {
+      title: "Trocar filtro", status: Status::Cart, due_date: Some(anchor), created_by: USER,
+      repeat_every_days: Some(15), repeat_anchor: Some(anchor), ..Default::default()
+    }).unwrap();
+    set_done_at(&db, on_time, "2026-12-05 10:00:00");
+
+    // Concluída adiantada (2026-12-02, prazo 2026-12-05) -> próximo ciclo é 2026-12-20 (não 2026-12-17).
+    let early = db.add_task(NewTask {
+      title: "Limpar caixa", status: Status::Cart, due_date: Some(anchor), created_by: USER,
+      repeat_every_days: Some(15), repeat_anchor: Some(anchor), ..Default::default()
+    }).unwrap();
+    set_done_at(&db, early, "2026-12-02 10:00:00");
+
+    // Concluída atrasada pulando múltiplos ciclos (prazo 2026-12-05, concluída 2026-12-22) -> 2027-01-04 (anchor + 30d).
+    let late = db.add_task(NewTask {
+      title: "Backup offline", status: Status::Cart, due_date: Some(anchor), created_by: USER,
+      repeat_every_days: Some(15), repeat_anchor: Some(anchor), ..Default::default()
+    }).unwrap();
+    set_done_at(&db, late, "2026-12-22 18:00:00");
+
+    // Conflito diária + periódica é recusado.
+    assert!(db.add_task(NewTask {
+      title: "Inválida", daily: true, created_by: USER, repeat_every_days: Some(7), ..Default::default()
+    }).is_err());
+
+    db.rollover_if_needed(d("2026-12-23")).unwrap();
+
+    let t_on_time = db.get_task(on_time).unwrap();
+    assert_eq!(t_on_time.status, Status::Cart);
+    assert!(t_on_time.done_at.is_none());
+    assert_eq!(t_on_time.due_date, Some(d("2026-12-20")));
+    assert_eq!(t_on_time.repeat_anchor, Some(anchor));
+
+    let t_early = db.get_task(early).unwrap();
+    assert_eq!(t_early.due_date, Some(d("2026-12-20")));
+
+    let t_late = db.get_task(late).unwrap();
+    assert_eq!(t_late.due_date, Some(d("2027-01-04")));
+
+    let history = db.get_history().unwrap();
+    assert_eq!(history.len(), 3);
+    assert!(history.iter().all(|h| h.repeat_every_days == Some(15)));
   }
 
   #[test]

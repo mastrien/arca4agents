@@ -54,6 +54,14 @@ pub struct TaskView {
   pub done_time: Option<String>,
   /// Sequência atual de dias consecutivos concluídos (sempre 0 para não-diárias).
   pub streak: u32,
+  /// Intervalo em dias (`>= 2`) para tarefas periódicas.
+  pub repeat_every_days: Option<i64>,
+  /// Data âncora (`AAAA-MM-DD`) usada no cálculo da grade periódica.
+  pub repeat_anchor: Option<String>,
+  /// "a cada 15 dias".
+  pub repeat_label: Option<String>,
+  /// Próxima ocorrência (`DD/MM` ou `DD/MM/AAAA`), preenchida quando `status == DONE` e periódica.
+  pub next_repeat_date: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -114,6 +122,7 @@ pub struct HistoryView {
   pub due_date: Option<String>,
   pub project: Option<String>,
   pub agent: Option<String>,
+  pub repeat_every_days: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -186,6 +195,21 @@ fn format_short_date(date: NaiveDate, today: NaiveDate) -> String {
 
 fn task_view(task: &Task, today: NaiveDate, sessions: &[Session], streak: u32) -> TaskView {
   let due_state = task.due_date.map(|d| due_state_of(d, today));
+  let repeat_label = task.repeat_every_days.map(dates::humanize_repeat);
+  let next_repeat_date = if task.status == Status::Done
+    && let Some(interval) = task.repeat_every_days
+    && interval >= dates::MIN_REPEAT_DAYS
+  {
+    let done_date = task.done_at.as_deref()
+      .and_then(|s| s.get(..10))
+      .and_then(|s| NaiveDate::parse_from_str(s, dates::DATE_FORMAT).ok())
+      .unwrap_or(today);
+    let anchor = task.repeat_anchor.or(task.due_date).unwrap_or(done_date);
+    let after = task.due_date.map(|d| done_date.max(d)).unwrap_or(done_date);
+    Some(format_short_date(dates::next_periodic_after(anchor, interval, after), today))
+  } else {
+    None
+  };
   TaskView {
     id: task.id,
     title: task.title.clone(),
@@ -203,6 +227,10 @@ fn task_view(task: &Task, today: NaiveDate, sessions: &[Session], streak: u32) -
       .collect(),
     done_time: task.done_at.as_deref().and_then(dates::parse_datetime).map(|t| t.format("%H:%M").to_string()),
     streak,
+    repeat_every_days: task.repeat_every_days,
+    repeat_anchor: task.repeat_anchor.map(|d| d.to_string()),
+    repeat_label,
+    next_repeat_date,
   }
 }
 
@@ -323,6 +351,10 @@ pub struct TaskInput {
   pub daily: Option<bool>,
   /// `SHELF` ou `CART` (padrão).
   pub status: Option<String>,
+  /// Intervalo em dias (`>= 2`) para tarefas periódicas.
+  pub repeat_every_days: Option<i64>,
+  /// Data inicial escolhida para a tarefa periódica (AAAA-MM-DD, hoje, amanhã, +Nd).
+  pub repeat_anchor: Option<String>,
 }
 
 fn optional_project(db: &Database, name: Option<&str>) -> Result<Option<i64>> {
@@ -343,25 +375,48 @@ pub fn add_task(db: &Database, input: &TaskInput) -> Result<i64> {
   if title.is_empty() {
     anyhow::bail!("A tarefa precisa de um título");
   }
-  let due_date = input.due.as_deref().filter(|d| !d.trim().is_empty())
-    .map(|d| dates::parse_due(d, dates::today())).transpose()?;
+  let today = dates::today();
+  let daily = input.daily.unwrap_or(false);
+  if daily && input.repeat_every_days.is_some() {
+    anyhow::bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
+  }
+  let (due_date, repeat_every_days, repeat_anchor) = match input.repeat_every_days {
+    Some(days) => {
+      let valid = dates::validate_repeat_days(days)?;
+      let anchor = match input.repeat_anchor.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => dates::parse_due(s, today)?,
+        None => today,
+      };
+      let next_due = dates::next_periodic_on_or_after(anchor, valid, today);
+      (Some(next_due), Some(valid), Some(anchor))
+    }
+    None => {
+      let due = input.due.as_deref().filter(|d| !d.trim().is_empty())
+        .map(|d| dates::parse_due(d, today)).transpose()?;
+      (due, None, None)
+    }
+  };
   db.add_task(NewTask {
     title,
-    daily: input.daily.unwrap_or(false),
+    daily,
     status: parse_status(input.status.as_deref().unwrap_or("CART"))?,
     due_date,
     project_id: optional_project(db, input.project.as_deref())?,
     created_by: USER,
+    repeat_every_days,
+    repeat_anchor,
   })
 }
 
-/// Edição: campos ausentes não mudam; `due`/`project` vazios removem.
+/// Edição: campos ausentes não mudam; `due`/`project` vazios removem; `repeat_every_days = 0` desativa.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TaskChanges {
   pub title: Option<String>,
   pub due: Option<String>,
   pub project: Option<String>,
   pub daily: Option<bool>,
+  pub repeat_every_days: Option<i64>,
+  pub repeat_anchor: Option<String>,
 }
 
 fn parse_project_edit(db: &Database, value: Option<&str>) -> Result<Option<Option<i64>>> {
@@ -381,18 +436,57 @@ fn parse_note_edit(value: Option<&str>) -> Option<Option<&str>> {
 }
 
 pub fn edit_task(db: &Database, id: i64, changes: &TaskChanges) -> Result<()> {
+  let current = db.get_task(id)?;
   let today = dates::today();
-  let due_date = match changes.due.as_deref().map(str::trim) {
+
+  if changes.daily == Some(true) && changes.repeat_every_days.is_some_and(|n| n != 0) {
+    anyhow::bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
+  }
+
+  let mut daily = changes.daily;
+  let mut due_date = match changes.due.as_deref().map(str::trim) {
     None => None,
     Some("") => Some(None),
     Some(d) => Some(Some(dates::parse_due(d, today)?)),
   };
+  let mut repeat_every_days: Option<Option<i64>> = None;
+  let mut repeat_anchor: Option<Option<NaiveDate>> = None;
+
+  let parsed_anchor = match changes.repeat_anchor.as_deref().map(str::trim) {
+    Some(s) if !s.is_empty() => Some(dates::parse_due(s, today)?),
+    _ => None,
+  };
+
+  if changes.daily == Some(true) {
+    repeat_every_days = Some(None);
+    repeat_anchor = Some(None);
+  } else if let Some(days) = changes.repeat_every_days {
+    if days == 0 {
+      repeat_every_days = Some(None);
+      repeat_anchor = Some(None);
+    } else {
+      let valid = dates::validate_repeat_days(days)?;
+      let anchor = parsed_anchor.or(current.repeat_anchor).unwrap_or(today);
+      daily = Some(false);
+      repeat_every_days = Some(Some(valid));
+      repeat_anchor = Some(Some(anchor));
+      due_date = Some(Some(dates::next_periodic_on_or_after(anchor, valid, today)));
+    }
+  } else if let Some(anchor) = parsed_anchor
+    && let Some(interval) = current.repeat_every_days
+  {
+    repeat_anchor = Some(Some(anchor));
+    due_date = Some(Some(dates::next_periodic_on_or_after(anchor, interval, today)));
+  }
+
   let project_id = parse_project_edit(db, changes.project.as_deref())?;
   db.edit_task(id, TaskEdit {
     title: changes.title.as_deref().map(str::trim).filter(|t| !t.is_empty()),
-    daily: changes.daily,
+    daily,
     due_date,
     project_id,
+    repeat_every_days,
+    repeat_anchor,
   })
 }
 
@@ -422,6 +516,7 @@ pub fn history(db: &Database) -> Result<Vec<HistoryView>> {
     due_date: h.due_date.map(|d| d.to_string()),
     project: h.project_name,
     agent: agent_of(&h.created_by),
+    repeat_every_days: h.repeat_every_days,
   }).collect())
 }
 
@@ -1006,6 +1101,71 @@ mod tests {
     assert_eq!(b.cart[1].streak, 0);
     assert_eq!(b.done[0].streak, 1);
     assert_eq!(b.done[1].streak, 0);
+  }
+
+  #[test]
+  fn periodic_tasks_lifecycle_and_next_repeat_date() {
+    let db = Database::open_in_memory().unwrap();
+    let today = dates::today();
+    let start = today + chrono::Duration::days(4);
+
+    // Conflito diária + periódica.
+    assert!(add_task(&db, &TaskInput {
+      title: "Conflito".into(),
+      daily: Some(true),
+      repeat_every_days: Some(15),
+      ..Default::default()
+    }).is_err());
+
+    // Criação com intervalo 15 dias começando em today + 4.
+    let id = add_task(&db, &TaskInput {
+      title: "Trocar filtro".into(),
+      repeat_every_days: Some(15),
+      repeat_anchor: Some(start.to_string()),
+      ..Default::default()
+    }).unwrap();
+
+    let b = board(&db, &BoardFilter::default()).unwrap();
+    assert_eq!(b.cart[0].repeat_every_days, Some(15));
+    assert_eq!(b.cart[0].repeat_anchor.as_deref(), Some(start.to_string().as_str()));
+    assert_eq!(b.cart[0].repeat_label.as_deref(), Some("a cada 15 dias"));
+    assert_eq!(b.cart[0].due_date.as_deref(), Some(start.to_string().as_str()));
+    assert!(b.cart[0].next_repeat_date.is_none());
+    // Também aparece em upcoming_soon quando está nos próximos 7 dias.
+    assert!(b.upcoming_soon.iter().any(|i| i.kind == UpcomingKind::Task && i.id == id));
+
+    // Editar título preserva periodicidade.
+    edit_task(&db, id, &TaskChanges { title: Some("Trocar filtro da cozinha".into()), ..Default::default() }).unwrap();
+    let task = db.get_task(id).unwrap();
+    assert_eq!(task.repeat_every_days, Some(15));
+    assert_eq!(task.repeat_anchor, Some(start));
+
+    // Concluir hoje mostra next_repeat_date = start + 15 dias (ciclo seguinte ao vencimento futuro).
+    move_task(&db, id, "DONE").unwrap();
+    let b = board(&db, &BoardFilter::default()).unwrap();
+    let expected_next = format_short_date(start + chrono::Duration::days(15), today);
+    assert_eq!(b.done[0].next_repeat_date.as_deref(), Some(expected_next.as_str()));
+
+    // Conflito na edição também é recusado.
+    assert!(edit_task(&db, id, &TaskChanges { daily: Some(true), repeat_every_days: Some(7), ..Default::default() }).is_err());
+
+    // Trocar para diária limpa periodicidade.
+    edit_task(&db, id, &TaskChanges { daily: Some(true), ..Default::default() }).unwrap();
+    let task = db.get_task(id).unwrap();
+    assert!(task.daily);
+    assert_eq!((task.repeat_every_days, task.repeat_anchor), (None, None));
+
+    // Voltar para periódica desliga diária.
+    edit_task(&db, id, &TaskChanges { repeat_every_days: Some(7), repeat_anchor: Some("+2d".into()), ..Default::default() }).unwrap();
+    let task = db.get_task(id).unwrap();
+    assert!(!task.daily);
+    assert_eq!(task.repeat_every_days, Some(7));
+    assert_eq!(task.repeat_anchor, Some(today + chrono::Duration::days(2)));
+
+    // Desativar com 0 limpa periodicidade.
+    edit_task(&db, id, &TaskChanges { repeat_every_days: Some(0), ..Default::default() }).unwrap();
+    let task = db.get_task(id).unwrap();
+    assert_eq!((task.repeat_every_days, task.repeat_anchor), (None, None));
   }
 
   #[test]

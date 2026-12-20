@@ -36,6 +36,14 @@ struct EditArgs {
     /// Project name or "none" to remove from its project
     #[arg(short, long)]
     project: Option<String>,
+
+    /// Repeat every N days (2..=3650) or "none" to clear
+    #[arg(long)]
+    every: Option<String>,
+
+    /// Start date for periodic tasks (AAAA-MM-DD, hoje, amanhã, +Nd)
+    #[arg(long)]
+    start: Option<String>,
 }
 
 /// Which task: by position (as shown by `list`) or by --id
@@ -136,7 +144,7 @@ enum Commands {
         title: String,
 
         /// Is task daily?
-        #[arg(short, long)]
+        #[arg(short, long, conflicts_with = "every")]
         daily: bool,
 
         /// Put it on the shelf instead of the cart
@@ -150,6 +158,14 @@ enum Commands {
         /// Project name
         #[arg(short, long)]
         project: Option<String>,
+
+        /// Repeat every N days (2..=3650)
+        #[arg(long)]
+        every: Option<i64>,
+
+        /// Start date for periodic tasks (requires --every; AAAA-MM-DD, hoje, amanhã, +Nd)
+        #[arg(long, requires = "every")]
+        start: Option<String>,
     },
     /// Mark task as done
     Done {
@@ -549,8 +565,9 @@ fn run(action: Commands) -> anyhow::Result<()> {
         Commands::List {shelf, cart, id, project, agents, only_agents} => {
             arca::list(&db, ListOptions { shelf, cart, id, project: project.as_deref(), authors: authors(agents, only_agents) })
         }
-        Commands::Add {title, daily, shelf, due, project} => arca::add(&db, AddOptions {
+        Commands::Add {title, daily, shelf, due, project, every, start} => arca::add(&db, AddOptions {
             title: &title, daily, shelf, due: due.as_deref(), project: project.as_deref(),
+            every, start: start.as_deref(),
         }),
         Commands::Done {target} => arca::done(&db, target.target(), target.project.as_deref()),
         Commands::Edit {id, fields} => arca::edit(&db, id, EditOptions {
@@ -558,6 +575,8 @@ fn run(action: Commands) -> anyhow::Result<()> {
             daily: fields.daily,
             due: fields.due.as_deref(),
             project: fields.project.as_deref(),
+            every: fields.every.as_deref(),
+            start: fields.start.as_deref(),
         }),
         Commands::Delete {id} => arca::delete(&db, id),
         Commands::Take {target} => arca::take(&db, target.target(), target.project.as_deref()),

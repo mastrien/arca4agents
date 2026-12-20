@@ -33,6 +33,18 @@ pub struct ProjectRow {
   pub muted: Option<bool>,
 }
 
+/// Desserializa um campo opcional com 3 estados para compatibilidade reversa no sync:
+/// - ausente no JSON (versão anterior) → `None` (mantém o valor local)
+/// - `null` explícito (versão nova limpou) → `Some(None)` (limpa no banco)
+/// - valor presente → `Some(Some(v))` (atualiza)
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+  T: Deserialize<'de>,
+  D: serde::Deserializer<'de>,
+{
+  Ok(Some(Option::deserialize(deserializer)?))
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskRow {
   pub uuid: String,
@@ -46,6 +58,10 @@ pub struct TaskRow {
   pub project_uuid: Option<String>,
   pub created_by: String,
   pub sync_clock: String,
+  #[serde(default, deserialize_with = "deserialize_double_option")]
+  pub repeat_every_days: Option<Option<i64>>,
+  #[serde(default, deserialize_with = "deserialize_double_option")]
+  pub repeat_anchor: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,6 +74,8 @@ pub struct HistoryRow {
   pub project_uuid: Option<String>,
   pub created_by: String,
   pub sync_clock: String,
+  #[serde(default)]
+  pub repeat_every_days: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -190,7 +208,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
 
   let mut stmt = conn.prepare(
     "SELECT t.uuid, t.task_title, t.task_status, t.task_is_daily, t.created_at, t.updated_at, t.due_date,
-        t.done_at, p.uuid, t.created_by, t.sync_clock
+        t.done_at, p.uuid, t.created_by, t.sync_clock, t.repeat_every_days, t.repeat_anchor
       FROM tasks t LEFT JOIN projects p ON p.project_id = t.project_id
       WHERE t.sync_clock > ?1 ORDER BY t.sync_clock",
   )?;
@@ -198,6 +216,8 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
     uuid: r.get(0)?, title: r.get(1)?, status: r.get(2)?, daily: r.get(3)?, created_at: r.get(4)?,
     updated_at: r.get(5)?, due_date: r.get(6)?, done_at: r.get(7)?, project_uuid: r.get(8)?,
     created_by: r.get(9)?, sync_clock: r.get(10)?,
+    repeat_every_days: Some(r.get(11)?),
+    repeat_anchor: Some(r.get(12)?),
   }))? {
     let row = row?;
     if keep(&row.sync_clock) { set.tasks.push(row); }
@@ -205,13 +225,14 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
 
   let mut stmt = conn.prepare(
     "SELECT h.uuid, h.task_history_title, h.task_history_is_daily, h.task_history_date, h.task_history_due_date,
-        p.uuid, h.task_history_created_by, h.sync_clock
+        p.uuid, h.task_history_created_by, h.sync_clock, h.task_history_repeat_every_days
       FROM task_history h LEFT JOIN projects p ON p.project_id = h.task_history_project_id
       WHERE h.sync_clock > ?1 ORDER BY h.sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(HistoryRow {
     uuid: r.get(0)?, title: r.get(1)?, daily: r.get(2)?, date: r.get(3)?, due_date: r.get(4)?,
     project_uuid: r.get(5)?, created_by: r.get(6)?, sync_clock: r.get(7)?,
+    repeat_every_days: r.get(8)?,
   }))? {
     let row = row?;
     if keep(&row.sync_clock) { set.history.push(row); }
@@ -368,16 +389,36 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
   }
 
   for row in &set.tasks {
+    let invalid_repeat = matches!(row.repeat_every_days, Some(Some(days)) if dates::validate_repeat_days(days).is_err());
+    let invalid_anchor = matches!(
+      row.repeat_anchor.as_ref(),
+      Some(Some(anchor)) if chrono::NaiveDate::parse_from_str(anchor, dates::DATE_FORMAT).is_err()
+    );
+    let conflicting_repeat = row.daily && matches!(row.repeat_every_days, Some(Some(_)));
+    if invalid_repeat || invalid_anchor || conflicting_repeat {
+      count(false);
+      continue;
+    }
+    let (set_repeat_days, repeat_days) = match row.repeat_every_days {
+      Some(v) => (true, v),
+      None => (false, None),
+    };
+    let (set_repeat_anchor, repeat_anchor) = match &row.repeat_anchor {
+      Some(v) => (true, v.as_deref()),
+      None => (false, None),
+    };
     let project_id = local_id(&tx, "projects", "project_id", row.project_uuid.as_deref())?;
     let applied = match local_clock(&tx, "tasks", &row.uuid)? {
       Some((_, clock)) if clock >= row.sync_clock => false,
       Some((id, _)) => {
         tx.execute(
           "UPDATE tasks SET task_title = ?1, task_status = ?2, task_is_daily = ?3, updated_at = ?4, due_date = ?5,
-              done_at = ?6, project_id = ?7, created_by = ?8, sync_clock = ?9
-            WHERE task_id = ?10",
+              done_at = ?6, project_id = ?7, created_by = ?8, sync_clock = ?9,
+              repeat_every_days = CASE WHEN ?10 THEN ?11 ELSE repeat_every_days END,
+              repeat_anchor = CASE WHEN ?12 THEN ?13 ELSE repeat_anchor END
+            WHERE task_id = ?14",
           params![row.title, row.status, row.daily, row.updated_at, row.due_date, row.done_at, project_id,
-            row.created_by, row.sync_clock, id],
+            row.created_by, row.sync_clock, set_repeat_days, repeat_days, set_repeat_anchor, repeat_anchor, id],
         )?;
         true
       }
@@ -385,11 +426,11 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       None => {
         tx.execute(
           "INSERT INTO tasks (task_title, task_status, task_is_daily, created_at, updated_at, due_date, done_at,
-              project_id, created_by, uuid, sync_clock)
+              project_id, created_by, uuid, sync_clock, repeat_every_days, repeat_anchor)
             VALUES (?1, ?2, ?3, COALESCE(?4, DATETIME('now', 'localtime')), COALESCE(?5, DATETIME('now', 'localtime')),
-              ?6, ?7, ?8, ?9, ?10, ?11)",
+              ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
           params![row.title, row.status, row.daily, row.created_at, row.updated_at, row.due_date, row.done_at,
-            project_id, row.created_by, row.uuid, row.sync_clock],
+            project_id, row.created_by, row.uuid, row.sync_clock, repeat_days, repeat_anchor],
         )?;
         true
       }
@@ -406,9 +447,9 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       let project_id = local_id(&tx, "projects", "project_id", row.project_uuid.as_deref())?;
       tx.execute(
         "INSERT INTO task_history (task_history_title, task_history_is_daily, task_history_date, task_history_due_date,
-            task_history_project_id, task_history_created_by, uuid, sync_clock)
-          VALUES (?1, ?2, COALESCE(?3, DATETIME('now', 'localtime')), ?4, ?5, ?6, ?7, ?8)",
-        params![row.title, row.daily, row.date, row.due_date, project_id, row.created_by, row.uuid, row.sync_clock],
+            task_history_project_id, task_history_created_by, task_history_repeat_every_days, uuid, sync_clock)
+          VALUES (?1, ?2, COALESCE(?3, DATETIME('now', 'localtime')), ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![row.title, row.daily, row.date, row.due_date, project_id, row.created_by, row.repeat_every_days, row.uuid, row.sync_clock],
       )?;
       true
     };
@@ -664,7 +705,7 @@ mod tests {
   }
 
   fn add(db: &Database, title: &str, project_id: Option<i64>) -> i64 {
-    db.add_task(NewTask { title, daily: false, status: Status::Shelf, due_date: None, project_id, created_by: USER }).unwrap()
+    db.add_task(NewTask { title, daily: false, status: Status::Shelf, due_date: None, project_id, created_by: USER, ..Default::default() }).unwrap()
   }
 
   fn titles(db: &Database) -> Vec<(String, String, Option<String>)> {
@@ -1022,5 +1063,151 @@ mod tests {
     assert_eq!(peer.last_pushed, "");
     drop(upgraded);
     let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn periodic_task_syncs_clears_and_preserves_for_legacy_peer() {
+    use chrono::NaiveDate;
+
+    let pc = Database::open_in_memory().unwrap();
+    let phone = Database::open_in_memory().unwrap();
+    let mut cursors = Cursors::default();
+
+    let anchor = NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
+    let id = pc.add_task(NewTask {
+      title: "Trocar filtro",
+      status: Status::Cart,
+      due_date: Some(anchor),
+      created_by: USER,
+      repeat_every_days: Some(15),
+      repeat_anchor: Some(anchor),
+      ..Default::default()
+    }).unwrap();
+    let task_uuid = uuid_of(&pc, id);
+
+    // PC -> celular leva intervalo e âncora.
+    sync(&phone, &pc, &mut cursors);
+    let on_phone = phone.get_tasks(Default::default()).unwrap().remove(0);
+    assert_eq!(on_phone.repeat_every_days, Some(15));
+    assert_eq!(on_phone.repeat_anchor, Some(anchor));
+
+    // Payload legado (sem os campos novos) com relógio mais novo preserva a periodicidade local.
+    let legacy_json = serde_json::json!({
+      "device": "old-pc",
+      "cursor": "9999999999999:0001:old-pc",
+      "projects": [],
+      "tasks": [{
+        "uuid": task_uuid,
+        "title": "Trocar filtro (editado antigo)",
+        "status": "CART",
+        "daily": false,
+        "created_at": null,
+        "updated_at": null,
+        "due_date": "2026-12-22",
+        "done_at": null,
+        "project_uuid": null,
+        "created_by": "user",
+        "sync_clock": "9999999999999:0001:old-pc"
+      }],
+      "history": [],
+      "suggestions": [],
+      "tombstones": [],
+      "sessions": []
+    }).to_string();
+    let legacy_set: ChangeSet = serde_json::from_str(&legacy_json).unwrap();
+    assert_eq!(apply(&phone, &legacy_set, false).unwrap().applied, 1);
+    let preserved = phone.get_task(on_phone.id).unwrap();
+    assert_eq!(preserved.title, "Trocar filtro (editado antigo)");
+    assert_eq!(preserved.repeat_every_days, Some(15));
+    assert_eq!(preserved.repeat_anchor, Some(anchor));
+
+    // Dispositivo novo limpando periodicidade (null explícito) propaga a limpeza.
+    let clear_json = serde_json::json!({
+      "device": "new-pc",
+      "cursor": "9999999999999:0002:new-pc",
+      "projects": [],
+      "tasks": [{
+        "uuid": task_uuid,
+        "title": "Trocar filtro (única)",
+        "status": "CART",
+        "daily": false,
+        "created_at": null,
+        "updated_at": null,
+        "due_date": null,
+        "done_at": null,
+        "project_uuid": null,
+        "created_by": "user",
+        "sync_clock": "9999999999999:0002:new-pc",
+        "repeat_every_days": null,
+        "repeat_anchor": null
+      }],
+      "history": [],
+      "suggestions": [],
+      "tombstones": [],
+      "sessions": []
+    }).to_string();
+    let clear_set: ChangeSet = serde_json::from_str(&clear_json).unwrap();
+    assert_eq!(apply(&phone, &clear_set, false).unwrap().applied, 1);
+    let cleared = phone.get_task(on_phone.id).unwrap();
+    assert_eq!(cleared.repeat_every_days, None);
+    assert_eq!(cleared.repeat_anchor, None);
+
+    // Valor inválido de intervalo vindo do sync é ignorado sem gravar lixo.
+    let bad_json = serde_json::json!({
+      "device": "bad-pc",
+      "cursor": "9999999999999:0003:bad-pc",
+      "projects": [],
+      "tasks": [{
+        "uuid": "t-bad-repeat",
+        "title": "Inválida",
+        "status": "CART",
+        "daily": false,
+        "created_at": null,
+        "updated_at": null,
+        "due_date": null,
+        "done_at": null,
+        "project_uuid": null,
+        "created_by": "user",
+        "sync_clock": "9999999999999:0003:bad-pc",
+        "repeat_every_days": 1,
+        "repeat_anchor": null
+      }],
+      "history": [],
+      "suggestions": [],
+      "tombstones": [],
+      "sessions": []
+    }).to_string();
+    let bad_set: ChangeSet = serde_json::from_str(&bad_json).unwrap();
+    let report = apply(&phone, &bad_set, false).unwrap();
+    assert_eq!(report.skipped, 1);
+
+    // Tarefa simultaneamente diária e periódica vinda do sync também é ignorada.
+    let conflict_json = serde_json::json!({
+      "device": "bad-pc",
+      "cursor": "9999999999999:0004:bad-pc",
+      "projects": [],
+      "tasks": [{
+        "uuid": "t-conflict-repeat",
+        "title": "Conflito",
+        "status": "CART",
+        "daily": true,
+        "created_at": null,
+        "updated_at": null,
+        "due_date": null,
+        "done_at": null,
+        "project_uuid": null,
+        "created_by": "user",
+        "sync_clock": "9999999999999:0004:bad-pc",
+        "repeat_every_days": 7,
+        "repeat_anchor": "2026-12-22"
+      }],
+      "history": [],
+      "suggestions": [],
+      "tombstones": [],
+      "sessions": []
+    }).to_string();
+    let conflict_set: ChangeSet = serde_json::from_str(&conflict_json).unwrap();
+    let report = apply(&phone, &conflict_set, false).unwrap();
+    assert_eq!(report.skipped, 1);
   }
 }

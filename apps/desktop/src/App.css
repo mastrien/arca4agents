@@ -629,6 +629,132 @@ button.icon.tiny {
   gap: 6px;
 }
 
+/* ---------- Repetição periódica ---------- */
+
+.addbar-periodic {
+  flex: 1 1 100%;
+  border-top: 1px solid var(--line-soft);
+  padding-top: 10px;
+}
+
+.addbar-recurrence button {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.recurrence-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.recurrence-picker.is-compact {
+  gap: 8px;
+}
+
+.recurrence-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recurrence-picker.is-compact .recurrence-head {
+  display: none;
+}
+
+.recurrence-label,
+.recurrence-sublabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.recurrence-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--recessed-card);
+  border: 1px solid var(--line-soft);
+}
+
+.recurrence-interval-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recurrence-interval-field {
+  display: inline-flex;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.recurrence-interval-field input[type="number"] {
+  width: 72px;
+  height: 32px;
+  padding: 0 8px;
+  text-align: center;
+}
+
+.recurrence-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.recurrence-chip,
+.recurrence-day {
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.recurrence-chip.active,
+.recurrence-day.active {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.recurrence-start-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recurrence-date-input {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.recurrence-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.recurrence-preview strong {
+  color: var(--text);
+}
+
 .due.overdue {
   color: var(--attention);
   font-weight: 600;
