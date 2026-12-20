@@ -19,6 +19,7 @@ export interface TaskView {
   agent: string | null;
   working_agents: string[];
   done_time: string | null;
+  streak: number;
 }
 
 export interface SessionView {

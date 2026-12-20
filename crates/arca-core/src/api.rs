@@ -52,6 +52,8 @@ pub struct TaskView {
   pub working_agents: Vec<String>,
   /// Hora da conclusão ("21:40"), só nas concluídas.
   pub done_time: Option<String>,
+  /// Sequência atual de dias consecutivos concluídos (sempre 0 para não-diárias).
+  pub streak: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -182,7 +184,7 @@ fn format_short_date(date: NaiveDate, today: NaiveDate) -> String {
   }
 }
 
-fn task_view(task: &Task, today: NaiveDate, sessions: &[Session]) -> TaskView {
+fn task_view(task: &Task, today: NaiveDate, sessions: &[Session], streak: u32) -> TaskView {
   let due_state = task.due_date.map(|d| due_state_of(d, today));
   TaskView {
     id: task.id,
@@ -200,6 +202,7 @@ fn task_view(task: &Task, today: NaiveDate, sessions: &[Session]) -> TaskView {
       .map(|s| s.agent.clone())
       .collect(),
     done_time: task.done_at.as_deref().and_then(dates::parse_datetime).map(|t| t.format("%H:%M").to_string()),
+    streak,
   }
 }
 
@@ -278,9 +281,13 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
   let window = ActiveWindow::load(db, None)?;
   let all_sessions = agents::recent_sessions(db, false, now)?;
 
+  let tasks = db.get_tasks(TaskFilter { project_id: project, authors: parse_authors(filter.authors.as_deref()) })?;
+  let streaks = db.daily_streaks(&tasks, today)?;
+
   let (mut shelf, mut cart, mut done) = (Vec::new(), Vec::new(), Vec::new());
-  for task in db.get_tasks(TaskFilter { project_id: project, authors: parse_authors(filter.authors.as_deref()) })? {
-    let view = task_view(&task, today, &all_sessions);
+  for task in tasks {
+    let streak = streaks.get(&task.id).copied().unwrap_or(0);
+    let view = task_view(&task, today, &all_sessions, streak);
     match task.status {
       Status::Shelf => shelf.push(view),
       Status::Cart => cart.push(view),
@@ -968,6 +975,37 @@ mod tests {
 
     db.set_meta(META_THEME_MODE, "corrompido").unwrap();
     assert_eq!(theme_mode(&db).unwrap(), "system");
+  }
+
+  #[test]
+  fn board_places_dailies_first_and_includes_streak() {
+    let db = Database::open_in_memory().unwrap();
+    let normal_cart = add_task(&db, &TaskInput { title: "Comum cart".into(), ..Default::default() }).unwrap();
+    let daily_cart = add_task(&db, &TaskInput { title: "Diária cart".into(), daily: Some(true), ..Default::default() }).unwrap();
+    let normal_shelf = add_task(&db, &TaskInput { title: "Comum shelf".into(), status: Some("SHELF".into()), ..Default::default() }).unwrap();
+    let daily_shelf = add_task(&db, &TaskInput { title: "Diária shelf".into(), daily: Some(true), status: Some("SHELF".into()), ..Default::default() }).unwrap();
+    let normal_done = add_task(&db, &TaskInput { title: "Comum done".into(), ..Default::default() }).unwrap();
+    let daily_done = add_task(&db, &TaskInput { title: "Diária done".into(), daily: Some(true), ..Default::default() }).unwrap();
+    move_task(&db, normal_done, "DONE").unwrap();
+    move_task(&db, daily_done, "DONE").unwrap();
+
+    let today = dates::today();
+    let yesterday = (today - chrono::Duration::days(1)).format(dates::DATE_FORMAT).to_string();
+    let daily_cart_uuid = db.get_task(daily_cart).unwrap().uuid;
+    db.conn().execute(
+      "INSERT INTO task_history (task_history_title, task_history_is_daily, task_history_date, task_history_created_by, uuid)
+        VALUES ('Diária cart', 1, ?1, 'user', ?2)",
+      rusqlite::params![format!("{yesterday} 09:00:00"), format!("h:{daily_cart_uuid}:{yesterday} 09:00:00")],
+    ).unwrap();
+
+    let b = board(&db, &BoardFilter::default()).unwrap();
+    assert_eq!(b.cart.iter().map(|t| t.id).collect::<Vec<_>>(), vec![daily_cart, normal_cart]);
+    assert_eq!(b.shelf.iter().map(|t| t.id).collect::<Vec<_>>(), vec![daily_shelf, normal_shelf]);
+    assert_eq!(b.done.iter().map(|t| t.id).collect::<Vec<_>>(), vec![daily_done, normal_done]);
+    assert_eq!(b.cart[0].streak, 1);
+    assert_eq!(b.cart[1].streak, 0);
+    assert_eq!(b.done[0].streak, 1);
+    assert_eq!(b.done[1].streak, 0);
   }
 
   #[test]

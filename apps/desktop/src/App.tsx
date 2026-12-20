@@ -817,6 +817,9 @@ const ICONS: Record<string, React.ReactNode> = {
       <path d="M20 4v5h-5" />
     </>
   ),
+  flame: (
+    <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
+  ),
   bot: (
     <>
       <rect x="5" y="8" width="14" height="11" rx="3" />
@@ -1172,6 +1175,19 @@ function dragProps(task: TaskView) {
   };
 }
 
+function StreakBadge({ streak }: { streak: number }) {
+  const active = streak > 0;
+  const label = active
+    ? `Sequência de ${streak} ${streak === 1 ? "dia" : "dias"}`
+    : "Sem sequência ativa";
+  return (
+    <span className={`meta-streak ${active ? "is-active" : ""}`} title={label} aria-label={label}>
+      <Icon name="flame" size={12} />
+      <span>{streak}</span>
+    </span>
+  );
+}
+
 function Card({ task, position, run, onEdit, showProject }: { task: TaskView; position: number | null; run: Run; onEdit: (task: TaskView) => void; showProject: boolean }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const working = task.working_agents.length > 0;
@@ -1185,10 +1201,13 @@ function Card({ task, position, run, onEdit, showProject }: { task: TaskView; po
       <div className="meta">
         {showProject && task.project && <ProjectTag name={task.project} />}
         {task.daily && (
-          <span className="meta-daily">
-            <Icon name="repeat" size={12} />
-            diária
-          </span>
+          <>
+            <span className="meta-daily">
+              <Icon name="repeat" size={12} />
+              diária
+            </span>
+            <StreakBadge streak={task.streak} />
+          </>
         )}
         {task.due_label && <span className={`due ${task.due_state ?? ""}`}>{task.due_label}</span>}
         {task.agent && <AgentChip agent={task.agent} />}
@@ -1235,7 +1254,12 @@ function DoneRow({ task, run, showProject }: { task: TaskView; run: Run; showPro
       </span>
       <div className="done-text">
         <span>{task.title}</span>
-        {details.length > 0 && <span className="muted small">{details.join(" · ")}</span>}
+        {(details.length > 0 || task.daily) && (
+          <span className="muted small done-meta">
+            {details.length > 0 && <span>{details.join(" · ")}</span>}
+            {task.daily && <StreakBadge streak={task.streak} />}
+          </span>
+        )}
       </div>
       <button className="reopen" onClick={() => run(() => api.moveTask(task.id, "CART"))} title="Voltar ao carrinho">
         reabrir

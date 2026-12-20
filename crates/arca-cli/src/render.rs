@@ -5,7 +5,7 @@ use crate::suggestions;
 use arca_core::api::{BirthdayView, DueState, UpcomingItemView, UpcomingKind};
 use chrono::{NaiveDate, NaiveDateTime};
 use colored::{ColoredString, Colorize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Write};
 
 /// O que mostrar em cada linha de uma listagem de tarefas.
@@ -17,6 +17,8 @@ pub struct ListStyle {
   /// Autor da tarefa (`--agents` / `--only-agents`).
   pub show_author: bool,
   pub today: NaiveDate,
+  /// Sequência de dias consecutivos concluídos por id de tarefa diária.
+  pub streaks: HashMap<i64, u32>,
 }
 
 fn separator() -> ColoredString {
@@ -44,6 +46,12 @@ fn task_tags(task: &Task, style: &ListStyle, show_done: bool) -> Vec<ColoredStri
   let mut tags = Vec::new();
   if task.daily {
     tags.push("daily".cyan());
+    let streak = style.streaks.get(&task.id).copied().unwrap_or(0);
+    tags.push(if streak > 0 {
+      format!("🔥 {streak}").yellow().bold()
+    } else {
+      "🔥 0".dimmed()
+    });
   }
   if show_done && task.status == Status::Done {
     tags.push("done".green());
@@ -281,7 +289,7 @@ impl Cell {
 }
 
 fn text_width(s: &str) -> usize {
-  s.chars().count()
+  s.chars().map(|c| if (c as u32) >= 0x1F300 { 2 } else { 1 }).sum()
 }
 
 /// Quebra por palavras; palavras maiores que a linha são cortadas.
@@ -546,5 +554,11 @@ mod tests {
     assert_eq!(wrap("abcdefgh", 4), vec!["abcd", "efgh"]);
     assert_eq!(wrap("", 10), vec![""]);
     assert_eq!(wrap("ação rápida", 6), vec!["ação", "rápida"]);
+  }
+
+  #[test]
+  fn counts_emoji_as_double_width() {
+    assert_eq!(text_width("🔥 3"), 4);
+    assert_eq!(text_width("daily"), 5);
   }
 }

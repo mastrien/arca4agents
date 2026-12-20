@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -125,6 +126,7 @@ fn invalid_text(value: &str) -> rusqlite::Error {
 #[derive(Clone, Debug)]
 pub struct Task {
   pub id: i64,
+  pub uuid: String,
   pub title: String,
   pub daily: bool,
   pub status: Status,
@@ -358,7 +360,7 @@ pub struct TrackedDateEdit<'a> {
 }
 
 const TASK_SELECT: &str = "SELECT t.task_id, t.task_title, t.task_status, t.task_is_daily, t.created_at,
-    t.due_date, t.done_at, t.project_id, p.project_name, t.created_by, p.agent_policy
+    t.due_date, t.done_at, t.project_id, p.project_name, t.created_by, p.agent_policy, COALESCE(t.uuid, '')
   FROM tasks t LEFT JOIN projects p ON p.project_id = t.project_id";
 
 fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
@@ -374,7 +376,39 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
     project_name: row.get(8)?,
     created_by: row.get(9)?,
     project_policy: row.get::<_, Option<String>>(10)?.map(|p| Policy::parse(&p)).transpose()?,
+    uuid: row.get(11)?,
   })
+}
+
+/// Conta quantos dias consecutivos (terminando em `today`, ou em `today - 1` se ainda não foi
+/// feita hoje) estão presentes em `dates`.
+pub fn compute_daily_streak(dates: &HashSet<NaiveDate>, today: NaiveDate) -> u32 {
+  let mut cursor = if dates.contains(&today) {
+    Some(today)
+  } else if let Some(yesterday) = today.pred_opt()
+    && dates.contains(&yesterday)
+  {
+    Some(yesterday)
+  } else {
+    None
+  };
+
+  let mut streak = 0u32;
+  while let Some(day) = cursor {
+    if !dates.contains(&day) {
+      break;
+    }
+    streak += 1;
+    cursor = day.pred_opt();
+  }
+  streak
+}
+
+/// Extrai o `task_uuid` do uuid determinístico `'h:<task_uuid>:<done_at>'`.
+fn history_task_uuid(history_uuid: &str) -> Option<&str> {
+  let rest = history_uuid.strip_prefix("h:")?;
+  let (task_uuid, _) = rest.split_once(':')?;
+  (!task_uuid.is_empty()).then_some(task_uuid)
 }
 
 fn parse_date_column(value: Option<String>) -> Option<NaiveDate> {
@@ -568,7 +602,7 @@ impl Database {
 
   // ---------- Tarefas ----------
 
-  /// Tarefas do filtro, na ordem estável usada pelas posições (`done`, `take`, `put-back`).
+  /// Tarefas do filtro: diárias sempre no topo, mantendo a ordem por id dentro de cada grupo.
   pub fn get_tasks(&self, filter: TaskFilter) -> anyhow::Result<Vec<Task>> {
     let authors = match filter.authors {
       Authors::User => "t.created_by = 'user'",
@@ -576,12 +610,72 @@ impl Database {
       Authors::Agents => "t.created_by <> 'user'",
     };
     let sql = format!(
-      "{TASK_SELECT} WHERE {authors} AND (?1 IS NULL OR t.project_id = ?1) ORDER BY t.task_id ASC"
+      "{TASK_SELECT} WHERE {authors} AND (?1 IS NULL OR t.project_id = ?1) ORDER BY t.task_is_daily DESC, t.task_id ASC"
     );
     let mut stmt = self.conn.prepare(&sql).context("Fail while preparing SQL query")?;
     let tasks = stmt.query_map(params![filter.project_id], task_from_row)?
       .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(tasks)
+  }
+
+  /// Calcula a sequência de dias consecutivos concluídos para cada tarefa diária em `tasks`.
+  /// Usa o `uuid` determinístico do histórico (`h:<task_uuid>:<done_at>`) para sobreviver a
+  /// renomeações e à sincronização, com fallback por `(título, project_id)` para registros legados.
+  pub fn daily_streaks(&self, tasks: &[Task], today: NaiveDate) -> anyhow::Result<HashMap<i64, u32>> {
+    if !tasks.iter().any(|t| t.daily) {
+      return Ok(HashMap::new());
+    }
+
+    let mut by_uuid: HashMap<String, HashSet<NaiveDate>> = HashMap::new();
+    let mut legacy_by_key: HashMap<(String, Option<i64>), HashSet<NaiveDate>> = HashMap::new();
+
+    let mut stmt = self.conn.prepare(
+      "SELECT COALESCE(uuid, ''), task_history_title, task_history_project_id, DATE(task_history_date)
+        FROM task_history WHERE task_history_is_daily = 1"
+    )?;
+    let rows = stmt.query_map([], |row| {
+      Ok((
+        row.get::<_, String>(0)?,
+        row.get::<_, String>(1)?,
+        row.get::<_, Option<i64>>(2)?,
+        parse_date_column(row.get(3)?),
+      ))
+    })?;
+
+    for row in rows {
+      let (hist_uuid, title, project_id, date) = row?;
+      let Some(date) = date else { continue };
+      if date > today {
+        continue;
+      }
+      if let Some(task_uuid) = history_task_uuid(&hist_uuid) {
+        by_uuid.entry(task_uuid.to_string()).or_default().insert(date);
+      } else {
+        legacy_by_key.entry((title, project_id)).or_default().insert(date);
+      }
+    }
+
+    let mut streaks = HashMap::new();
+    for task in tasks.iter().filter(|t| t.daily) {
+      let mut dates = HashSet::new();
+      if !task.uuid.is_empty()
+        && let Some(hist_dates) = by_uuid.get(&task.uuid)
+      {
+        dates.extend(hist_dates.iter().copied());
+      }
+      if let Some(legacy_dates) = legacy_by_key.get(&(task.title.clone(), task.project_id)) {
+        dates.extend(legacy_dates.iter().copied());
+      }
+      if task.status == Status::Done
+        && let Some(done_str) = task.done_at.as_deref()
+        && let Some(done_date) = done_str.get(..10).and_then(|s| NaiveDate::parse_from_str(s, DATE_FORMAT).ok())
+        && done_date <= today
+      {
+        dates.insert(done_date);
+      }
+      streaks.insert(task.id, compute_daily_streak(&dates, today));
+    }
+    Ok(streaks)
   }
 
   pub fn get_task(&self, id: i64) -> anyhow::Result<Task> {
@@ -1516,6 +1610,80 @@ mod tests {
     db.delete_birthday(id).unwrap();
     assert!(db.get_birthday(id).is_err());
     assert!(db.get_birthdays().unwrap().is_empty());
+  }
+
+  #[test]
+  fn dailies_are_ordered_first_in_get_tasks() {
+    let db = Database::open_in_memory().unwrap();
+    let first = add(&db, "Comum 1", false);
+    let daily_a = add(&db, "Diária A", true);
+    let second = add(&db, "Comum 2", false);
+    let daily_b = add(&db, "Diária B", true);
+
+    let ids: Vec<i64> = db.get_tasks(TaskFilter::default()).unwrap().into_iter().map(|t| t.id).collect();
+    assert_eq!(ids, vec![daily_a, daily_b, first, second]);
+  }
+
+  #[test]
+  fn daily_streak_counts_consecutive_days_and_handles_edges() {
+    let db = Database::open_in_memory().unwrap();
+    let proj = db.add_project("saude", Policy::Own).unwrap();
+    let daily = db.add_task(NewTask {
+      title: "Correr", daily: true, status: Status::Cart, due_date: None, project_id: Some(proj), created_by: USER,
+    }).unwrap();
+    let normal = add(&db, "Comum", false);
+    let today = d("2026-12-19");
+
+    let streak_of = |id: i64| -> u32 {
+      let tasks = db.get_tasks(TaskFilter::default()).unwrap();
+      db.daily_streaks(&tasks, today).unwrap().get(&id).copied().unwrap_or(0)
+    };
+
+    // Tarefa nova: 0. Não-diária: nunca tem streak.
+    assert_eq!(streak_of(daily), 0);
+    assert_eq!(streak_of(normal), 0);
+
+    let task_uuid = db.get_task(daily).unwrap().uuid;
+    let insert_hist = |title: &str, project_id: Option<i64>, date: &str, hist_uuid: &str| {
+      db.conn().execute(
+        "INSERT INTO task_history (task_history_title, task_history_is_daily, task_history_date,
+            task_history_project_id, task_history_created_by, uuid)
+          VALUES (?1, 1, ?2, ?3, 'user', ?4)",
+        params![title, date, project_id, hist_uuid],
+      ).unwrap();
+    };
+
+    // Ontem e anteontem no histórico via uuid determinístico (+ duplicata no mesmo dia).
+    insert_hist("Correr", Some(proj), "2026-12-18 08:00:00", &format!("h:{task_uuid}:2026-12-18 08:00:00"));
+    insert_hist("Correr", Some(proj), "2026-12-18 20:00:00", &format!("h:{task_uuid}:2026-12-18 20:00:00"));
+    insert_hist("Correr", Some(proj), "2026-12-17 08:00:00", &format!("h:{task_uuid}:2026-12-17 08:00:00"));
+    // Registro futuro deve ser ignorado.
+    insert_hist("Correr", Some(proj), "2026-12-25 08:00:00", &format!("h:{task_uuid}:2026-12-25 08:00:00"));
+    assert_eq!(streak_of(daily), 2);
+
+    // Renomear a tarefa preserva a sequência via h:<uuid>:.
+    db.edit_task(daily, TaskEdit { title: Some("Correr 5km"), ..Default::default() }).unwrap();
+    assert_eq!(streak_of(daily), 2);
+
+    // Concluir hoje incrementa para 3; reabrir volta para 2.
+    set_done_at(&db, daily, "2026-12-19 09:00:00");
+    assert_eq!(streak_of(daily), 3);
+    db.change_task_status(daily, Status::Cart).unwrap();
+    assert_eq!(streak_of(daily), 2);
+
+    // Fallback legado (uuid sem prefixo `h:`) ligado por título e projeto.
+    insert_hist("Correr 5km", Some(proj), "2026-12-16 07:30:00", "legacy-uuid-123");
+    assert_eq!(streak_of(daily), 3);
+
+    // Dia pulado quebra a sequência: só 2026-12-10 no histórico -> 0 pendente, 1 se concluir hoje.
+    let gapped = db.add_task(NewTask {
+      title: "Meditar", daily: true, status: Status::Cart, due_date: None, project_id: None, created_by: USER,
+    }).unwrap();
+    let gapped_uuid = db.get_task(gapped).unwrap().uuid;
+    insert_hist("Meditar", None, "2026-12-10 08:00:00", &format!("h:{gapped_uuid}:2026-12-10 08:00:00"));
+    assert_eq!(streak_of(gapped), 0);
+    set_done_at(&db, gapped, "2026-12-19 10:00:00");
+    assert_eq!(streak_of(gapped), 1);
   }
 
   #[test]

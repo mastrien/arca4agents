@@ -357,13 +357,14 @@ impl ArcaServer {
     Ok(self.session_id.clone())
   }
 
-  fn task_json(&self, task: &Task, today: chrono::NaiveDate) -> Value {
+  fn task_json(&self, task: &Task, today: chrono::NaiveDate, streak: u32) -> Value {
     let can_modify = policy::can_modify(policy::effective(task.project_policy), &self.author, task).is_ok();
     json!({
       "id": task.id,
       "title": shorten(&task.title, MAX_TITLE),
       "status": task.status.as_str(),
       "daily": task.daily,
+      "streak": streak,
       "due_date": task.due_date.map(|d| d.to_string()),
       "due": task.due_date.map(|d| dates::humanize_due(d, today)),
       "project": task.project_name,
@@ -447,17 +448,21 @@ impl ArcaServer {
   #[tool(description = "Lista tarefas (de agentes e, por padrão, também do usuário). Cada tarefa traz can_modify.")]
   fn list_tasks(&self, Parameters(p): Parameters<ListTasksParams>) -> ToolResult {
     let today = dates::today();
-    let tasks = self.with_db(|db| {
+    let (tasks, streaks) = self.with_db(|db| {
       let project_id = p.project.as_deref().map(|name| db.project_id(name)).transpose()?;
       let authors = if p.include_user_tasks.unwrap_or(true) { Authors::All } else { Authors::Agents };
       let status = p.status.map(Status::from);
-      Ok(db.get_tasks(TaskFilter { project_id, authors })?
+      let tasks = db.get_tasks(TaskFilter { project_id, authors })?
         .into_iter()
         .filter(|t| status.is_none_or(|s| t.status == s))
-        .collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+      let streaks = db.daily_streaks(&tasks, today)?;
+      Ok((tasks, streaks))
     })?;
     let limit = p.limit.unwrap_or(DEFAULT_LIST_LIMIT).clamp(1, MAX_LIST_LIMIT);
-    let mut items: Vec<Value> = tasks.iter().take(limit).map(|t| self.task_json(t, today)).collect();
+    let mut items: Vec<Value> = tasks.iter().take(limit)
+      .map(|t| self.task_json(t, today, streaks.get(&t.id).copied().unwrap_or(0)))
+      .collect();
     if tasks.len() > limit {
       // Último item da lista: avisa que há mais (refine com project/status ou aumente limit).
       items.push(json!({ "truncated": true, "shown": limit, "total": tasks.len() }));
@@ -487,13 +492,13 @@ impl ArcaServer {
       })?;
       db.get_task(id)
     }, |t| (Some(t.id), format!("criou '{}'", t.title)))?;
-    to_text(self.task_json(&task, today))
+    to_text(self.task_json(&task, today, 0))
   }
 
   #[tool(description = "Edita título, prazo, diária ou projeto de uma tarefa (respeitando a política).")]
   fn edit_task(&self, Parameters(p): Parameters<EditTaskParams>) -> ToolResult {
     let today = dates::today();
-    let task = self.audited("edit_task", Some(p.id), |db| {
+    let (task, streak) = self.audited("edit_task", Some(p.id), |db| {
       self.modifiable_task(db, p.id)?;
       let title = p.title.as_deref().map(|t| clean_text("title", t, MAX_TITLE)).transpose()?;
       let project_id = match p.project.as_deref() {
@@ -507,31 +512,37 @@ impl ArcaServer {
         Some(v) => Some(Some(dates::parse_due(v, today)?)),
       };
       db.edit_task(p.id, TaskEdit { title: title.as_deref(), daily: p.daily, due_date, project_id })?;
-      db.get_task(p.id)
-    }, |t| (Some(t.id), format!("editou '{}'", t.title)))?;
-    to_text(self.task_json(&task, today))
+      let task = db.get_task(p.id)?;
+      let streak = db.daily_streaks(std::slice::from_ref(&task), today)?.get(&task.id).copied().unwrap_or(0);
+      Ok((task, streak))
+    }, |(t, _)| (Some(t.id), format!("editou '{}'", t.title)))?;
+    to_text(self.task_json(&task, today, streak))
   }
 
   #[tool(description = "Move uma tarefa para o carrinho (CART) ou para a estante (SHELF). Também reabre uma tarefa concluída.")]
   fn move_task(&self, Parameters(p): Parameters<MoveTaskParams>) -> ToolResult {
     let today = dates::today();
-    let task = self.audited("move_task", Some(p.id), |db| {
+    let (task, streak) = self.audited("move_task", Some(p.id), |db| {
       self.modifiable_task(db, p.id)?;
       db.change_task_status(p.id, p.to.into())?;
-      db.get_task(p.id)
-    }, |t| (Some(t.id), format!("moveu '{}' para {}", t.title, t.status.as_str())))?;
-    to_text(self.task_json(&task, today))
+      let task = db.get_task(p.id)?;
+      let streak = db.daily_streaks(std::slice::from_ref(&task), today)?.get(&task.id).copied().unwrap_or(0);
+      Ok((task, streak))
+    }, |(t, _)| (Some(t.id), format!("moveu '{}' para {}", t.title, t.status.as_str())))?;
+    to_text(self.task_json(&task, today, streak))
   }
 
   #[tool(description = "Marca uma tarefa como concluída.")]
   fn done_task(&self, Parameters(p): Parameters<TaskIdParams>) -> ToolResult {
     let today = dates::today();
-    let task = self.audited("done_task", Some(p.id), |db| {
+    let (task, streak) = self.audited("done_task", Some(p.id), |db| {
       self.modifiable_task(db, p.id)?;
       db.change_task_status(p.id, Status::Done)?;
-      db.get_task(p.id)
-    }, |t| (Some(t.id), format!("concluiu '{}'", t.title)))?;
-    to_text(self.task_json(&task, today))
+      let task = db.get_task(p.id)?;
+      let streak = db.daily_streaks(std::slice::from_ref(&task), today)?.get(&task.id).copied().unwrap_or(0);
+      Ok((task, streak))
+    }, |(t, _)| (Some(t.id), format!("concluiu '{}'", t.title)))?;
+    to_text(self.task_json(&task, today, streak))
   }
 
   #[tool(description = "Apaga uma tarefa (respeitando a política).")]
@@ -570,9 +581,13 @@ impl ArcaServer {
     let today = dates::today();
     let value = self.with_db(|db| {
       let task = p.id.map(|id| db.get_task(id)).transpose()?;
+      let streak = match task.as_ref() {
+        Some(t) => db.daily_streaks(std::slice::from_ref(t), today)?.get(&t.id).copied().unwrap_or(0),
+        None => 0,
+      };
       let session = self.activity_session(db)?;
       db.set_session_task(&session, p.id)?;
-      Ok(json!({ "session_id": session, "task": task.map(|t| self.task_json(&t, today)) }))
+      Ok(json!({ "session_id": session, "task": task.map(|t| self.task_json(&t, today, streak)) }))
     })?;
     to_text(value)
   }

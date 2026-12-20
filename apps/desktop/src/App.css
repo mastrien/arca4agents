@@ -598,6 +598,37 @@ button.icon.tiny {
   gap: 5px;
 }
 
+.meta-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--recessed);
+  line-height: 1.4;
+}
+
+.meta-streak.is-active {
+  color: var(--attention);
+  background: var(--attention-tint);
+}
+
+.meta-streak.is-active svg {
+  color: var(--attention-dot);
+  fill: var(--attention-dot);
+}
+
+.done-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .due.overdue {
   color: var(--attention);
   font-weight: 600;

@@ -67,6 +67,7 @@ mod tests {
   fn task(created_by: &str) -> Task {
     Task {
       id: 7,
+      uuid: String::new(),
       title: "x".into(),
       daily: false,
       status: Status::Shelf,
