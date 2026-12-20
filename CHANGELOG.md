@@ -2,7 +2,7 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
-## Próxima versão
+## v0.13.5 — 2026-12-19
 
 - **Widgets para a tela inicial (Android):** dois widgets nativos (`Arca — Carrinho` com atalho `+` e `Arca — Agentes e resumo` com faixa de atenção e contadores clicáveis), atualizados automaticamente e acessíveis em `Mais › Widgets da tela inicial`.
 - **Tarefas periódicas configuráveis:** crie tarefas que se repetem a cada N dias (2 a 3650), escolhendo o dia de início dentro dos próximos N dias com prévia das próximas ocorrências no desktop e no celular, além de suporte na CLI (`--every`/`--start`), MCP e sincronização.
