@@ -2,7 +2,7 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
-## Próxima versão
+## v0.14.0 — 2026-12-20
 
 - **Módulo de tomada de decisão:** agentes podem registrar pedidos assíncronos de decisão via MCP (`request_decision`, `list_decisions`, `get_decision`, `cancel_decision`) com alternativas (escolha única ou múltipla, com resposta livre em anotações) ou aprovação/rejeição, respeitando a política do projeto (`NONE` bloqueia criação/cancelamento).
 - **Diagramas Mermaid e imagens sincronizadas:** cada decisão aceita anexos de diagramas Mermaid (renderizados offline no desktop e no Android) e imagens locais PNG/JPEG/WebP até 5 MB sincronizadas entre PC e celular.
