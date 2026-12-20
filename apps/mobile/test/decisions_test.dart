@@ -251,10 +251,11 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    // Mermaid usa AndroidView com ValueKey(code|isDark) no Android e exibe código ao alternar.
+    // Mermaid usa AndroidView com ValueKey(code|isDark|fullscreen) no Android e exibe código ao alternar.
     expect(find.text('Fluxo'), findsOneWidget);
     final androidView = tester.widget<AndroidView>(find.byType(AndroidView));
-    expect(androidView.key, const ValueKey('graph TD; A-->B|false'));
+    expect(androidView.key, const ValueKey('graph TD; A-->B|false|false'));
+    expect(find.text('Deslize na horizontal ou toque em Ampliar'), findsOneWidget);
 
     // Alterna para visualização do código Mermaid.
     await tester.tap(find.text('Ver código'));
@@ -372,7 +373,7 @@ void main() {
       home: DecisionDetailScreen(store: store, decisionId: 1),
     ));
     await tester.pumpAndSettle();
-    expect(tester.widget<AndroidView>(find.byType(AndroidView)).key, const ValueKey('graph LR; X-->Y|false'));
+    expect(tester.widget<AndroidView>(find.byType(AndroidView)).key, const ValueKey('graph LR; X-->Y|false|false'));
     await tester.scrollUntilVisible(find.text('Imagem inválida: Quebrada'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.text('Imagem inválida: Quebrada'), findsOneWidget);
 
@@ -381,7 +382,18 @@ void main() {
       home: DecisionDetailScreen(store: store, decisionId: 1),
     ));
     await tester.pumpAndSettle();
-    expect(tester.widget<AndroidView>(find.byType(AndroidView)).key, const ValueKey('graph LR; X-->Y|true'));
+    expect(tester.widget<AndroidView>(find.byType(AndroidView)).key, const ValueKey('graph LR; X-->Y|true|false'));
+
+    // Abre visualização em tela cheia e aciona botão Girar tela.
+    await tester.ensureVisible(find.byTooltip('Ampliar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ampliar'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<AndroidView>(find.byType(AndroidView)).key, const ValueKey('graph LR; X-->Y|true|true'));
+    expect(find.byTooltip('Girar tela'), findsOneWidget);
+    await tester.tap(find.byTooltip('Girar tela'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Voltar orientação'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
