@@ -2,6 +2,11 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
+## Próxima versão
+
+- **Polimento visual de Decisões (desktop):** novo ícone de balança, correção de altura/padding no alerta lateral, nos cards da lista e nas alternativas (evitando corte de texto), melhor contraste do checkmark no tema escuro e proteção contra corridas ao alternar/excluir itens.
+- **Leitura de diagramas Mermaid largos (Android):** prévia inline em tamanho natural com rolagem horizontal dedicada e tela cheia (`Ampliar`) com zoom por pinça vetorial e botão para girar para paisagem.
+
 ## v0.14.0 — 2026-12-20
 
 - **Módulo de tomada de decisão:** agentes podem registrar pedidos assíncronos de decisão via MCP (`request_decision`, `list_decisions`, `get_decision`, `cancel_decision`) com alternativas (escolha única ou múltipla, com resposta livre em anotações) ou aprovação/rejeição, respeitando a política do projeto (`NONE` bloqueia criação/cancelamento).

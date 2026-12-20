@@ -263,6 +263,8 @@ export default function Decisions({ projects, initialDecisionId, onBack, onBoard
     if (selectedId != null) {
       void loadDetail(selectedId);
     } else {
+      detailSeqRef.current++;
+      setLoadingDetail(false);
       setDetail(null);
     }
   }, [selectedId, loadDetail]);
@@ -324,6 +326,8 @@ export default function Decisions({ projects, initialDecisionId, onBack, onBoard
     setSaving(true);
     try {
       const deletedId = detail.id;
+      detailSeqRef.current++;
+      setLoadingDetail(false);
       await api.deleteDecision(deletedId);
       setConfirmDelete(false);
       setDetail(null);

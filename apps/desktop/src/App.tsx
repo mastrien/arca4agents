@@ -925,9 +925,10 @@ const ICONS: Record<string, React.ReactNode> = {
   decision: (
     <>
       <path d="M12 3v18" />
+      <path d="M8 21h8" />
       <path d="M5 7h14" />
-      <path d="M7 7l-2 5h4l-2-5z" />
-      <path d="M17 7l-2 5h4l-2-5z" />
+      <path d="M2 15l3-8 3 8a3.5 3.5 0 0 1-6 0Z" />
+      <path d="M16 15l3-8 3 8a3.5 3.5 0 0 1-6 0Z" />
     </>
   ),
 };

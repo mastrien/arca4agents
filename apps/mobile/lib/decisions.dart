@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -27,15 +28,7 @@ class _MermaidDiagramState extends State<MermaidDiagram> {
   void _openFullscreen() {
     Navigator.of(context).push(MaterialPageRoute<void>(
       fullscreenDialog: true,
-      builder: (ctx) => Scaffold(
-        appBar: AppBar(title: Text(widget.label ?? 'Diagrama Mermaid')),
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: _buildDiagramSurface(ctx, height: double.infinity),
-          ),
-        ),
-      ),
+      builder: (_) => _MermaidFullscreenPage(code: widget.code, label: widget.label),
     ));
   }
 
@@ -49,10 +42,13 @@ class _MermaidDiagramState extends State<MermaidDiagram> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: AndroidView(
-            key: ValueKey('${widget.code}|$isDark'),
+            key: ValueKey('${widget.code}|$isDark|false'),
             viewType: 'com.mastrien.arca4agents/mermaid_view',
-            creationParams: {'code': widget.code, 'isDark': isDark},
+            creationParams: {'code': widget.code, 'isDark': isDark, 'fullscreen': false},
             creationParamsCodec: const StandardMessageCodec(),
+            gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{
+              Factory<HorizontalDragGestureRecognizer>(HorizontalDragGestureRecognizer.new),
+            },
           ),
         ),
       );
@@ -126,9 +122,86 @@ class _MermaidDiagramState extends State<MermaidDiagram> {
                       style: TextStyle(fontFamily: mono, fontSize: 12, color: c.text2),
                     ),
                   )
-                : _buildDiagramSurface(context, height: 240),
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildDiagramSurface(context, height: 240),
+                      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text(
+                            'Deslize na horizontal ou toque em Ampliar',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 11.5, color: c.muted),
+                          ),
+                        ),
+                    ],
+                  ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _MermaidFullscreenPage extends StatefulWidget {
+  final String code;
+  final String? label;
+
+  const _MermaidFullscreenPage({required this.code, this.label});
+
+  @override
+  State<_MermaidFullscreenPage> createState() => _MermaidFullscreenPageState();
+}
+
+class _MermaidFullscreenPageState extends State<_MermaidFullscreenPage> {
+  bool _landscape = false;
+
+  @override
+  void dispose() {
+    SystemChrome.setPreferredOrientations(const []);
+    super.dispose();
+  }
+
+  void _toggleOrientation() {
+    setState(() => _landscape = !_landscape);
+    SystemChrome.setPreferredOrientations(
+      _landscape
+          ? const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+          : const [],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.label ?? 'Diagrama Mermaid'),
+        actions: [
+          IconButton(
+            tooltip: _landscape ? 'Voltar orientação' : 'Girar tela',
+            icon: const Icon(Icons.screen_rotation),
+            onPressed: _toggleOrientation,
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: AndroidView(
+              key: ValueKey('${widget.code}|$isDark|true'),
+              viewType: 'com.mastrien.arca4agents/mermaid_view',
+              creationParams: {'code': widget.code, 'isDark': isDark, 'fullscreen': true},
+              creationParamsCodec: const StandardMessageCodec(),
+              gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{
+                Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+              },
+            ),
+          ),
+        ),
       ),
     );
   }

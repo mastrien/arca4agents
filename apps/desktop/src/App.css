@@ -3208,6 +3208,11 @@ button.link-button:hover {
   align-items: flex-start;
   gap: 4px;
   width: 100%;
+  height: auto;
+  min-height: 0;
+  white-space: normal;
+  flex: 0 0 auto;
+  line-height: 1.4;
   text-align: left;
   padding: 12px 14px;
   border-radius: 12px;
@@ -3218,7 +3223,7 @@ button.link-button:hover {
 }
 
 .side-decisions-alert:hover {
-  filter: brightness(0.98);
+  border-color: var(--attention-dot);
 }
 
 .side-decisions-alert-title {
@@ -3315,6 +3320,11 @@ button.link-button:hover {
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  white-space: normal;
+  line-height: 1.35;
   padding: 12px 14px;
   border-radius: 12px;
   border: 1px solid var(--line);
@@ -3324,7 +3334,12 @@ button.link-button:hover {
   cursor: pointer;
 }
 
-.decision-list-item.active {
+.decision-list-item:hover {
+  border-color: var(--accent-line);
+}
+
+.decision-list-item.active,
+.decision-list-item.active:hover {
   border-color: var(--accent);
   background: var(--accent-tint);
 }
@@ -3567,6 +3582,11 @@ button.link-button:hover {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  white-space: normal;
+  line-height: 1.4;
   padding: 11px 13px;
   border-radius: 10px;
   border: 1px solid var(--line);
@@ -3576,7 +3596,12 @@ button.link-button:hover {
   cursor: pointer;
 }
 
-.decision-option-card.selected {
+.decision-option-card:hover {
+  border-color: var(--accent-line);
+}
+
+.decision-option-card.selected,
+.decision-option-card.selected:hover {
   border-color: var(--accent);
   background: var(--accent-tint);
 }
@@ -3608,6 +3633,10 @@ button.link-button:hover {
   color: #fff;
 }
 
+:root[data-theme="dark"] .decision-option-card.selected .decision-option-indicator {
+  color: #0d1a15;
+}
+
 .decision-option-body {
   display: flex;
   flex-direction: column;
@@ -3616,6 +3645,7 @@ button.link-button:hover {
 
 .decision-option-label {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   font-weight: 600;
