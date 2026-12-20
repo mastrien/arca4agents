@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 export type RecurrenceMode = "none" | "daily" | "periodic";
 
@@ -88,6 +88,11 @@ export function RecurrencePicker({
   const todayIso = toIsoDate(today);
   const validDays = clampRepeatDays(intervalDays);
   const maxIso = toIsoDate(addDays(today, validDays - 1));
+  const [draftInterval, setDraftInterval] = useState(() => String(intervalDays));
+
+  useEffect(() => {
+    setDraftInterval(String(intervalDays));
+  }, [intervalDays]);
 
   const effectiveStart = useMemo(() => {
     const parsed = parseIsoDate(anchorIso);
@@ -164,13 +169,21 @@ export function RecurrencePicker({
                 className="mono"
                 min={MIN_REPEAT_DAYS}
                 max={MAX_REPEAT_DAYS}
-                value={intervalDays}
+                value={draftInterval}
                 aria-label="Intervalo em dias"
                 onChange={(e) => {
-                  const n = Number(e.target.value);
+                  const raw = e.target.value;
+                  setDraftInterval(raw);
+                  if (raw.trim() === "") return;
+                  const n = Number(raw);
                   if (Number.isFinite(n)) onIntervalChange(n);
                 }}
-                onBlur={() => selectInterval(intervalDays)}
+                onBlur={() => {
+                  const raw = draftInterval.trim();
+                  const next = raw === "" ? clampRepeatDays(intervalDays) : clampRepeatDays(Number(raw));
+                  setDraftInterval(String(next));
+                  selectInterval(next);
+                }}
               />
               dias
             </label>

@@ -401,10 +401,12 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
     }
     let (set_repeat_days, repeat_days) = match row.repeat_every_days {
       Some(v) => (true, v),
+      None if row.daily => (true, None),
       None => (false, None),
     };
     let (set_repeat_anchor, repeat_anchor) = match &row.repeat_anchor {
       Some(v) => (true, v.as_deref()),
+      None if row.daily => (true, None),
       None => (false, None),
     };
     let project_id = local_id(&tx, "projects", "project_id", row.project_uuid.as_deref())?;
@@ -1209,5 +1211,55 @@ mod tests {
     let conflict_set: ChangeSet = serde_json::from_str(&conflict_json).unwrap();
     let report = apply(&phone, &conflict_set, false).unwrap();
     assert_eq!(report.skipped, 1);
+
+    // Peer legado (sem campos novos) marcando uma tarefa periódica como daily=true limpa periodicidade
+    // para não deixar o banco em estado inconsistente (daily=true + repeat_every_days=Some).
+    let legacy_daily_id = pc.add_task(NewTask {
+      title: "Era periódica",
+      status: Status::Cart,
+      due_date: Some(anchor),
+      created_by: USER,
+      repeat_every_days: Some(15),
+      repeat_anchor: Some(anchor),
+      ..Default::default()
+    }).unwrap();
+    let legacy_daily_uuid = uuid_of(&pc, legacy_daily_id);
+    let legacy_daily_json = serde_json::json!({
+      "device": "old-pc",
+      "cursor": "9999999999999:0005:old-pc",
+      "projects": [],
+      "tasks": [{
+        "uuid": legacy_daily_uuid,
+        "title": "Virou diária no legado",
+        "status": "CART",
+        "daily": true,
+        "created_at": null,
+        "updated_at": null,
+        "due_date": "2026-12-22",
+        "done_at": null,
+        "project_uuid": null,
+        "created_by": "user",
+        "sync_clock": "9999999999999:0005:old-pc"
+      }],
+      "history": [],
+      "suggestions": [],
+      "tombstones": [],
+      "sessions": []
+    }).to_string();
+    let legacy_daily_set: ChangeSet = serde_json::from_str(&legacy_daily_json).unwrap();
+    assert_eq!(apply(&pc, &legacy_daily_set, false).unwrap().applied, 1);
+    let converted = pc.get_task(legacy_daily_id).unwrap();
+    assert!(converted.daily);
+    assert_eq!(converted.repeat_every_days, None);
+    assert_eq!(converted.repeat_anchor, None);
+    // Edição posterior continua funcionando e o resync para outro peer novo aplica normalmente.
+    pc.edit_task(legacy_daily_id, TaskEdit { title: Some("Editada após legado"), ..Default::default() }).unwrap();
+    let mut other_cursors = Cursors::default();
+    let third = Database::open_in_memory().unwrap();
+    let (_, on_third) = sync(&third, &pc, &mut other_cursors);
+    assert!(on_third.applied >= 1);
+    let on_third_task = third.get_tasks(Default::default()).unwrap().into_iter().find(|t| t.uuid == legacy_daily_uuid).unwrap();
+    assert!(on_third_task.daily);
+    assert_eq!(on_third_task.repeat_every_days, None);
   }
 }

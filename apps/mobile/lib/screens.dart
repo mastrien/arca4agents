@@ -765,6 +765,7 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
       : (task?.repeatEveryDays != null ? 'periodic' : 'none');
   int repeatDays = task?.repeatEveryDays ?? 15;
   final intervalController = TextEditingController(text: '$repeatDays');
+  String? intervalError;
   DateTime repeatStart = () {
     final parsed = task?.repeatAnchor != null
         ? DateTime.tryParse(task!.repeatAnchor!)
@@ -776,11 +777,19 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
   }();
   final projects = store.board?.projects ?? [];
 
-  Future<void> save(BuildContext context, String? status) async {
+  Future<void> save(BuildContext context, String? status, void Function(void Function()) setState) async {
     if (title.text.trim().isEmpty) return;
     final isDaily = recurrence == 'daily';
     final isPeriodic = recurrence == 'periodic';
-    final parsedInterval = _clampRepeatDays(int.tryParse(intervalController.text.trim()) ?? repeatDays);
+    int? parsedInterval;
+    if (isPeriodic) {
+      final raw = int.tryParse(intervalController.text.trim());
+      if (raw == null || raw < 2 || raw > 3650) {
+        setState(() => intervalError = 'Informe um número entre 2 e 3650 dias');
+        return;
+      }
+      parsedInterval = raw;
+    }
     final ok = task == null
         ? await store.addTask(
             title: title.text,
@@ -822,6 +831,7 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
         final next = _clampRepeatDays(days);
         setState(() {
           repeatDays = next;
+          intervalError = null;
           intervalController.text = '$next';
           final offset = repeatStart.difference(today).inDays;
           if (offset < 0 || offset >= next) {
@@ -896,21 +906,25 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
                 controller: intervalController,
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Intervalo (dias)',
                   helperText: 'De 2 a 3650 dias (prazo calculado automaticamente)',
+                  errorText: intervalError,
                 ),
                 onChanged: (value) {
                   final parsed = int.tryParse(value);
-                  if (parsed != null && parsed >= 2) {
-                    setState(() {
-                      repeatDays = parsed.clamp(2, 3650);
+                  setState(() {
+                    if (parsed == null || parsed < 2 || parsed > 3650) {
+                      intervalError = 'Informe um número entre 2 e 3650 dias';
+                    } else {
+                      intervalError = null;
+                      repeatDays = parsed;
                       final offset = repeatStart.difference(today).inDays;
                       if (offset < 0 || offset >= repeatDays) {
                         repeatStart = today;
                       }
-                    });
-                  }
+                    }
+                  });
                 },
               ),
               const SizedBox(height: 12),
@@ -959,9 +973,9 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
             const SizedBox(height: 18),
             if (task == null)
               Row(children: [
-                Expanded(child: OutlinedButton(onPressed: () => save(context, 'SHELF'), child: const Text('Na estante'))),
+                Expanded(child: OutlinedButton(onPressed: () => save(context, 'SHELF', setState), child: const Text('Na estante'))),
                 const SizedBox(width: 8),
-                Expanded(child: FilledButton(onPressed: () => save(context, 'CART'), child: const Text('No carrinho'))),
+                Expanded(child: FilledButton(onPressed: () => save(context, 'CART', setState), child: const Text('No carrinho'))),
               ])
             else
               Row(children: [
@@ -976,7 +990,7 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
                   ),
                 ),
                 const SizedBox(width: 8),
-                Expanded(child: FilledButton(onPressed: () => save(context, null), child: const Text('Salvar'))),
+                Expanded(child: FilledButton(onPressed: () => save(context, null, setState), child: const Text('Salvar'))),
               ]),
           ]),
         ),

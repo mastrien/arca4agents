@@ -113,6 +113,12 @@ void main() {
       find.textContaining('Começa em ${_dm(day4)} · Próximas: ${_dm(next1)} · ${_dm(next2)}'),
       findsOneWidget,
     );
+
+    // Intervalo inválido mostra erro explícito em vez de salvar 2 dias silenciosamente.
+    await tester.ensureVisible(find.byType(TextField).last);
+    await tester.enterText(find.byType(TextField).last, '1');
+    await tester.pumpAndSettle();
+    expect(find.text('Informe um número entre 2 e 3650 dias'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

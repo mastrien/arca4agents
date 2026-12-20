@@ -692,6 +692,9 @@ impl ArcaServer {
             let value = if due.eq_ignore_ascii_case("none") { Value::Null } else { json!(dates::parse_due(due, today)?.to_string()) };
             changes.insert("due".into(), value);
           }
+          if p.daily == Some(true) && p.repeat_every_days.is_some_and(|n| n != 0) {
+            anyhow::bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
+          }
           if let Some(daily) = p.daily {
             changes.insert("daily".into(), json!(daily));
           }
@@ -847,6 +850,11 @@ mod tests {
     assert!(server.suggest_change(Parameters(SuggestChangeParams {
       id: 1, action: SuggestActionParam::Move, to: None, title: None, due: None, daily: None, project: None,
       repeat_every_days: None, repeat_anchor: None, reason: None,
+    })).is_err());
+
+    assert!(server.suggest_change(Parameters(SuggestChangeParams {
+      id: 1, action: SuggestActionParam::Edit, to: None, title: None, due: None, daily: Some(true), project: None,
+      repeat_every_days: Some(7), repeat_anchor: None, reason: None,
     })).is_err());
 
     let mine: Value = serde_json::from_str(&server.list_suggestions(Parameters(ListSuggestionsParams { only_pending: None })).unwrap()).unwrap();
