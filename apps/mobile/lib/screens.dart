@@ -7,6 +7,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'changelog.dart';
+import 'decisions.dart';
 import 'models.dart';
 import 'stats.dart';
 import 'store.dart';
@@ -1075,7 +1076,7 @@ class _AgentsScreenState extends State<AgentsScreen> {
     final older = board.sessions.where((s) => !s.isRecent).toList();
     final visible = _showOlder ? board.sessions : recent;
     final waiting = visible.where((s) => s.activity == 'waiting').toList();
-    final pending = waiting.length + board.suggestions.length;
+    final pending = waiting.length + board.suggestions.length + board.pendingDecisions.length;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       // "Passar tarefas" fica no cabeçalho: no fim da lista, depois das sessões, ninguém o achava.
@@ -1098,8 +1099,89 @@ class _AgentsScreenState extends State<AgentsScreen> {
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Text(store.lastSyncMessage!, style: TextStyle(fontSize: 12, color: c.muted)),
               ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => DecisionsScreen(store: store)),
+                ),
+                child: Panel(
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.balance_outlined,
+                        color: board.pendingDecisions.isNotEmpty ? c.attention : c.muted,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Decisões',
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+                        ),
+                      ),
+                      if (board.pendingDecisions.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: c.attentionTint,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '${board.pendingDecisions.length} pendente${board.pendingDecisions.length == 1 ? '' : 's'}',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.attention),
+                          ),
+                        )
+                      else
+                        Text('Ver histórico', style: TextStyle(fontSize: 12.5, color: c.muted)),
+                      const SizedBox(width: 4),
+                      Icon(Icons.chevron_right, color: c.muted),
+                    ],
+                  ),
+                ),
+              ),
+            ),
             if (pending > 0) ...[
               SectionTitle('Precisa de você · $pending', color: c.attention),
+              for (final d in board.pendingDecisions)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => DecisionDetailScreen(store: store, decisionId: d.id)),
+                    ),
+                    child: Panel(
+                      color: c.attentionTint,
+                      border: c.attentionTint,
+                      child: Row(
+                        children: [
+                          Icon(Icons.balance_outlined, color: c.attention, size: 20),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(d.title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.attention)),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${d.kind == 'APPROVAL' ? 'Aprovação' : d.allowMultiple ? 'Múltipla escolha' : 'Alternativas'}'
+                                  '${d.project != null ? ' · @${d.project}' : ''}'
+                                  ' · ${d.createdLabel}',
+                                  style: TextStyle(fontSize: 12.5, color: c.attention),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(Icons.chevron_right, color: c.attention),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               for (final s in waiting)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),

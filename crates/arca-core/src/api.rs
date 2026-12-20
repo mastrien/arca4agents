@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents::{self, Activity, ActiveWindow};
 use crate::dates;
+use crate::decisions::{self, Decision, DecisionAttachment, DecisionOption, DecisionResolution, DecisionState};
 use crate::persistence::{
   Authors, Birthday, BirthdayEdit, Database, HistoryEntry, NewBirthday, NewTask, NewTrackedDate, Policy, Project,
   Session, Status, Suggestion, Task, TaskEdit, TaskFilter, TrackedDateEdit, AGENT_PREFIX, DEFAULT_BIRTHDAY_GROUP,
@@ -152,6 +153,68 @@ pub struct DatesOverview {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct DecisionSummaryView {
+  pub id: i64,
+  pub title: String,
+  pub kind: String,
+  pub allow_multiple: bool,
+  pub state: String,
+  pub project: Option<String>,
+  pub task_id: Option<i64>,
+  pub task_title: Option<String>,
+  pub agent: Option<String>,
+  pub created_by: String,
+  pub created_label: String,
+  pub decided_label: Option<String>,
+  pub attachment_count: usize,
+  pub has_mermaid: bool,
+  pub has_image: bool,
+  pub approved: Option<bool>,
+  pub selected_count: usize,
+  pub has_notes: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DecisionAttachmentView {
+  pub id: i64,
+  pub kind: String,
+  pub label: Option<String>,
+  pub mime_type: Option<String>,
+  pub content_text: Option<String>,
+  pub data_base64: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DecisionView {
+  pub id: i64,
+  pub title: String,
+  pub context: Option<String>,
+  pub kind: String,
+  pub allow_multiple: bool,
+  pub options: Vec<DecisionOption>,
+  pub state: String,
+  pub selected_options: Vec<String>,
+  pub approved: Option<bool>,
+  pub notes: Option<String>,
+  pub project: Option<String>,
+  pub task_id: Option<i64>,
+  pub task_title: Option<String>,
+  pub agent: Option<String>,
+  pub created_by: String,
+  pub created_label: String,
+  pub decided_label: Option<String>,
+  pub attachments: Vec<DecisionAttachmentView>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DecisionResolutionInput {
+  #[serde(default)]
+  pub selected_options: Vec<String>,
+  pub approved: Option<bool>,
+  pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct Board {
   pub today: String,
   pub shelf: Vec<TaskView>,
@@ -159,6 +222,7 @@ pub struct Board {
   pub done: Vec<TaskView>,
   pub sessions: Vec<SessionView>,
   pub suggestions: Vec<SuggestionView>,
+  pub pending_decisions: Vec<DecisionSummaryView>,
   pub projects: Vec<ProjectView>,
   pub upcoming_soon: Vec<UpcomingItemView>,
   /// Minutos até "trabalhando" virar "possivelmente parada" (janela global).
@@ -336,6 +400,7 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
     done,
     sessions,
     suggestions: db.get_suggestions(true)?.iter().map(|s| suggestion_view(s, now)).collect(),
+    pending_decisions: db.list_decisions(None, Some(DecisionState::Pending))?.iter().map(|d| decision_summary_view(d, now)).collect(),
     projects: db.get_projects()?.iter().map(project_view).collect(),
     upcoming_soon: collect_upcoming(db, today, project, Some(UPCOMING_SOON_DAYS))?,
     window_minutes: window.default,
@@ -504,6 +569,96 @@ pub fn approve_suggestion(db: &Database, id: i64) -> Result<()> {
 
 pub fn reject_suggestion(db: &Database, id: i64) -> Result<()> {
   suggestions::reject(db, id).map(|_| ())
+}
+
+fn decision_summary_view(d: &Decision, now: chrono::NaiveDateTime) -> DecisionSummaryView {
+  DecisionSummaryView {
+    id: d.id,
+    title: d.title.clone(),
+    kind: d.kind.as_str().to_string(),
+    allow_multiple: d.allow_multiple,
+    state: d.state.as_str().to_string(),
+    project: d.project_name.clone(),
+    task_id: d.task_id,
+    task_title: d.task_title.clone(),
+    agent: agent_of(&d.created_by),
+    created_by: d.created_by.clone(),
+    created_label: ago(&d.created_at, now),
+    decided_label: d.decided_at.as_deref().map(|t| ago(t, now)),
+    attachment_count: d.attachment_count,
+    has_mermaid: d.has_mermaid,
+    has_image: d.has_image,
+    approved: d.approved,
+    selected_count: d.selected_options.len(),
+    has_notes: d.notes.as_deref().is_some_and(|n| !n.trim().is_empty()),
+  }
+}
+
+fn decision_attachment_view(a: DecisionAttachment) -> DecisionAttachmentView {
+  DecisionAttachmentView {
+    id: a.id,
+    kind: a.kind.as_str().to_string(),
+    label: a.label,
+    mime_type: a.mime_type,
+    content_text: a.content_text,
+    data_base64: a.content_blob.as_deref().map(decisions::encode_base64),
+  }
+}
+
+fn decision_view(d: Decision, attachments: Vec<DecisionAttachment>, now: chrono::NaiveDateTime) -> DecisionView {
+  DecisionView {
+    id: d.id,
+    title: d.title,
+    context: d.context,
+    kind: d.kind.as_str().to_string(),
+    allow_multiple: d.allow_multiple,
+    options: d.options,
+    state: d.state.as_str().to_string(),
+    selected_options: d.selected_options,
+    approved: d.approved,
+    notes: d.notes,
+    project: d.project_name,
+    task_id: d.task_id,
+    task_title: d.task_title,
+    agent: agent_of(&d.created_by),
+    created_by: d.created_by,
+    created_label: ago(&d.created_at, now),
+    decided_label: d.decided_at.as_deref().map(|t| ago(t, now)),
+    attachments: attachments.into_iter().map(decision_attachment_view).collect(),
+  }
+}
+
+pub fn decisions(db: &Database, project: Option<&str>, include_all: bool) -> Result<Vec<DecisionSummaryView>> {
+  let project_id = optional_project(db, project)?;
+  let state = (!include_all).then_some(DecisionState::Pending);
+  let now = dates::now();
+  Ok(db.list_decisions(project_id, state)?.iter().map(|d| decision_summary_view(d, now)).collect())
+}
+
+pub fn decision(db: &Database, id: i64) -> Result<DecisionView> {
+  let d = db.get_decision(id)?;
+  let attachments = db.get_decision_attachments(id)?;
+  Ok(decision_view(d, attachments, dates::now()))
+}
+
+pub fn resolve_decision(db: &Database, id: i64, input: &DecisionResolutionInput) -> Result<DecisionView> {
+  let d = db.resolve_decision(id, &DecisionResolution {
+    selected_options: input.selected_options.clone(),
+    approved: input.approved,
+    notes: input.notes.clone(),
+  })?;
+  let attachments = db.get_decision_attachments(id)?;
+  Ok(decision_view(d, attachments, dates::now()))
+}
+
+pub fn reopen_decision(db: &Database, id: i64) -> Result<DecisionView> {
+  let d = db.reopen_decision(id)?;
+  let attachments = db.get_decision_attachments(id)?;
+  Ok(decision_view(d, attachments, dates::now()))
+}
+
+pub fn delete_decision(db: &Database, id: i64) -> Result<()> {
+  db.delete_decision(id)
 }
 
 pub fn history(db: &Database) -> Result<Vec<HistoryView>> {
@@ -1183,5 +1338,76 @@ mod tests {
     let window = ActiveWindow { forced: None, default: 10 };
     assert!(session_view(&recent, now, window).is_recent);
     assert!(!session_view(&older, now, window).is_recent);
+  }
+
+  #[test]
+  fn decisions_api_board_resolve_reopen_and_delete() {
+    use crate::decisions::{AttachmentKind, DecisionKind, DecisionOption, NewAttachment, NewDecision};
+    let db = Database::open_in_memory().unwrap();
+    let pid = db.add_project("arca", Policy::Own).unwrap();
+    let id = db.create_decision(&NewDecision {
+      title: "Usar Mermaid?",
+      context: Some("Visualizar diagramas offline"),
+      kind: DecisionKind::Approval,
+      allow_multiple: false,
+      options: vec![],
+      project_id: Some(pid),
+      task_id: None,
+      created_by: "agent:claude",
+      attachments: vec![NewAttachment {
+        kind: AttachmentKind::Mermaid,
+        label: Some("Diagrama".into()),
+        mime_type: None,
+        content_text: Some("graph TD; A-->B".into()),
+        content_blob: None,
+      }],
+    }).unwrap();
+
+    let b = board(&db, &BoardFilter::default()).unwrap();
+    assert_eq!(b.pending_decisions.len(), 1);
+    assert_eq!(b.pending_decisions[0].title, "Usar Mermaid?");
+    assert!(b.pending_decisions[0].has_mermaid);
+
+    let view = decision(&db, id).unwrap();
+    assert_eq!(view.attachments.len(), 1);
+    assert_eq!(view.attachments[0].content_text.as_deref(), Some("graph TD; A-->B"));
+
+    let decided = resolve_decision(&db, id, &DecisionResolutionInput {
+      selected_options: vec![],
+      approved: Some(true),
+      notes: Some("Sim, offline".into()),
+    }).unwrap();
+    assert_eq!(decided.state, "DECIDED");
+    assert_eq!(decided.approved, Some(true));
+    assert!(decisions(&db, None, false).unwrap().is_empty());
+    assert_eq!(decisions(&db, None, true).unwrap().len(), 1);
+
+    let reopened = reopen_decision(&db, id).unwrap();
+    assert_eq!(reopened.state, "PENDING");
+    assert_eq!(reopened.approved, None);
+
+    delete_decision(&db, id).unwrap();
+    assert!(decision(&db, id).is_err());
+
+    let alt_id = db.create_decision(&NewDecision {
+      title: "Cor",
+      context: None,
+      kind: DecisionKind::Alternatives,
+      allow_multiple: true,
+      options: vec![
+        DecisionOption { id: "a".into(), label: "Azul".into(), description: None, recommended: true },
+        DecisionOption { id: "b".into(), label: "Verde".into(), description: None, recommended: false },
+      ],
+      project_id: None,
+      task_id: None,
+      created_by: "agent:claude",
+      attachments: vec![],
+    }).unwrap();
+    let alt_res = resolve_decision(&db, alt_id, &DecisionResolutionInput {
+      selected_options: vec!["a".into(), "b".into()],
+      approved: None,
+      notes: None,
+    }).unwrap();
+    assert_eq!(alt_res.selected_options, vec!["a", "b"]);
   }
 }

@@ -23,6 +23,7 @@ import {
 } from "./api";
 import Stats from "./Stats";
 import Dates, { DatesFocusRequest, PARTY_HAT_PATHS } from "./Dates";
+import Decisions from "./Decisions";
 import { ChangelogModal } from "./Changelog";
 import { CommandPalette, PaletteButton, PaletteCommand, useCommandPaletteShortcut } from "./CommandPalette";
 import { clampRepeatDays, localToday, RecurrenceMode, RecurrencePicker, toIsoDate } from "./RecurrencePicker";
@@ -74,7 +75,8 @@ export default function App() {
   const [project, setProject] = useState("");
   const [authors, setAuthors] = useState<Authors>(() => (localStorage.getItem(AUTHORS_KEY) as Authors) || "all");
   const [modal, setModal] = useState<Modal>(null);
-  const [view, setView] = useState<"board" | "stats" | "dates">("board");
+  const [view, setView] = useState<"board" | "stats" | "dates" | "decisions">("board");
+  const [selectedDecisionId, setSelectedDecisionId] = useState<number | null>(null);
   const [datesInitialTab, setDatesInitialTab] = useState<"upcoming" | "birthdays">("upcoming");
   const [datesRequest, setDatesRequest] = useState<DatesFocusRequest>({ seq: 0, target: "upcoming" });
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -325,6 +327,21 @@ export default function App() {
         run: () => openDatesWith("birthdays"),
       },
       {
+        id: "nav:decisions",
+        group: "Ir para",
+        label: "Ir para Decisões",
+        hint: board?.pending_decisions.length
+          ? `${board.pending_decisions.length} pendente(s)`
+          : "Pedidos de decisão dos agentes",
+        keywords: "decisoes decisao aprovar rejeitar alternativas mermaid",
+        icon: "decision",
+        run: () => {
+          setModal(null);
+          setSelectedDecisionId(null);
+          setView("decisions");
+        },
+      },
+      {
         id: "nav:stats",
         group: "Ir para",
         label: "Ir para Gráficos e estatísticas",
@@ -572,6 +589,23 @@ export default function App() {
             )}
           </button>
           <button
+            className={`icon ${view === "decisions" ? "active" : ""}`}
+            aria-label="Decisões"
+            title="Decisões"
+            aria-pressed={view === "decisions"}
+            onClick={() => {
+              setSelectedDecisionId(null);
+              setView(view === "decisions" ? "board" : "decisions");
+            }}
+          >
+            <Icon name="decision" />
+            {board.pending_decisions.length > 0 && (
+              <span className="icon-count-badge" aria-label={`${board.pending_decisions.length} pendentes`}>
+                {board.pending_decisions.length > 9 ? "9+" : board.pending_decisions.length}
+              </span>
+            )}
+          </button>
+          <button
             className={`icon ${view === "stats" ? "active" : ""}`}
             aria-label="Gráficos"
             title="Gráficos"
@@ -614,6 +648,13 @@ export default function App() {
 
         {view === "stats" ? (
           <Stats onBack={() => setView("board")} />
+        ) : view === "decisions" ? (
+          <Decisions
+            projects={board.projects}
+            initialDecisionId={selectedDecisionId}
+            onBack={() => setView("board")}
+            onBoardChanged={() => run(async () => {})}
+          />
         ) : view === "dates" ? (
           <Dates
             projects={board.projects}
@@ -637,6 +678,28 @@ export default function App() {
                 <Column kind="done" title="Feito hoje" hint="vai pro histórico amanhã" status="DONE" tasks={board.done} run={run} onEdit={edit} showProject={!project} />
               </section>
               <aside className="side">
+                {board.pending_decisions.length > 0 && (
+                  <button
+                    type="button"
+                    className="side-decisions-alert"
+                    onClick={() => {
+                      setSelectedDecisionId(board.pending_decisions[0]?.id ?? null);
+                      setView("decisions");
+                    }}
+                  >
+                    <span className="side-decisions-alert-title">
+                      <Icon name="decision" size={16} />
+                      <span>
+                        {board.pending_decisions.length === 1
+                          ? "1 decisão pendente"
+                          : `${board.pending_decisions.length} decisões pendentes`}
+                      </span>
+                    </span>
+                    <span className="side-decisions-alert-sub">
+                      {board.pending_decisions[0]?.title}
+                    </span>
+                  </button>
+                )}
                 <Sessions key={project ?? ""} sessions={board.sessions} windowMinutes={board.window_minutes} />
                 <Suggestions board={board} run={run} />
               </aside>
@@ -857,6 +920,14 @@ const ICONS: Record<string, React.ReactNode> = {
     <>
       <rect x="2" y="3" width="20" height="14" rx="2" />
       <path d="M8 21h8M12 17v4" />
+    </>
+  ),
+  decision: (
+    <>
+      <path d="M12 3v18" />
+      <path d="M5 7h14" />
+      <path d="M7 7l-2 5h4l-2-5z" />
+      <path d="M17 7l-2 5h4l-2-5z" />
     </>
   ),
 };

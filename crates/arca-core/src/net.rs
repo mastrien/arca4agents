@@ -220,6 +220,8 @@ pub mod server {
           + set.suggestions.len()
           + set.birthdays.len()
           + set.tracked_dates.len()
+          + set.decisions.len()
+          + set.decision_attachments.len()
           + set.tombstones.len();
         Ok((serde_json::to_string(&set)?, Some(Event::Pulled { client, name: name.clone(), rows })))
       }
@@ -339,7 +341,9 @@ pub mod client {
       + outgoing.history.len()
       + outgoing.suggestions.len()
       + outgoing.birthdays.len()
-      + outgoing.tracked_dates.len();
+      + outgoing.tracked_dates.len()
+      + outgoing.decisions.len()
+      + outgoing.decision_attachments.len();
     let new_pushed = if pushed.applied + pushed.skipped < expected_rows {
       peer.last_pushed.as_str()
     } else {
@@ -396,19 +400,55 @@ mod tests {
 
     let stop = Arc::new(AtomicBool::new(false));
     let server_stop = Arc::clone(&stop);
-    let handle = std::thread::spawn(move || server::serve(pc, "127.0.0.1", port, server_stop, |_| {}));
+    let pulled_counts = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let pulled_counts_srv = Arc::clone(&pulled_counts);
+    pc.create_decision(&crate::decisions::NewDecision {
+      title: "Decisão HTTP",
+      context: None,
+      kind: crate::decisions::DecisionKind::Approval,
+      allow_multiple: false,
+      options: vec![],
+      project_id: None,
+      task_id: None,
+      created_by: "agent:claude",
+      attachments: vec![crate::decisions::NewAttachment {
+        kind: crate::decisions::AttachmentKind::Mermaid,
+        label: Some("Fluxo".into()),
+        mime_type: None,
+        content_text: Some("graph TD; A-->B".into()),
+        content_blob: None,
+      }],
+    }).unwrap();
+    let handle = std::thread::spawn(move || server::serve(pc, "127.0.0.1", port, server_stop, move |ev| {
+      if let server::Event::Pulled { rows, .. } = ev {
+        pulled_counts_srv.lock().unwrap().push(rows);
+      }
+    }));
     std::thread::sleep(std::time::Duration::from_millis(200));
 
     let phone = Database::open_in_memory().unwrap();
     let peer = client::pair(&phone, &pairing).unwrap();
     let report = client::sync_with(&phone, &peer).unwrap();
-    assert_eq!(report.pulled.applied, 1);
+    assert_eq!(report.pulled.applied, 3); // 1 task + 1 decision + 1 attachment
     assert_eq!(phone.get_tasks(Default::default()).unwrap()[0].title, "Do PC");
+    assert_eq!(phone.list_decisions(None, None).unwrap().len(), 1);
+    assert_eq!(*pulled_counts.lock().unwrap(), vec![3]);
     // A cota chega junto, e a segunda sincronização não duplica.
     client::sync_with(&phone, &peer).unwrap();
     let usage = crate::usage::samples(&phone, None).unwrap();
     assert_eq!(usage.len(), 1);
     assert_eq!(usage[0].used_percent, 42.0);
+
+    // Push de decisão para o servidor conta na guarda de cursor e é aplicado.
+    let phone_dec = phone.list_decisions(None, None).unwrap().remove(0);
+    phone.resolve_decision(phone_dec.id, &crate::decisions::DecisionResolution {
+      selected_options: vec![],
+      approved: Some(true),
+      notes: Some("ok".into()),
+    }).unwrap();
+    let peer = crate::sync::peers(&phone).unwrap().remove(0);
+    let pushed_report = client::sync_with(&phone, &peer).unwrap();
+    assert_eq!(pushed_report.pushed.applied, 1);
 
     let mut wrong = pairing.clone();
     wrong.token = "errado".into();
@@ -416,6 +456,51 @@ mod tests {
 
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn client_keeps_last_pushed_when_legacy_server_drops_decisions() {
+    let dir = std::env::temp_dir().join(format!("arca-net-legacy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let port = 41000 + (std::process::id() % 18000) as u16;
+    let url = format!("http://127.0.0.1:{port}");
+    let device = "legacy-srv".to_string();
+    let token = "tok".to_string();
+
+    let server = tiny_http::Server::http(format!("127.0.0.1:{port}")).unwrap();
+    let srv_device = device.clone();
+    let handle = std::thread::spawn(move || {
+      // Simula servidor legado que ignora decisions (applied=0, skipped=0).
+      for req in server.incoming_requests().take(2) {
+        let body = if req.url() == "/sync/push" {
+          r#"{"applied":0,"skipped":0,"deleted":0,"archived":0}"#.to_string()
+        } else {
+          format!(r#"{{"device":"{srv_device}","cursor":"","projects":[],"tasks":[],"history":[],"suggestions":[],"tombstones":[],"sessions":[]}}"#)
+        };
+        let _ = req.respond(tiny_http::Response::from_string(body));
+      }
+    });
+
+    let phone = Database::open_in_memory().unwrap();
+    crate::sync::save_peer(&phone, &device, "Legacy PC", &url, &token).unwrap();
+    phone.create_decision(&crate::decisions::NewDecision {
+      title: "Nova decisão",
+      context: None,
+      kind: crate::decisions::DecisionKind::Approval,
+      allow_multiple: false,
+      options: vec![],
+      project_id: None,
+      task_id: None,
+      created_by: "agent:claude",
+      attachments: vec![],
+    }).unwrap();
+    let peer = crate::sync::peers(&phone).unwrap().remove(0);
+    client::sync_with(&phone, &peer).unwrap();
+    let after = crate::sync::peers(&phone).unwrap().remove(0);
+    assert_eq!(after.last_pushed, "", "não deve avançar cursor quando o servidor ignora decisions");
+
+    handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
   }
 

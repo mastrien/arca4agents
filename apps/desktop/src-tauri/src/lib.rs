@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use arca_core::api::{
-  self, BirthdayChanges, BirthdayInput, Board, BoardFilter, DatesOverview, HistoryView, ProjectChanges,
-  StatusSnapshotView, TaskChanges, TaskInput, TrackedDateChanges, TrackedDateInput,
+  self, BirthdayChanges, BirthdayInput, Board, BoardFilter, DatesOverview, DecisionResolutionInput,
+  DecisionSummaryView, DecisionView, HistoryView, ProjectChanges, StatusSnapshotView, TaskChanges, TaskInput,
+  TrackedDateChanges, TrackedDateInput,
 };
 use arca_core::changelog::{self, ChangelogView};
 
@@ -196,6 +197,31 @@ fn approve_suggestion(state: State<AppState>, id: i64) -> CmdResult<()> {
 #[tauri::command]
 fn reject_suggestion(state: State<AppState>, id: i64) -> CmdResult<()> {
   state.with_db(|db| api::reject_suggestion(db, id))
+}
+
+#[tauri::command]
+fn decisions(state: State<AppState>, project: Option<String>, include_all: bool) -> CmdResult<Vec<DecisionSummaryView>> {
+  state.with_db(|db| api::decisions(db, project.as_deref(), include_all))
+}
+
+#[tauri::command]
+fn decision(state: State<AppState>, id: i64) -> CmdResult<DecisionView> {
+  state.with_db(|db| api::decision(db, id))
+}
+
+#[tauri::command]
+fn resolve_decision(state: State<AppState>, id: i64, input: DecisionResolutionInput) -> CmdResult<DecisionView> {
+  state.with_db(|db| api::resolve_decision(db, id, &input))
+}
+
+#[tauri::command]
+fn reopen_decision(state: State<AppState>, id: i64) -> CmdResult<DecisionView> {
+  state.with_db(|db| api::reopen_decision(db, id))
+}
+
+#[tauri::command]
+fn delete_decision(state: State<AppState>, id: i64) -> CmdResult<()> {
+  state.with_db(|db| api::delete_decision(db, id))
 }
 
 #[tauri::command]
@@ -435,6 +461,7 @@ pub fn run() {
     })
     .invoke_handler(tauri::generate_handler![
       board, add_task, edit_task, move_task, delete_task, approve_suggestion, reject_suggestion, history,
+      decisions, decision, resolve_decision, reopen_decision, delete_decision,
       changelog, mark_changelog_seen, theme_mode, set_theme_mode,
       status_snapshots, usage_samples, refresh_codex_usage, refresh_antigravity_usage, usage_hidden, set_usage_hidden,
       add_project, edit_project, delete_project, link_folder, unlink_folder,

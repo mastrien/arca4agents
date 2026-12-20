@@ -13,3 +13,4 @@ pub mod net;
 pub mod api;
 pub mod usage;
 pub mod changelog;
+pub mod decisions;

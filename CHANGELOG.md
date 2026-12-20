@@ -2,6 +2,12 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
+## Próxima versão
+
+- **Módulo de tomada de decisão:** agentes podem registrar pedidos assíncronos de decisão via MCP (`request_decision`, `list_decisions`, `get_decision`, `cancel_decision`) com alternativas (escolha única ou múltipla, com resposta livre em anotações) ou aprovação/rejeição, respeitando a política do projeto (`NONE` bloqueia criação/cancelamento).
+- **Diagramas Mermaid e imagens sincronizadas:** cada decisão aceita anexos de diagramas Mermaid (renderizados offline no desktop e no Android) e imagens locais PNG/JPEG/WebP até 5 MB sincronizadas entre PC e celular.
+- **Desktop, celular, CLI e widget:** nova tela `Decisões` no desktop (ícone com contador, alerta lateral e `Ctrl+K`), destaque em `Agentes` (`Precisa de você`) e telas dedicadas no celular com histórico ADR editável/reabrível, aviso de decisões pendentes no widget Android e comandos `arca decisions` / `arca decision show|decide|reopen`.
+
 ## v0.13.5 — 2026-12-19
 
 - **Widgets para a tela inicial (Android):** dois widgets nativos (`Arca — Carrinho` com atalho `+` e `Arca — Agentes e resumo` com faixa de atenção e contadores clicáveis), atualizados automaticamente e acessíveis em `Mais › Widgets da tela inicial`.
