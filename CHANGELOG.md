@@ -2,7 +2,7 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
-## Próxima versão
+## v0.14.1 — 2026-12-20
 
 - **Polimento visual de Decisões (desktop):** novo ícone de balança, correção de altura/padding no alerta lateral, nos cards da lista e nas alternativas (evitando corte de texto), melhor contraste do checkmark no tema escuro e proteção contra corridas ao alternar/excluir itens.
 - **Leitura de diagramas Mermaid largos (Android):** prévia inline em tamanho natural com rolagem horizontal dedicada e tela cheia (`Ampliar`) com zoom por pinça vetorial e botão para girar para paisagem.
