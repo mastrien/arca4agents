@@ -79,6 +79,8 @@ pub fn list(db: &Database, options: ListOptions) -> Result<()> {
   }
 
   let tasks = db.get_tasks(TaskFilter { project_id, authors: options.authors })?;
+  let today = dates::today();
+  let streaks = db.daily_streaks(&tasks, today)?;
   let (shelf, cart): (Vec<Task>, Vec<Task>) = tasks.into_iter().partition(|t| t.status == Status::Shelf);
 
   let style = ListStyle {
@@ -86,7 +88,8 @@ pub fn list(db: &Database, options: ListOptions) -> Result<()> {
     show_id: options.id || options.authors != Authors::User,
     show_project: project_id.is_none(),
     show_author: options.authors != Authors::User,
-    today: dates::today(),
+    today,
+    streaks,
   };
 
   // Sem flags (ou com as duas) mostra tudo, como no Arca original.
@@ -438,7 +441,10 @@ pub fn board(db: &Database, options: BoardOptions) -> Result<()> {
 
   let (mut shelf, mut cart, mut done) = (Vec::new(), Vec::new(), Vec::new());
   let filter = TaskFilter { project_id: project.as_ref().map(|p| p.id), authors: options.authors };
-  for task in db.get_tasks(filter)? {
+  let tasks = db.get_tasks(filter)?;
+  let today = dates::today();
+  let streaks = db.daily_streaks(&tasks, today)?;
+  for task in tasks {
     match task.status {
       Status::Shelf => shelf.push(task),
       Status::Cart => cart.push(task),
@@ -451,7 +457,8 @@ pub fn board(db: &Database, options: BoardOptions) -> Result<()> {
     show_id: true,
     show_project: project.is_none(),
     show_author: options.authors != Authors::User,
-    today: dates::today(),
+    today,
+    streaks,
   };
   render::render_board(&shelf, &cart, &done, &style, terminal_width(options.width));
 

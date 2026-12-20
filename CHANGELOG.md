@@ -2,6 +2,10 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
+## Próxima versão
+
+- **Tarefas diárias no topo com sequência:** diárias aparecem sempre no topo das listas e exibem um ícone de fogo com o contador de dias consecutivos concluídos (desktop, celular, CLI e MCP).
+
 ## v0.13.4 — 2026-12-14
 
 - **Seção Agentes filtrada pelos últimos 7 dias:** tanto no desktop quanto no celular, apenas sessões com sinal há menos de 7 dias aparecem por padrão; sessões mais antigas ficam recolhidas atrás do botão `"Ver mais"`.

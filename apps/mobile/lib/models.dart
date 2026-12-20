@@ -12,6 +12,7 @@ class TaskView {
   final String? agent;
   final List<String> workingAgents;
   final String? doneTime;
+  final int streak;
 
   TaskView.fromJson(Map<String, dynamic> j)
       : id = j['id'],
@@ -24,7 +25,8 @@ class TaskView {
         project = j['project'],
         agent = j['agent'],
         workingAgents = List<String>.from(j['working_agents']),
-        doneTime = j['done_time'];
+        doneTime = j['done_time'],
+        streak = (j['streak'] as num?)?.toInt() ?? 0;
 }
 
 /// Mensagem para colar num agente com as tarefas escolhidas: uma linha por tarefa, com o id do

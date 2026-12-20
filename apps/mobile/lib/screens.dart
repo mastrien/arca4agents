@@ -427,6 +427,47 @@ class _SyncButton extends StatelessWidget {
   }
 }
 
+class _StreakBadge extends StatelessWidget {
+  final int streak;
+  const _StreakBadge({required this.streak});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.arca;
+    final active = streak > 0;
+    final label = active
+        ? 'Sequência de $streak ${streak == 1 ? 'dia' : 'dias'}'
+        : 'Sem sequência ativa';
+    return Semantics(
+      label: label,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: active ? c.attentionTint : c.recessed,
+          borderRadius: BorderRadius.circular(99),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(
+            Icons.local_fire_department_rounded,
+            size: 13,
+            color: active ? c.attentionDot : c.muted,
+          ),
+          const SizedBox(width: 2),
+          Text(
+            '$streak',
+            style: TextStyle(
+              fontFamily: mono,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: active ? c.attention : c.muted,
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
 class _TaskMeta extends StatelessWidget {
   final TaskView task;
   final bool showProject;
@@ -439,7 +480,10 @@ class _TaskMeta extends StatelessWidget {
     final items = <Widget>[
       if (showProject && task.project != null)
         Row(mainAxisSize: MainAxisSize.min, children: [ProjectDot(task.project!), const SizedBox(width: 5), Text(task.project!, style: style)]),
-      if (task.daily) Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.replay, size: 13, color: c.muted), const SizedBox(width: 4), Text('diária', style: style)]),
+      if (task.daily) ...[
+        Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.replay, size: 13, color: c.muted), const SizedBox(width: 4), Text('diária', style: style)]),
+        _StreakBadge(streak: task.streak),
+      ],
       if (task.dueLabel != null)
         Text(
           task.dueLabel!,
@@ -584,7 +628,19 @@ class DoneRow extends StatelessWidget {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(task.title, style: TextStyle(fontSize: 15, color: c.text2)),
-                if (details.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text(details.join(' · '), style: TextStyle(fontSize: 12, color: c.muted))),
+                if (details.isNotEmpty || task.daily)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (details.isNotEmpty) Text(details.join(' · '), style: TextStyle(fontSize: 12, color: c.muted)),
+                        if (task.daily) _StreakBadge(streak: task.streak),
+                      ],
+                    ),
+                  ),
               ]),
             ),
           ]),
