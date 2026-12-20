@@ -20,6 +20,10 @@ export interface TaskView {
   working_agents: string[];
   done_time: string | null;
   streak: number;
+  repeat_every_days: number | null;
+  repeat_anchor: string | null;
+  repeat_label: string | null;
+  next_repeat_date: string | null;
 }
 
 export interface SessionView {
@@ -160,6 +164,7 @@ export interface HistoryView {
   due_date: string | null;
   project: string | null;
   agent: string | null;
+  repeat_every_days: number | null;
 }
 
 export interface ChangelogItem {
@@ -217,6 +222,8 @@ export interface TaskInput {
   project?: string;
   daily?: boolean;
   status?: Status;
+  repeat_every_days?: number;
+  repeat_anchor?: string;
 }
 
 export interface TaskChanges {
@@ -224,6 +231,8 @@ export interface TaskChanges {
   due?: string;
   project?: string;
   daily?: boolean;
+  repeat_every_days?: number;
+  repeat_anchor?: string;
 }
 
 export interface ProjectChanges {

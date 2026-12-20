@@ -29,21 +29,64 @@ fn apply(db: &Database, suggestion: &Suggestion) -> Result<()> {
       db.change_task_status(id, to)
     }
     SuggestionAction::Edit => {
-      let due_date = match payload.get("due") {
+      let current = db.get_task(id)?;
+      let today = dates::today();
+      let mut daily = payload.get("daily").and_then(|v| v.as_bool());
+      let mut due_date = match payload.get("due") {
         None => None,
         Some(serde_json::Value::Null) => Some(None),
-        Some(v) => Some(Some(dates::parse_due(v.as_str().unwrap_or_default(), dates::today())?)),
+        Some(v) => Some(Some(dates::parse_due(v.as_str().unwrap_or_default(), today)?)),
       };
       let project_id = match payload.get("project") {
         None => None,
         Some(serde_json::Value::Null) => Some(None),
         Some(v) => Some(Some(db.project_id(v.as_str().unwrap_or_default())?)),
       };
+      let raw_repeat = match payload.get("repeat_every_days") {
+        None => None,
+        Some(serde_json::Value::Null) => Some(None),
+        Some(v) => match v.as_i64() {
+          Some(0) => Some(None),
+          Some(n) => Some(Some(dates::validate_repeat_days(n)?)),
+          None => bail!("Intervalo periódico inválido na sugestão: {v:?}"),
+        },
+      };
+      let parsed_anchor = match payload.get("repeat_anchor") {
+        None => None,
+        Some(serde_json::Value::Null) => None,
+        Some(v) => Some(dates::parse_due(v.as_str().unwrap_or_default(), today)?),
+      };
+
+      if daily == Some(true) && matches!(raw_repeat, Some(Some(_))) {
+        bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
+      }
+
+      let mut repeat_every_days = raw_repeat;
+      let mut repeat_anchor = None;
+      if daily == Some(true) {
+        repeat_every_days = Some(None);
+        repeat_anchor = Some(None);
+      } else if let Some(Some(interval)) = raw_repeat {
+        let anchor = parsed_anchor.or(current.repeat_anchor).unwrap_or(today);
+        daily = Some(false);
+        repeat_anchor = Some(Some(anchor));
+        due_date = Some(Some(dates::next_periodic_on_or_after(anchor, interval, today)));
+      } else if matches!(raw_repeat, Some(None)) {
+        repeat_anchor = Some(None);
+      } else if let Some(anchor) = parsed_anchor
+        && let Some(interval) = current.repeat_every_days
+      {
+        repeat_anchor = Some(Some(anchor));
+        due_date = Some(Some(dates::next_periodic_on_or_after(anchor, interval, today)));
+      }
+
       db.edit_task(id, TaskEdit {
         title: payload.get("title").and_then(|v| v.as_str()),
-        daily: payload.get("daily").and_then(|v| v.as_bool()),
+        daily,
         due_date,
         project_id,
+        repeat_every_days,
+        repeat_anchor,
       })
     }
   }
@@ -93,6 +136,15 @@ pub fn describe(suggestion: &Suggestion) -> String {
         Some(project) => changes.push(format!("projeto → {}", project.as_str().unwrap_or("?"))),
         None => {}
       }
+      match payload.get("repeat_every_days") {
+        Some(serde_json::Value::Null) => changes.push("sem repetição periódica".to_string()),
+        Some(days) if days.as_i64() == Some(0) => changes.push("sem repetição periódica".to_string()),
+        Some(days) => changes.push(format!("repetir a cada {} dias", days.as_i64().unwrap_or(0))),
+        None => {}
+      }
+      if let Some(anchor) = payload.get("repeat_anchor").and_then(|v| v.as_str()) {
+        changes.push(format!("início → {anchor}"));
+      }
       format!("editar ({})", changes.join(", "))
     }
   }
@@ -107,7 +159,7 @@ mod tests {
   fn approving_applies_the_suggested_change() {
     let db = Database::open_in_memory().unwrap();
     let project = db.add_project("arca", Policy::Own).unwrap();
-    let id = db.add_task(NewTask { title: "x", daily: false, status: Status::Cart, due_date: None, project_id: Some(project), created_by: USER }).unwrap();
+    let id = db.add_task(NewTask { title: "x", daily: false, status: Status::Cart, due_date: None, project_id: Some(project), created_by: USER, ..Default::default() }).unwrap();
 
     let edit = db.add_suggestion(id, "agent:claude-code", SuggestionAction::Edit,
       &serde_json::json!({"title": "novo", "due": "2026-11-05", "project": null}), None).unwrap();
@@ -122,6 +174,30 @@ mod tests {
     let move_ = db.add_suggestion(id, "agent:claude-code", SuggestionAction::Move, &serde_json::json!({"to": "SHELF"}), None).unwrap();
     reject(&db, move_).unwrap();
     assert_eq!(db.get_task(id).unwrap().status, Status::Cart);
+
+    // Sugestão periódica ajusta âncora e due_date; conflito daily+periódica é recusado; daily limpa periodicidade.
+    let today = dates::today();
+    let start = today + chrono::Duration::days(4);
+    let periodic = db.add_suggestion(id, "agent:claude-code", SuggestionAction::Edit,
+      &serde_json::json!({"repeat_every_days": 15, "repeat_anchor": start.to_string()}), None).unwrap();
+    assert!(describe(&db.get_suggestion(periodic).unwrap()).contains("repetir a cada 15 dias"));
+    approve(&db, periodic).unwrap();
+    let task = db.get_task(id).unwrap();
+    assert!(!task.daily);
+    assert_eq!(task.repeat_every_days, Some(15));
+    assert_eq!(task.repeat_anchor, Some(start));
+    assert_eq!(task.due_date, Some(start));
+
+    let conflict = db.add_suggestion(id, "agent:claude-code", SuggestionAction::Edit,
+      &serde_json::json!({"daily": true, "repeat_every_days": 7}), None).unwrap();
+    assert!(approve(&db, conflict).is_err());
+
+    let to_daily = db.add_suggestion(id, "agent:claude-code", SuggestionAction::Edit,
+      &serde_json::json!({"daily": true}), None).unwrap();
+    approve(&db, to_daily).unwrap();
+    let task = db.get_task(id).unwrap();
+    assert!(task.daily);
+    assert_eq!((task.repeat_every_days, task.repeat_anchor), (None, None));
 
     let delete = db.add_suggestion(id, "agent:claude-code", SuggestionAction::Delete, &serde_json::json!({}), None).unwrap();
     approve(&db, delete).unwrap();

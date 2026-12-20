@@ -13,6 +13,10 @@ class TaskView {
   final List<String> workingAgents;
   final String? doneTime;
   final int streak;
+  final int? repeatEveryDays;
+  final String? repeatAnchor;
+  final String? repeatLabel;
+  final String? nextRepeatDate;
 
   TaskView.fromJson(Map<String, dynamic> j)
       : id = j['id'],
@@ -26,7 +30,11 @@ class TaskView {
         agent = j['agent'],
         workingAgents = List<String>.from(j['working_agents']),
         doneTime = j['done_time'],
-        streak = (j['streak'] as num?)?.toInt() ?? 0;
+        streak = (j['streak'] as num?)?.toInt() ?? 0,
+        repeatEveryDays = (j['repeat_every_days'] as num?)?.toInt(),
+        repeatAnchor = j['repeat_anchor'],
+        repeatLabel = j['repeat_label'],
+        nextRepeatDate = j['next_repeat_date'];
 }
 
 /// Mensagem para colar num agente com as tarefas escolhidas: uma linha por tarefa, com o id do
@@ -41,6 +49,7 @@ String tasksMessage(List<TaskView> tasks) {
         if (t.project != null) 'projeto ${t.project}',
         if (t.dueDate != null) 'prazo ${t.dueDate}${t.dueLabel == null ? '' : ' (${t.dueLabel})'}',
         if (t.daily) 'diária',
+        if (!t.daily && t.repeatLabel != null) t.repeatLabel!,
         place(t.status),
       ].join(' · '),
   ];
@@ -228,13 +237,15 @@ class HistoryView {
   final String date;
   final String? project;
   final String? agent;
+  final int? repeatEveryDays;
 
   HistoryView.fromJson(Map<String, dynamic> j)
       : title = j['title'],
         daily = j['daily'],
         date = j['date'],
         project = j['project'],
-        agent = j['agent'];
+        agent = j['agent'],
+        repeatEveryDays = (j['repeat_every_days'] as num?)?.toInt();
 }
 
 class ChangelogItem {

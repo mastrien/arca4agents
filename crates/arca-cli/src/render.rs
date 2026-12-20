@@ -52,6 +52,8 @@ fn task_tags(task: &Task, style: &ListStyle, show_done: bool) -> Vec<ColoredStri
     } else {
       "🔥 0".dimmed()
     });
+  } else if let Some(days) = task.repeat_every_days {
+    tags.push(format!("a cada {days}d").cyan());
   }
   if show_done && task.status == Status::Done {
     tags.push("done".green());
@@ -116,6 +118,8 @@ pub fn render_history(entries: &[HistoryEntry]) {
     let mut tags = vec!["done".green()];
     if entry.daily {
       tags.insert(0, "daily".cyan());
+    } else if let Some(days) = entry.repeat_every_days {
+      tags.insert(0, format!("a cada {days}d").cyan());
     }
     if let Some(project) = &entry.project_name {
       tags.push(format!("@{project}").magenta());

@@ -168,6 +168,10 @@ pub struct AddTaskParams {
   pub status: Option<PlaceParam>,
   #[schemars(description = "Tarefa diária (volta a pendente a cada dia)")]
   pub daily: Option<bool>,
+  #[schemars(description = "Repetir a cada N dias (2..=3650)")]
+  pub repeat_every_days: Option<i64>,
+  #[schemars(description = "Data inicial da repetição periódica (AAAA-MM-DD, hoje, amanhã, +Nd)")]
+  pub repeat_anchor: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -179,6 +183,10 @@ pub struct EditTaskParams {
   pub daily: Option<bool>,
   #[schemars(description = "Novo projeto ou \"none\" para deixar sem projeto")]
   pub project: Option<String>,
+  #[schemars(description = "Repetir a cada N dias (2..=3650) ou 0 para desativar")]
+  pub repeat_every_days: Option<i64>,
+  #[schemars(description = "Data inicial da repetição periódica (AAAA-MM-DD, hoje, amanhã, +Nd)")]
+  pub repeat_anchor: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -228,6 +236,10 @@ pub struct SuggestChangeParams {
   pub daily: Option<bool>,
   #[schemars(description = "Para EDIT: novo projeto ou \"none\" para deixar sem projeto")]
   pub project: Option<String>,
+  #[schemars(description = "Para EDIT: repetir a cada N dias (2..=3650) ou 0 para desativar")]
+  pub repeat_every_days: Option<i64>,
+  #[schemars(description = "Para EDIT: data inicial da repetição periódica (AAAA-MM-DD, hoje, amanhã, +Nd)")]
+  pub repeat_anchor: Option<String>,
   #[schemars(description = "Por que você sugere isso (mostrado ao usuário)")]
   pub reason: Option<String>,
 }
@@ -365,6 +377,8 @@ impl ArcaServer {
       "status": task.status.as_str(),
       "daily": task.daily,
       "streak": streak,
+      "repeat_every_days": task.repeat_every_days,
+      "repeat_anchor": task.repeat_anchor.map(|d| d.to_string()),
       "due_date": task.due_date.map(|d| d.to_string()),
       "due": task.due_date.map(|d| dates::humanize_due(d, today)),
       "project": task.project_name,
@@ -481,14 +495,30 @@ impl ArcaServer {
       let title = clean_text("title", &p.title, MAX_TITLE)?;
       // Sem projeto vale OWN, que sempre permite criar.
       let project_id = p.project.as_deref().map(|name| Self::writable_project(db, name)).transpose()?;
-      let due_date = p.due.as_deref().map(|d| dates::parse_due(d, today)).transpose()?;
+      let daily = p.daily.unwrap_or(false);
+      if daily && p.repeat_every_days.is_some() {
+        anyhow::bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
+      }
+      let (due_date, repeat_every_days, repeat_anchor) = match p.repeat_every_days {
+        Some(days) => {
+          let valid = dates::validate_repeat_days(days)?;
+          let anchor = match p.repeat_anchor.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(s) => dates::parse_due(s, today)?,
+            None => today,
+          };
+          (Some(dates::next_periodic_on_or_after(anchor, valid, today)), Some(valid), Some(anchor))
+        }
+        None => (p.due.as_deref().map(|d| dates::parse_due(d, today)).transpose()?, None, None),
+      };
       let id = db.add_task(NewTask {
         title: &title,
-        daily: p.daily.unwrap_or(false),
+        daily,
         status: p.status.map(Status::from).unwrap_or(Status::Shelf),
         due_date,
         project_id,
         created_by: &self.author,
+        repeat_every_days,
+        repeat_anchor,
       })?;
       db.get_task(id)
     }, |t| (Some(t.id), format!("criou '{}'", t.title)))?;
@@ -499,19 +529,57 @@ impl ArcaServer {
   fn edit_task(&self, Parameters(p): Parameters<EditTaskParams>) -> ToolResult {
     let today = dates::today();
     let (task, streak) = self.audited("edit_task", Some(p.id), |db| {
-      self.modifiable_task(db, p.id)?;
+      let current = self.modifiable_task(db, p.id)?;
+      if p.daily == Some(true) && p.repeat_every_days.is_some_and(|n| n != 0) {
+        anyhow::bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
+      }
       let title = p.title.as_deref().map(|t| clean_text("title", t, MAX_TITLE)).transpose()?;
       let project_id = match p.project.as_deref() {
         None => None,
         Some(v) if v.eq_ignore_ascii_case("none") => Some(None),
         Some(name) => Some(Some(Self::writable_project(db, name)?)),
       };
-      let due_date = match p.due.as_deref() {
+      let mut daily = p.daily;
+      let mut due_date = match p.due.as_deref() {
         None => None,
         Some(v) if v.eq_ignore_ascii_case("none") => Some(None),
         Some(v) => Some(Some(dates::parse_due(v, today)?)),
       };
-      db.edit_task(p.id, TaskEdit { title: title.as_deref(), daily: p.daily, due_date, project_id })?;
+      let mut repeat_every_days: Option<Option<i64>> = None;
+      let mut repeat_anchor: Option<Option<chrono::NaiveDate>> = None;
+      let parsed_anchor = match p.repeat_anchor.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => Some(dates::parse_due(s, today)?),
+        None => None,
+      };
+      if p.daily == Some(true) {
+        repeat_every_days = Some(None);
+        repeat_anchor = Some(None);
+      } else if let Some(days) = p.repeat_every_days {
+        if days == 0 {
+          repeat_every_days = Some(None);
+          repeat_anchor = Some(None);
+        } else {
+          let valid = dates::validate_repeat_days(days)?;
+          let anchor = parsed_anchor.or(current.repeat_anchor).unwrap_or(today);
+          daily = Some(false);
+          repeat_every_days = Some(Some(valid));
+          repeat_anchor = Some(Some(anchor));
+          due_date = Some(Some(dates::next_periodic_on_or_after(anchor, valid, today)));
+        }
+      } else if let Some(anchor) = parsed_anchor
+        && let Some(interval) = current.repeat_every_days
+      {
+        repeat_anchor = Some(Some(anchor));
+        due_date = Some(Some(dates::next_periodic_on_or_after(anchor, interval, today)));
+      }
+      db.edit_task(p.id, TaskEdit {
+        title: title.as_deref(),
+        daily,
+        due_date,
+        project_id,
+        repeat_every_days,
+        repeat_anchor,
+      })?;
       let task = db.get_task(p.id)?;
       let streak = db.daily_streaks(std::slice::from_ref(&task), today)?.get(&task.id).copied().unwrap_or(0);
       Ok((task, streak))
@@ -624,15 +692,28 @@ impl ArcaServer {
             let value = if due.eq_ignore_ascii_case("none") { Value::Null } else { json!(dates::parse_due(due, today)?.to_string()) };
             changes.insert("due".into(), value);
           }
+          if p.daily == Some(true) && p.repeat_every_days.is_some_and(|n| n != 0) {
+            anyhow::bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
+          }
           if let Some(daily) = p.daily {
             changes.insert("daily".into(), json!(daily));
+          }
+          if let Some(days) = p.repeat_every_days {
+            if days == 0 {
+              changes.insert("repeat_every_days".into(), Value::Null);
+            } else {
+              changes.insert("repeat_every_days".into(), json!(dates::validate_repeat_days(days)?));
+            }
+          }
+          if let Some(anchor) = p.repeat_anchor.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            changes.insert("repeat_anchor".into(), json!(dates::parse_due(anchor, today)?.to_string()));
           }
           if let Some(project) = p.project.as_deref() {
             let value = if project.eq_ignore_ascii_case("none") { Value::Null } else { json!(db.get_project(db.project_id(project)?)?.name) };
             changes.insert("project".into(), value);
           }
           if changes.is_empty() {
-            anyhow::bail!("EDIT precisa de pelo menos um campo (title, due, daily ou project)");
+            anyhow::bail!("EDIT precisa de pelo menos um campo (title, due, daily, repeat_every_days, repeat_anchor ou project)");
           }
           Value::Object(changes)
         }
@@ -720,7 +801,7 @@ mod tests {
   }
 
   fn user_task(db: &Database, title: &str, project_id: Option<i64>) -> i64 {
-    db.add_task(NewTask { title, daily: false, status: Status::Cart, due_date: None, project_id, created_by: USER }).unwrap()
+    db.add_task(NewTask { title, daily: false, status: Status::Cart, due_date: None, project_id, created_by: USER, ..Default::default() }).unwrap()
   }
 
   #[test]
@@ -736,6 +817,7 @@ mod tests {
 
     let added: Value = serde_json::from_str(&server.add_task(Parameters(AddTaskParams {
       title: "anotar para depois".into(), project: Some("arca".into()), due: Some("+3d".into()), status: None, daily: None,
+      repeat_every_days: None, repeat_anchor: None,
     })).unwrap()).unwrap();
     assert_eq!(added["status"], "SHELF");
     assert_eq!(added["created_by"], "agent:claude-code");
@@ -759,13 +841,20 @@ mod tests {
 
     let created: Value = serde_json::from_str(&server.suggest_change(Parameters(SuggestChangeParams {
       id: 1, action: SuggestActionParam::Edit, to: None, title: None, due: Some("+3d".into()),
-      daily: None, project: Some("none".into()), reason: Some("prazo da banca".into()),
+      daily: None, project: Some("none".into()), repeat_every_days: None, repeat_anchor: None,
+      reason: Some("prazo da banca".into()),
     })).unwrap()).unwrap();
     assert_eq!(created["state"], SuggestionState::Pending.as_str());
     assert!(created["summary"].as_str().unwrap().contains("sem projeto"));
 
     assert!(server.suggest_change(Parameters(SuggestChangeParams {
-      id: 1, action: SuggestActionParam::Move, to: None, title: None, due: None, daily: None, project: None, reason: None,
+      id: 1, action: SuggestActionParam::Move, to: None, title: None, due: None, daily: None, project: None,
+      repeat_every_days: None, repeat_anchor: None, reason: None,
+    })).is_err());
+
+    assert!(server.suggest_change(Parameters(SuggestChangeParams {
+      id: 1, action: SuggestActionParam::Edit, to: None, title: None, due: None, daily: Some(true), project: None,
+      repeat_every_days: Some(7), repeat_anchor: None, reason: None,
     })).is_err());
 
     let mine: Value = serde_json::from_str(&server.list_suggestions(Parameters(ListSuggestionsParams { only_pending: None })).unwrap()).unwrap();
@@ -807,6 +896,7 @@ mod tests {
     });
     let err = server.add_task(Parameters(AddTaskParams {
       title: "x".into(), project: Some("leitura".into()), due: None, status: None, daily: None,
+      repeat_every_days: None, repeat_anchor: None,
     })).unwrap_err();
     assert!(err.contains("NONE"), "{err}");
     assert!(server.list_tasks(Parameters(ListTasksParams { project: Some("leitura".into()), status: None, include_user_tasks: None, limit: None })).is_ok());
@@ -822,6 +912,7 @@ mod tests {
     assert!(server.done_task(Parameters(TaskIdParams { id: 1 })).is_ok());
     let err = server.edit_task(Parameters(EditTaskParams {
       id: 1, title: None, due: None, daily: None, project: Some("protegido".into()),
+      repeat_every_days: None, repeat_anchor: None,
     })).unwrap_err();
     assert!(err.contains("NONE"), "{err}");
   }
@@ -831,7 +922,10 @@ mod tests {
     let server = server_with(|db| {
       user_task(db, "do usuário", None);
     });
-    server.add_task(Parameters(AddTaskParams { title: "minha".into(), project: None, due: None, status: None, daily: None })).unwrap();
+    server.add_task(Parameters(AddTaskParams {
+      title: "minha".into(), project: None, due: None, status: None, daily: None,
+      repeat_every_days: None, repeat_anchor: None,
+    })).unwrap();
 
     let all: Value = serde_json::from_str(&server.list_tasks(Parameters(ListTasksParams {
       project: None, status: None, include_user_tasks: None, limit: None,
@@ -858,6 +952,7 @@ mod tests {
 
     let added: Value = serde_json::from_str(&server.add_task(Parameters(AddTaskParams {
       title: "minha".into(), project: Some("tudo".into()), due: None, status: None, daily: None,
+      repeat_every_days: None, repeat_anchor: None,
     })).unwrap()).unwrap();
     assert!(server.delete_task(Parameters(TaskIdParams { id: added["id"].as_i64().unwrap() })).is_ok());
   }
@@ -867,6 +962,7 @@ mod tests {
     let server = server_with(|_| {});
     let add = |title: &str| server.add_task(Parameters(AddTaskParams {
       title: title.into(), project: None, due: None, status: None, daily: None,
+      repeat_every_days: None, repeat_anchor: None,
     }));
     assert!(add("   ").is_err());
     assert!(add("duas\nlinhas").is_err());
@@ -888,10 +984,14 @@ mod tests {
       let p = db.add_project("arca", Policy::Own).unwrap();
       user_task(db, "do usuário", Some(p));
     });
-    server.add_task(Parameters(AddTaskParams { title: "nova".into(), project: None, due: None, status: None, daily: None })).unwrap();
+    server.add_task(Parameters(AddTaskParams {
+      title: "nova".into(), project: None, due: None, status: None, daily: None,
+      repeat_every_days: None, repeat_anchor: None,
+    })).unwrap();
     assert!(server.delete_task(Parameters(TaskIdParams { id: 1 })).is_err());
     server.suggest_change(Parameters(SuggestChangeParams {
-      id: 1, action: SuggestActionParam::Done, to: None, title: None, due: None, daily: None, project: None, reason: None,
+      id: 1, action: SuggestActionParam::Done, to: None, title: None, due: None, daily: None, project: None,
+      repeat_every_days: None, repeat_anchor: None, reason: None,
     })).unwrap();
     server.list_projects().unwrap(); // leitura não entra na trilha
 
@@ -911,14 +1011,18 @@ mod tests {
       }
     });
     let suggest = |id| server.suggest_change(Parameters(SuggestChangeParams {
-      id, action: SuggestActionParam::Done, to: None, title: None, due: None, daily: None, project: None, reason: None,
+      id, action: SuggestActionParam::Done, to: None, title: None, due: None, daily: None, project: None,
+      repeat_every_days: None, repeat_anchor: None, reason: None,
     }));
     for id in 1..=DEFAULT_MAX_PENDING_SUGGESTIONS {
       suggest(id).unwrap();
     }
     assert!(suggest(DEFAULT_MAX_PENDING_SUGGESTIONS + 1).unwrap_err().contains("sugestões pendentes"));
 
-    let add = || server.add_task(Parameters(AddTaskParams { title: "x".into(), project: None, due: None, status: None, daily: None }));
+    let add = || server.add_task(Parameters(AddTaskParams {
+      title: "x".into(), project: None, due: None, status: None, daily: None,
+      repeat_every_days: None, repeat_anchor: None,
+    }));
     for _ in 0..DEFAULT_MAX_TASKS_PER_HOUR {
       add().unwrap();
     }

@@ -4,6 +4,7 @@ Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e 
 
 ## Próxima versão
 
+- **Tarefas periódicas configuráveis:** crie tarefas que se repetem a cada N dias (2 a 3650), escolhendo o dia de início dentro dos próximos N dias com prévia das próximas ocorrências no desktop e no celular, além de suporte na CLI (`--every`/`--start`), MCP e sincronização.
 - **Tarefas diárias no topo com sequência:** diárias aparecem sempre no topo das listas e exibem um ícone de fogo com o contador de dias consecutivos concluídos (desktop, celular, CLI e MCP).
 
 ## v0.13.4 — 2026-12-14

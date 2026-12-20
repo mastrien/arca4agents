@@ -123,11 +123,47 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     reload();
   }
 
-  Future<bool> addTask({required String title, String? due, String? project, bool daily = false, String status = 'CART'}) =>
-      run(() => arca.addTask(input: jsonEncode({'title': title, 'due': due, 'project': project, 'daily': daily, 'status': status})));
+  Future<bool> addTask({
+    required String title,
+    String? due,
+    String? project,
+    bool daily = false,
+    String status = 'CART',
+    int? repeatEveryDays,
+    String? repeatAnchor,
+  }) =>
+      run(() => arca.addTask(
+            input: jsonEncode({
+              'title': title,
+              'due': due,
+              'project': project,
+              'daily': daily,
+              'status': status,
+              'repeat_every_days': ?repeatEveryDays,
+              if (repeatAnchor != null && repeatAnchor.isNotEmpty) 'repeat_anchor': repeatAnchor,
+            }),
+          ));
 
-  Future<bool> editTask(int id, {String? title, String? due, String? project, bool? daily}) => run(() => arca.editTask(
-      id: id, changes: jsonEncode({'title': title, 'due': due ?? '', 'project': project ?? '', 'daily': daily})));
+  Future<bool> editTask(
+    int id, {
+    String? title,
+    String? due,
+    String? project,
+    bool? daily,
+    int? repeatEveryDays,
+    String? repeatAnchor,
+  }) =>
+      run(() => arca.editTask(
+            id: id,
+            changes: jsonEncode({
+              'title': title,
+              'due': due ?? '',
+              'project': project ?? '',
+              'daily': daily,
+              'repeat_every_days': ?repeatEveryDays,
+              if (repeatAnchor != null && repeatAnchor.isNotEmpty) 'repeat_anchor': repeatAnchor,
+            }),
+          ));
 
   Future<bool> moveTask(int id, String status) => run(() => arca.moveTask(id: id, status: status));
   Future<bool> deleteTask(int id) => run(() => arca.deleteTask(id: id));

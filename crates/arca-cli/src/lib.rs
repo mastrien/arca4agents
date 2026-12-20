@@ -118,10 +118,26 @@ pub struct AddOptions<'a> {
   pub shelf: bool,
   pub due: Option<&'a str>,
   pub project: Option<&'a str>,
+  pub every: Option<i64>,
+  pub start: Option<&'a str>,
 }
 
 pub fn add(db: &Database, options: AddOptions) -> Result<()> {
-  let due_date = options.due.map(|d| dates::parse_due(d, dates::today())).transpose()?;
+  let today = dates::today();
+  if options.daily && options.every.is_some() {
+    bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
+  }
+  let (due_date, repeat_every_days, repeat_anchor) = match options.every {
+    Some(days) => {
+      let valid = dates::validate_repeat_days(days)?;
+      let anchor = match options.start {
+        Some(s) => dates::parse_due(s, today)?,
+        None => today,
+      };
+      (Some(dates::next_periodic_on_or_after(anchor, valid, today)), Some(valid), Some(anchor))
+    }
+    None => (options.due.map(|d| dates::parse_due(d, today)).transpose()?, None, None),
+  };
   let project_id = optional_project_id(db, options.project)?;
   let id = db.add_task(NewTask {
     title: options.title,
@@ -130,6 +146,8 @@ pub fn add(db: &Database, options: AddOptions) -> Result<()> {
     due_date,
     project_id,
     created_by: USER,
+    repeat_every_days,
+    repeat_anchor,
   })?;
   println!("Tarefa #{id} adicionada {}.", if options.shelf { "à estante" } else { "ao carrinho" });
   Ok(())
@@ -147,15 +165,51 @@ pub struct EditOptions<'a> {
   pub daily: Option<bool>,
   pub due: Option<&'a str>,
   pub project: Option<&'a str>,
+  pub every: Option<&'a str>,
+  pub start: Option<&'a str>,
 }
 
 pub fn edit(db: &Database, id: i64, options: EditOptions) -> Result<()> {
   let today = dates::today();
+  let current = db.get_task(id)?;
+  let mut due_date = clearable(options.due, |d| dates::parse_due(d, today))?;
+  let mut daily = options.daily;
+  let mut repeat_every_days = clearable(options.every, |v| {
+    let days: i64 = v.parse().map_err(|_| anyhow::anyhow!("Intervalo inválido: '{v}'. Use um número entre 2 e 3650 ou none"))?;
+    dates::validate_repeat_days(days)
+  })?;
+  let parsed_anchor = options.start.map(|s| dates::parse_due(s, today)).transpose()?;
+  let mut repeat_anchor: Option<Option<chrono::NaiveDate>> = None;
+
+  if options.daily == Some(true) && matches!(repeat_every_days, Some(Some(_))) {
+    bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
+  }
+  if options.daily == Some(true) {
+    repeat_every_days = Some(None);
+    repeat_anchor = Some(None);
+  } else if let Some(Some(days)) = repeat_every_days {
+    let anchor = parsed_anchor.or(current.repeat_anchor).unwrap_or(today);
+    daily = Some(false);
+    repeat_anchor = Some(Some(anchor));
+    due_date = Some(Some(dates::next_periodic_on_or_after(anchor, days, today)));
+  } else if matches!(repeat_every_days, Some(None)) {
+    repeat_anchor = Some(None);
+  } else if let Some(anchor) = parsed_anchor
+    && let Some(interval) = current.repeat_every_days
+  {
+    repeat_anchor = Some(Some(anchor));
+    due_date = Some(Some(dates::next_periodic_on_or_after(anchor, interval, today)));
+  } else if parsed_anchor.is_some() {
+    bail!("--start só pode ser usado em tarefas periódicas (informe --every <dias>)");
+  }
+
   let edit = TaskEdit {
     title: options.title,
-    daily: options.daily,
-    due_date: clearable(options.due, |d| dates::parse_due(d, today))?,
+    daily,
+    due_date,
     project_id: clearable(options.project, |p| db.project_id(p))?,
+    repeat_every_days,
+    repeat_anchor,
   };
   db.edit_task(id, edit)?;
   println!("Tarefa #{id} atualizada.");
@@ -791,7 +845,7 @@ mod tests {
     for (title, status, by) in [
       ("a", Status::Cart, USER), ("agente", Status::Cart, "agent:x"), ("b", Status::Shelf, USER), ("c", Status::Cart, USER),
     ] {
-      db.add_task(NewTask { title, daily: false, status, due_date: None, project_id: None, created_by: by }).unwrap();
+      db.add_task(NewTask { title, daily: false, status, due_date: None, project_id: None, created_by: by, ..Default::default() }).unwrap();
     }
     assert_eq!(resolve(&db, Target::Position(1), Place::Cart, None).unwrap().title, "c");
     assert_eq!(resolve(&db, Target::Position(0), Place::Shelf, None).unwrap().title, "b");

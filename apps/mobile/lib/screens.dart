@@ -484,6 +484,8 @@ class _TaskMeta extends StatelessWidget {
         Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.replay, size: 13, color: c.muted), const SizedBox(width: 4), Text('diária', style: style)]),
         _StreakBadge(streak: task.streak),
       ],
+      if (!task.daily && task.repeatLabel != null)
+        Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.event_repeat, size: 13, color: c.muted), const SizedBox(width: 4), Text(task.repeatLabel!, style: style)]),
       if (task.dueLabel != null)
         Text(
           task.dueLabel!,
@@ -599,7 +601,10 @@ class DoneRow extends StatelessWidget {
     final c = context.arca;
     final details = [
       if (showProject && task.project != null) task.project!,
-      if (task.daily) 'diária · volta amanhã',
+      if (task.daily)
+        'diária · volta amanhã'
+      else if (task.repeatLabel != null)
+        '${task.repeatLabel!}${task.nextRepeatDate != null ? ' · próxima em ${task.nextRepeatDate}' : ''}',
       if (task.agent != null) 'por ${task.agent}',
       ?task.doneTime,
     ];
@@ -727,19 +732,83 @@ class _Choice extends StatelessWidget {
   }
 }
 
+const _repeatPresets = [3, 7, 14, 15, 30];
+const _weekdaysShort = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+
+String _dayMonth(DateTime d) => '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+
+String _startDayLabel(DateTime d, int offset) {
+  if (offset == 0) return 'Hoje · ${_dayMonth(d)}';
+  if (offset == 1) return 'Amanhã · ${_dayMonth(d)}';
+  return '${_weekdaysShort[d.weekday - 1]} · ${_dayMonth(d)}';
+}
+
+DateTime _nextPeriodicOnOrAfter(DateTime anchor, int intervalDays, DateTime from) {
+  final a = DateUtils.dateOnly(anchor);
+  final f = DateUtils.dateOnly(from);
+  if (!a.isBefore(f)) return a;
+  final elapsed = f.difference(a).inDays;
+  final k = (elapsed + intervalDays - 1) ~/ intervalDays;
+  return DateTime(a.year, a.month, a.day + k * intervalDays);
+}
+
+int _clampRepeatDays(int raw) => raw.clamp(2, 3650);
+
 /// Formulário de tarefa: cria (sem `task`) ou edita.
 Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? task}) {
+  final today = DateUtils.dateOnly(DateTime.now());
   final title = TextEditingController(text: task?.title ?? '');
   String due = task?.dueDate ?? '';
   String? project = task?.project ?? store.project;
-  bool daily = task?.daily ?? false;
+  String recurrence = (task?.daily ?? false)
+      ? 'daily'
+      : (task?.repeatEveryDays != null ? 'periodic' : 'none');
+  int repeatDays = task?.repeatEveryDays ?? 15;
+  final intervalController = TextEditingController(text: '$repeatDays');
+  String? intervalError;
+  DateTime repeatStart = () {
+    final parsed = task?.repeatAnchor != null
+        ? DateTime.tryParse(task!.repeatAnchor!)
+        : (task?.dueDate != null ? DateTime.tryParse(task!.dueDate!) : null);
+    if (parsed == null) return today;
+    final aligned = _nextPeriodicOnOrAfter(parsed, repeatDays, today);
+    final offset = aligned.difference(today).inDays;
+    return (offset >= 0 && offset < repeatDays) ? aligned : DateUtils.dateOnly(parsed);
+  }();
   final projects = store.board?.projects ?? [];
 
-  Future<void> save(BuildContext context, String? status) async {
+  Future<void> save(BuildContext context, String? status, void Function(void Function()) setState) async {
     if (title.text.trim().isEmpty) return;
+    final isDaily = recurrence == 'daily';
+    final isPeriodic = recurrence == 'periodic';
+    int? parsedInterval;
+    if (isPeriodic) {
+      final raw = int.tryParse(intervalController.text.trim());
+      if (raw == null || raw < 2 || raw > 3650) {
+        setState(() => intervalError = 'Informe um número entre 2 e 3650 dias');
+        return;
+      }
+      parsedInterval = raw;
+    }
     final ok = task == null
-        ? await store.addTask(title: title.text, due: due, project: project, daily: daily, status: status ?? 'CART')
-        : await store.editTask(task.id, title: title.text, due: due, project: project, daily: daily);
+        ? await store.addTask(
+            title: title.text,
+            due: isPeriodic ? null : due,
+            project: project,
+            daily: isDaily,
+            status: status ?? 'CART',
+            repeatEveryDays: isPeriodic ? parsedInterval : null,
+            repeatAnchor: isPeriodic ? _iso(repeatStart) : null,
+          )
+        : await store.editTask(
+            task.id,
+            title: title.text,
+            due: isPeriodic ? null : due,
+            project: project,
+            daily: isDaily,
+            repeatEveryDays: isPeriodic ? parsedInterval : 0,
+            repeatAnchor: isPeriodic ? _iso(repeatStart) : null,
+          );
     if (ok && context.mounted) Navigator.pop(context);
   }
 
@@ -752,6 +821,25 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
       final date = _dueDate(due);
       final custom = due.isNotEmpty && !['hoje', 'amanhã', '+1w'].contains(due);
       final label = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text2);
+      final validDays = _clampRepeatDays(repeatDays);
+      final chipCount = validDays <= 60 ? validDays : 31;
+      final preview = [
+        for (var k = 1; k <= 3; k++) _dayMonth(DateTime(repeatStart.year, repeatStart.month, repeatStart.day + k * validDays)),
+      ].join(' · ');
+
+      void applyInterval(int days) {
+        final next = _clampRepeatDays(days);
+        setState(() {
+          repeatDays = next;
+          intervalError = null;
+          intervalController.text = '$next';
+          final offset = repeatStart.difference(today).inDays;
+          if (offset < 0 || offset >= next) {
+            repeatStart = today;
+          }
+        });
+      }
+
       return Padding(
         padding: EdgeInsets.fromLTRB(20, 0, 20, MediaQuery.of(context).viewInsets.bottom + 24),
         child: SingleChildScrollView(
@@ -765,32 +853,33 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
             Text('Título', style: label),
             const SizedBox(height: 6),
             TextField(controller: title, autofocus: task == null, textCapitalization: TextCapitalization.sentences, style: const TextStyle(fontSize: 16)),
-            const SizedBox(height: 18),
-            Text.rich(TextSpan(children: [
-              const TextSpan(text: 'Prazo'),
-              TextSpan(text: ' · só referência', style: TextStyle(fontWeight: FontWeight.w400, color: c.muted)),
-            ]), style: label),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final (value, text) in [('', 'Sem prazo'), ('hoje', 'Hoje'), ('amanhã', 'Amanhã'), ('+1w', 'Em 1 semana')])
-                _Choice(label: text, selected: due == value, onTap: () => setState(() => due = value)),
-              _Choice(
-                label: custom && date != null ? '${date.day}/${date.month}' : 'Data',
-                selected: custom,
-                leading: Icon(Icons.calendar_today_outlined, size: 15, color: custom ? c.accent : c.text2),
-                onTap: () async {
-                  final today = DateUtils.dateOnly(DateTime.now());
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: date ?? today,
-                    firstDate: DateTime(today.year - 1),
-                    lastDate: DateTime(today.year + 5),
-                  );
-                  if (picked != null) setState(() => due = _iso(picked));
-                },
-              ),
-            ]),
-            if (date != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_dueText(date), style: TextStyle(fontSize: 13, color: c.muted))),
+            if (recurrence != 'periodic') ...[
+              const SizedBox(height: 18),
+              Text.rich(TextSpan(children: [
+                const TextSpan(text: 'Prazo'),
+                TextSpan(text: ' · só referência', style: TextStyle(fontWeight: FontWeight.w400, color: c.muted)),
+              ]), style: label),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final (value, text) in [('', 'Sem prazo'), ('hoje', 'Hoje'), ('amanhã', 'Amanhã'), ('+1w', 'Em 1 semana')])
+                  _Choice(label: text, selected: due == value, onTap: () => setState(() => due = value)),
+                _Choice(
+                  label: custom && date != null ? '${date.day}/${date.month}' : 'Data',
+                  selected: custom,
+                  leading: Icon(Icons.calendar_today_outlined, size: 15, color: custom ? c.accent : c.text2),
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: date ?? today,
+                      firstDate: DateTime(today.year - 1),
+                      lastDate: DateTime(today.year + 5),
+                    );
+                    if (picked != null) setState(() => due = _iso(picked));
+                  },
+                ),
+              ]),
+              if (date != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_dueText(date), style: TextStyle(fontSize: 13, color: c.muted))),
+            ],
             const SizedBox(height: 18),
             Text('Projeto', style: label),
             const SizedBox(height: 8),
@@ -798,20 +887,95 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
               _Choice(label: 'Nenhum', selected: project == null, onTap: () => setState(() => project = null)),
               for (final p in selectableProjects(projects, project)) _Choice(label: p.name, leading: ProjectDot(p.name), selected: project == p.name, onTap: () => setState(() => project = p.name)),
             ]),
-            const SizedBox(height: 10),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Diária', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
-              subtitle: Text('volta ao carrinho todo dia depois de feita', style: TextStyle(fontSize: 13, color: c.muted)),
-              value: daily,
-              onChanged: (v) => setState(() => daily = v),
-            ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 18),
+            Text('Repetição', style: label),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              _Choice(label: 'Não repete', selected: recurrence == 'none', onTap: () => setState(() => recurrence = 'none')),
+              _Choice(label: 'Diária', selected: recurrence == 'daily', onTap: () => setState(() => recurrence = 'daily')),
+              _Choice(label: 'Periódica', selected: recurrence == 'periodic', onTap: () => setState(() => recurrence = 'periodic')),
+            ]),
+            if (recurrence == 'periodic') ...[
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                for (final days in _repeatPresets)
+                  _Choice(label: '${days}d', selected: validDays == days, onTap: () => applyInterval(days)),
+              ]),
+              const SizedBox(height: 10),
+              TextField(
+                controller: intervalController,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(
+                  labelText: 'Intervalo (dias)',
+                  helperText: 'De 2 a 3650 dias (prazo calculado automaticamente)',
+                  errorText: intervalError,
+                ),
+                onChanged: (value) {
+                  final parsed = int.tryParse(value);
+                  setState(() {
+                    if (parsed == null || parsed < 2 || parsed > 3650) {
+                      intervalError = 'Informe um número entre 2 e 3650 dias';
+                    } else {
+                      intervalError = null;
+                      repeatDays = parsed;
+                      final offset = repeatStart.difference(today).inDays;
+                      if (offset < 0 || offset >= repeatDays) {
+                        repeatStart = today;
+                      }
+                    }
+                  });
+                },
+              ),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(child: Text('Quando começa (próximos $validDays dias)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text2))),
+                if (validDays > 60)
+                  TextButton.icon(
+                    onPressed: () async {
+                      final maxDate = DateTime(today.year, today.month, today.day + validDays - 1);
+                      final initial = (!repeatStart.isBefore(today) && !repeatStart.isAfter(maxDate)) ? repeatStart : today;
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: initial,
+                        firstDate: today,
+                        lastDate: maxDate,
+                      );
+                      if (picked != null) setState(() => repeatStart = DateUtils.dateOnly(picked));
+                    },
+                    icon: const Icon(Icons.calendar_today_outlined, size: 15),
+                    label: const Text('Escolher data'),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 44,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: chipCount,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) {
+                    final d = DateTime(today.year, today.month, today.day + i);
+                    return _Choice(
+                      label: _startDayLabel(d, i),
+                      selected: DateUtils.isSameDay(repeatStart, d),
+                      onTap: () => setState(() => repeatStart = d),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Começa em ${_dayMonth(repeatStart)} · Próximas: $preview',
+                style: TextStyle(fontSize: 12, color: c.muted),
+              ),
+            ],
+            const SizedBox(height: 18),
             if (task == null)
               Row(children: [
-                Expanded(child: OutlinedButton(onPressed: () => save(context, 'SHELF'), child: const Text('Na estante'))),
+                Expanded(child: OutlinedButton(onPressed: () => save(context, 'SHELF', setState), child: const Text('Na estante'))),
                 const SizedBox(width: 8),
-                Expanded(child: FilledButton(onPressed: () => save(context, 'CART'), child: const Text('No carrinho'))),
+                Expanded(child: FilledButton(onPressed: () => save(context, 'CART', setState), child: const Text('No carrinho'))),
               ])
             else
               Row(children: [
@@ -826,7 +990,7 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
                   ),
                 ),
                 const SizedBox(width: 8),
-                Expanded(child: FilledButton(onPressed: () => save(context, null), child: const Text('Salvar'))),
+                Expanded(child: FilledButton(onPressed: () => save(context, null, setState), child: const Text('Salvar'))),
               ]),
           ]),
         ),
