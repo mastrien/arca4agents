@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/decisions.dart';
 import 'package:mobile/home_widget.dart';
@@ -383,17 +384,49 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(tester.widget<AndroidView>(find.byType(AndroidView)).key, const ValueKey('graph LR; X-->Y|true|false'));
+    expect(tester.takeException(), isNull);
+  });
 
-    // Abre visualização em tela cheia e aciona botão Girar tela.
-    await tester.ensureVisible(find.byTooltip('Ampliar'));
+  testWidgets('Mermaid inline/tela cheia: creationParams, gestos e orientação restaurada', (tester) async {
+    final orientationCalls = <List<dynamic>>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemChrome.setPreferredOrientations') {
+        orientationCalls.add(List<dynamic>.from(call.arguments as List));
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    final store = _FakeDecisionsStore({
+      1: _detailJson(id: 1, title: 'Largo', attachments: [
+        {'id': 1, 'kind': 'MERMAID', 'label': 'D', 'content_text': 'graph LR; X-->Y'},
+      ]),
+    });
+    await tester.pumpWidget(MaterialApp(
+      theme: arcaTheme(Brightness.light),
+      home: DecisionDetailScreen(store: store, decisionId: 1),
+    ));
     await tester.pumpAndSettle();
+
+    final inline = tester.widget<AndroidView>(find.byType(AndroidView));
+    expect((inline.creationParams as Map)['fullscreen'], isFalse);
+    expect(inline.gestureRecognizers!.map((f) => f.type.toString()).join(), contains('HorizontalDragGestureRecognizer'));
+    expect(inline.gestureRecognizers!.length, 1);
+
     await tester.tap(find.byTooltip('Ampliar'));
     await tester.pumpAndSettle();
-    expect(tester.widget<AndroidView>(find.byType(AndroidView)).key, const ValueKey('graph LR; X-->Y|true|true'));
-    expect(find.byTooltip('Girar tela'), findsOneWidget);
+    final full = tester.widget<AndroidView>(find.byType(AndroidView));
+    expect(full.key, const ValueKey('graph LR; X-->Y|false|true'));
+    expect((full.creationParams as Map)['fullscreen'], isTrue);
+    expect(full.gestureRecognizers!.map((f) => f.type.toString()).join(), contains('EagerGestureRecognizer'));
+
     await tester.tap(find.byTooltip('Girar tela'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Voltar orientação'), findsOneWidget);
+    expect(orientationCalls.last, ['DeviceOrientation.landscapeLeft', 'DeviceOrientation.landscapeRight']);
+
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+    expect(orientationCalls.last, isEmpty);
     expect(tester.takeException(), isNull);
   });
 }

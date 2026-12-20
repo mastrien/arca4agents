@@ -32,7 +32,7 @@ class _MermaidDiagramState extends State<MermaidDiagram> {
     ));
   }
 
-  Widget _buildDiagramSurface(BuildContext context, {required double height, bool fullscreen = false}) {
+  Widget _buildDiagramSurface(BuildContext context, {required double height}) {
     final c = context.arca;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
@@ -42,17 +42,13 @@ class _MermaidDiagramState extends State<MermaidDiagram> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: AndroidView(
-            key: ValueKey('${widget.code}|$isDark|$fullscreen'),
+            key: ValueKey('${widget.code}|$isDark|false'),
             viewType: 'com.mastrien.arca4agents/mermaid_view',
-            creationParams: {'code': widget.code, 'isDark': isDark, 'fullscreen': fullscreen},
+            creationParams: {'code': widget.code, 'isDark': isDark, 'fullscreen': false},
             creationParamsCodec: const StandardMessageCodec(),
-            gestureRecognizers: fullscreen
-                ? const <Factory<OneSequenceGestureRecognizer>>{
-                    Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
-                  }
-                : const <Factory<OneSequenceGestureRecognizer>>{
-                    Factory<HorizontalDragGestureRecognizer>(HorizontalDragGestureRecognizer.new),
-                  },
+            gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{
+              Factory<HorizontalDragGestureRecognizer>(HorizontalDragGestureRecognizer.new),
+            },
           ),
         ),
       );

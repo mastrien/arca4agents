@@ -77,13 +77,15 @@ class MermaidPlatformView(
         val errFg = if (isDark) "#F0B27A" else "#8A4209"
         val bodyPadding = if (fullscreen) "16px" else "8px"
         val diagramAlign = if (fullscreen) "center" else "left"
-        val svgRule = if (fullscreen) "display: block; margin: 0 auto;" else "max-width: none; height: auto;"
+        val svgRule = if (fullscreen) "display: block; margin: 0 auto; max-width: none;" else "max-width: none;"
+        // Em tela cheia o viewport largo + overview mode enquadra o diagrama; inline usa a largura do aparelho.
+        val viewportMeta = if (fullscreen) "" else "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />"
         return """
             <!doctype html>
             <html>
               <head>
                 <meta charset="utf-8" />
-                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                $viewportMeta
                 <style>
                   html, body {
                     margin: 0;
@@ -126,6 +128,14 @@ class MermaidPlatformView(
                       mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: '$theme' });
                       const res = await mermaid.render('arca-mermaid-svg', source);
                       target.innerHTML = res.svg;
+                      // O Mermaid emite width="100%" e style="max-width" inline; força o tamanho natural pelo viewBox.
+                      const svg = target.querySelector('svg');
+                      const vb = svg && svg.viewBox && svg.viewBox.baseVal;
+                      if (vb && vb.width > 0 && vb.height > 0) {
+                        svg.setAttribute('width', String(vb.width));
+                        svg.setAttribute('height', String(vb.height));
+                        svg.style.maxWidth = 'none';
+                      }
                     } catch (err) {
                       target.innerHTML = '';
                       const box = document.createElement('div');
