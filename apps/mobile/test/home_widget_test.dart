@@ -287,18 +287,27 @@ void main() {
     expect(find.text('Arca — Carrinho'), findsOneWidget);
     expect(find.text('Arca — Agentes e resumo'), findsOneWidget);
 
-    // Fallback quando launcher não suporta pin.
+    // Fallback quando launcher não suporta pin: fecha o sheet para não cobrir o SnackBar.
     await tester.tap(find.text('Adicionar à tela inicial').first);
     await tester.pumpAndSettle();
     expect(pinnedKinds, ['cart']);
+    expect(find.text('Arca — Carrinho'), findsNothing);
     expect(find.textContaining('Adicione manualmente'), findsOneWidget);
+    expect(find.textContaining('Adicione manualmente').hitTestable(), findsOneWidget);
 
-    // Sucesso fecha o bottom sheet.
+    // Reabre e verifica sucesso fechando o bottom sheet sem SnackBar de fallback.
+    await tester.ensureVisible(find.text('Widgets da tela inicial'));
+    await tester.tap(find.text('Widgets da tela inicial'));
+    await tester.pumpAndSettle();
+    ScaffoldMessenger.of(tester.element(find.byType(MoreScreen))).hideCurrentSnackBar();
+    await tester.pumpAndSettle();
+
     allowPin = true;
     await tester.tap(find.text('Adicionar à tela inicial').last);
     await tester.pumpAndSettle();
     expect(pinnedKinds, ['cart', 'agents']);
     expect(find.text('Arca — Agentes e resumo'), findsNothing);
+    expect(find.textContaining('Adicione manualmente'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

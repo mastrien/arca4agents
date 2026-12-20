@@ -1446,9 +1446,8 @@ Future<void> openWidgetsSheet(BuildContext context, ArcaStore store) {
   Future<void> pin(BuildContext sheetContext, String kind) async {
     final messenger = ScaffoldMessenger.of(context);
     final ok = await store.widgetBridge.requestPinWidget(kind);
-    if (ok && sheetContext.mounted) {
+    if (sheetContext.mounted) {
       Navigator.pop(sheetContext);
-      return;
     }
     if (!ok) {
       messenger
