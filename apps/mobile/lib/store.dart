@@ -3,12 +3,17 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'home_widget.dart';
 import 'models.dart';
 import 'src/rust/api/arca.dart' as arca;
 import 'theme.dart';
 
 /// Estado do app: board atual, filtros e sincronização. Toda escrita passa pelo núcleo em Rust.
 class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
+  final HomeWidgetBridge widgetBridge;
+
+  ArcaStore({HomeWidgetBridge? widgetBridge}) : widgetBridge = widgetBridge ?? HomeWidgetBridge();
+
   Board? board;
   DatesOverview? dates;
   String? project;
@@ -93,10 +98,20 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
       board = Board.fromJson(jsonDecode(results[0]));
       dates = DatesOverview.fromJson(jsonDecode(results[1]));
       error = null;
+      unawaited(_syncHomeWidgets());
     } catch (e) {
       error = '$e';
     }
     notifyListeners();
+  }
+
+  Future<void> _syncHomeWidgets() async {
+    try {
+      final snapshotBoard = (project == null && authors == 'all') ? board! : await boardAll();
+      await widgetBridge.syncFromBoard(snapshotBoard);
+    } catch (_) {
+      // Widget nunca pode interromper o fluxo principal do app.
+    }
   }
 
   /// Executa uma ação, mostra o erro (se houver) e relê o board.

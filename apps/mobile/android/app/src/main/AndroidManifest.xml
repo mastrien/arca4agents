@@ -49,6 +49,28 @@
                 <action android:name="${applicationId}.ACTION_INSTALL_COMPLETE" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".ArcaCartWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_cart_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_arca_cart_info" />
+        </receiver>
+        <receiver
+            android:name=".ArcaAgentsWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_agents_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_arca_agents_info" />
+        </receiver>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
