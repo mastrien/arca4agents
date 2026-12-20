@@ -12,12 +12,17 @@ const int maxWidgetSessions = 3;
 String _hhmm(DateTime dt) =>
     '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
 
-String _buildAttentionText(List<SessionView> waiting, int pendingSuggestions) {
+String _buildAttentionText(List<SessionView> waiting, int pendingSuggestions, int pendingDecisions) {
   final parts = <String>[];
   if (waiting.length == 1) {
     parts.add('${waiting.first.agent} esperando você');
   } else if (waiting.length > 1) {
     parts.add('${waiting.length} agentes esperando você');
+  }
+  if (pendingDecisions == 1) {
+    parts.add('1 decisão pendente');
+  } else if (pendingDecisions > 1) {
+    parts.add('$pendingDecisions decisões pendentes');
   }
   if (pendingSuggestions == 1) {
     parts.add('1 sugestão pendente');
@@ -32,6 +37,7 @@ Map<String, dynamic> buildWidgetSnapshot(Board board, {DateTime? now}) {
   final recentSessions = board.sessions.where((s) => s.isRecent).toList();
   final waiting = recentSessions.where((s) => s.activity == 'waiting').toList();
   final pendingSuggestions = board.suggestions.length;
+  final pendingDecisions = board.pendingDecisions.length;
 
   final cartTasks = board.cart.take(maxWidgetCartTasks).map((t) => {
         'id': t.id,
@@ -59,9 +65,10 @@ Map<String, dynamic> buildWidgetSnapshot(Board board, {DateTime? now}) {
     'doneCount': board.done.length,
     'upcomingSoonCount': board.upcomingSoon.length,
     'pendingSuggestionsCount': pendingSuggestions,
+    'pendingDecisionsCount': pendingDecisions,
     'waitingAgentsCount': waiting.length,
     'recentSessionsCount': recentSessions.length,
-    'attentionText': _buildAttentionText(waiting, pendingSuggestions),
+    'attentionText': _buildAttentionText(waiting, pendingSuggestions, pendingDecisions),
     'cartTasks': cartTasks,
     'sessions': sessions,
   };

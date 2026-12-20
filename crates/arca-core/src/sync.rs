@@ -18,6 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock;
 use crate::dates;
+use crate::decisions::{
+  self, AttachmentKind, DecisionKind, DecisionOption, DecisionState, MAX_CONTEXT, MAX_NOTES, MAX_TITLE,
+};
 use crate::persistence::Database;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -123,6 +126,41 @@ pub struct TrackedDateRow {
   pub sync_clock: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecisionRow {
+  pub uuid: String,
+  pub title: String,
+  pub context: Option<String>,
+  pub kind: String,
+  pub allow_multiple: bool,
+  pub options_json: String,
+  pub state: String,
+  pub selected_options_json: Option<String>,
+  pub approved: Option<bool>,
+  pub notes: Option<String>,
+  pub project_uuid: Option<String>,
+  pub task_uuid: Option<String>,
+  pub created_by: String,
+  pub created_at: Option<String>,
+  pub updated_at: Option<String>,
+  pub decided_at: Option<String>,
+  pub sync_clock: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecisionAttachmentRow {
+  pub uuid: String,
+  pub decision_uuid: String,
+  pub kind: String,
+  pub label: Option<String>,
+  pub mime_type: Option<String>,
+  pub content_text: Option<String>,
+  pub content_base64: Option<String>,
+  pub sort_order: i64,
+  pub created_at: Option<String>,
+  pub sync_clock: String,
+}
+
 /// Sessões de agentes viajam só do PC para o celular, para leitura.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionRow {
@@ -159,6 +197,10 @@ pub struct ChangeSet {
   pub birthdays: Vec<BirthdayRow>,
   #[serde(default)]
   pub tracked_dates: Vec<TrackedDateRow>,
+  #[serde(default)]
+  pub decisions: Vec<DecisionRow>,
+  #[serde(default)]
+  pub decision_attachments: Vec<DecisionAttachmentRow>,
 }
 
 impl ChangeSet {
@@ -166,6 +208,7 @@ impl ChangeSet {
     self.projects.is_empty() && self.tasks.is_empty() && self.history.is_empty()
       && self.suggestions.is_empty() && self.tombstones.is_empty() && self.sessions.is_empty()
       && self.usage.is_empty() && self.birthdays.is_empty() && self.tracked_dates.is_empty()
+      && self.decisions.is_empty() && self.decision_attachments.is_empty()
   }
 }
 
@@ -277,6 +320,63 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
   }
 
   let mut stmt = conn.prepare(
+    "SELECT d.uuid, d.title, d.context, d.kind, d.allow_multiple, d.options_json, d.state,
+        d.selected_options_json, d.approved, d.notes, p.uuid, t.uuid, d.created_by,
+        d.created_at, d.updated_at, d.decided_at, d.sync_clock
+      FROM decisions d
+        LEFT JOIN projects p ON p.project_id = d.project_id
+        LEFT JOIN tasks t ON t.task_id = d.task_id
+      WHERE d.sync_clock > ?1 ORDER BY d.sync_clock",
+  )?;
+  for row in stmt.query_map(params![since], |r| Ok(DecisionRow {
+    uuid: r.get(0)?,
+    title: r.get(1)?,
+    context: r.get(2)?,
+    kind: r.get(3)?,
+    allow_multiple: r.get::<_, i64>(4)? != 0,
+    options_json: r.get(5)?,
+    state: r.get(6)?,
+    selected_options_json: r.get(7)?,
+    approved: r.get::<_, Option<i64>>(8)?.map(|v| v != 0),
+    notes: r.get(9)?,
+    project_uuid: r.get(10)?,
+    task_uuid: r.get(11)?,
+    created_by: r.get(12)?,
+    created_at: r.get(13)?,
+    updated_at: r.get(14)?,
+    decided_at: r.get(15)?,
+    sync_clock: r.get(16)?,
+  }))? {
+    let row = row?;
+    if keep(&row.sync_clock) { set.decisions.push(row); }
+  }
+
+  let mut stmt = conn.prepare(
+    "SELECT a.uuid, d.uuid, a.kind, a.label, a.mime_type, a.content_text, a.content_blob,
+        a.sort_order, a.created_at, a.sync_clock
+      FROM decision_attachments a JOIN decisions d ON d.decision_id = a.decision_id
+      WHERE a.sync_clock > ?1 ORDER BY a.sync_clock",
+  )?;
+  for row in stmt.query_map(params![since], |r| {
+    let blob: Option<Vec<u8>> = r.get(6)?;
+    Ok(DecisionAttachmentRow {
+      uuid: r.get(0)?,
+      decision_uuid: r.get(1)?,
+      kind: r.get(2)?,
+      label: r.get(3)?,
+      mime_type: r.get(4)?,
+      content_text: r.get(5)?,
+      content_base64: blob.as_deref().map(decisions::encode_base64),
+      sort_order: r.get(7)?,
+      created_at: r.get(8)?,
+      sync_clock: r.get(9)?,
+    })
+  })? {
+    let row = row?;
+    if keep(&row.sync_clock) { set.decision_attachments.push(row); }
+  }
+
+  let mut stmt = conn.prepare(
     "SELECT entity, uuid, sync_clock FROM sync_tombstones WHERE sync_clock > ?1 ORDER BY sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(Tombstone { entity: r.get(0)?, uuid: r.get(1)?, sync_clock: r.get(2)? }))? {
@@ -310,6 +410,8 @@ fn local_clock(conn: &Connection, table: &str, uuid: &str) -> Result<Option<(i64
     "suggestions" => "suggestion_id",
     "birthdays" => "birthday_id",
     "tracked_dates" => "date_id",
+    "decisions" => "decision_id",
+    "decision_attachments" => "attachment_id",
     other => anyhow::bail!("tabela desconhecida: {other}"),
   };
   Ok(conn.query_row(
@@ -557,6 +659,123 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
     count(applied);
   }
 
+  for row in &set.decisions {
+    let title = row.title.trim();
+    let kind_ok = DecisionKind::parse_str(&row.kind).ok();
+    let state_ok = DecisionState::parse_str(&row.state).ok();
+    let options_ok = serde_json::from_str::<Vec<DecisionOption>>(&row.options_json).is_ok();
+    let selected_ok = row.selected_options_json.as_deref()
+      .is_none_or(|s| serde_json::from_str::<Vec<String>>(s).is_ok());
+    let context_ok = row.context.as_deref().is_none_or(|c| c.chars().count() <= MAX_CONTEXT);
+    let notes_ok = row.notes.as_deref().is_none_or(|n| n.chars().count() <= MAX_NOTES);
+    let (Some(kind), Some(state)) = (kind_ok, state_ok) else {
+      count(false);
+      continue;
+    };
+    if title.is_empty() || title.chars().count() > MAX_TITLE || !options_ok || !selected_ok || !context_ok || !notes_ok {
+      count(false);
+      continue;
+    }
+    let project_id = local_id(&tx, "projects", "project_id", row.project_uuid.as_deref())?;
+    let task_id = local_id(&tx, "tasks", "task_id", row.task_uuid.as_deref())?;
+    let allow_multiple = i64::from(row.allow_multiple && kind == DecisionKind::Alternatives);
+    let approved = row.approved.map(i64::from);
+    let applied = match local_clock(&tx, "decisions", &row.uuid)? {
+      Some((_, clock)) if clock >= row.sync_clock => false,
+      Some((id, _)) => {
+        tx.execute(
+          "UPDATE decisions SET title = ?1, context = ?2, kind = ?3, allow_multiple = ?4, options_json = ?5,
+              state = ?6, selected_options_json = ?7, approved = ?8, notes = ?9, project_id = ?10, task_id = ?11,
+              created_by = ?12, updated_at = COALESCE(?13, updated_at), decided_at = ?14, sync_clock = ?15
+            WHERE decision_id = ?16",
+          params![title, row.context, kind.as_str(), allow_multiple, row.options_json, state.as_str(),
+            row.selected_options_json, approved, row.notes, project_id, task_id, row.created_by,
+            row.updated_at, row.decided_at, row.sync_clock, id],
+        )?;
+        true
+      }
+      None if deleted_after(&tx, "decision", &row.uuid, &row.sync_clock)? => false,
+      None => {
+        tx.execute(
+          "INSERT INTO decisions (title, context, kind, allow_multiple, options_json, state, selected_options_json,
+              approved, notes, project_id, task_id, created_by, created_at, updated_at, decided_at, uuid, sync_clock)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+              COALESCE(?13, DATETIME('now', 'localtime')), COALESCE(?14, DATETIME('now', 'localtime')),
+              ?15, ?16, ?17)",
+          params![title, row.context, kind.as_str(), allow_multiple, row.options_json, state.as_str(),
+            row.selected_options_json, approved, row.notes, project_id, task_id, row.created_by,
+            row.created_at, row.updated_at, row.decided_at, row.uuid, row.sync_clock],
+        )?;
+        true
+      }
+    };
+    count(applied);
+  }
+
+  for row in &set.decision_attachments {
+    let Some(decision_id) = local_id(&tx, "decisions", "decision_id", Some(&row.decision_uuid))? else {
+      count(false);
+      continue;
+    };
+    let Ok(kind) = AttachmentKind::parse_str(&row.kind) else {
+      count(false);
+      continue;
+    };
+    let (mime_type, content_text, content_blob): (Option<String>, Option<String>, Option<Vec<u8>>) = match kind {
+      AttachmentKind::Mermaid => {
+        let Some(raw) = row.content_text.as_deref() else {
+          count(false);
+          continue;
+        };
+        let Ok(text) = decisions::validate_mermaid_text(raw) else {
+          count(false);
+          continue;
+        };
+        (Some("text/vnd.mermaid".to_string()), Some(text), None)
+      }
+      AttachmentKind::Image => {
+        let Some(b64) = row.content_base64.as_deref() else {
+          count(false);
+          continue;
+        };
+        let Ok(bytes) = decisions::decode_base64(b64) else {
+          count(false);
+          continue;
+        };
+        let Ok(mime) = decisions::validate_image_bytes(&bytes) else {
+          count(false);
+          continue;
+        };
+        (Some(mime.to_string()), None, Some(bytes))
+      }
+    };
+    let applied = match local_clock(&tx, "decision_attachments", &row.uuid)? {
+      Some((_, clock)) if clock >= row.sync_clock => false,
+      Some((id, _)) => {
+        tx.execute(
+          "UPDATE decision_attachments SET decision_id = ?1, kind = ?2, label = ?3, mime_type = ?4,
+              content_text = ?5, content_blob = ?6, sort_order = ?7, sync_clock = ?8
+            WHERE attachment_id = ?9",
+          params![decision_id, kind.as_str(), row.label, mime_type, content_text, content_blob,
+            row.sort_order, row.sync_clock, id],
+        )?;
+        true
+      }
+      None if deleted_after(&tx, "decision_attachment", &row.uuid, &row.sync_clock)? => false,
+      None => {
+        tx.execute(
+          "INSERT INTO decision_attachments (decision_id, kind, label, mime_type, content_text, content_blob,
+              sort_order, created_at, uuid, sync_clock)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, DATETIME('now', 'localtime')), ?9, ?10)",
+          params![decision_id, kind.as_str(), row.label, mime_type, content_text, content_blob,
+            row.sort_order, row.created_at, row.uuid, row.sync_clock],
+        )?;
+        true
+      }
+    };
+    count(applied);
+  }
+
   for tombstone in &set.tombstones {
     let table = match tombstone.entity.as_str() {
       "project" => "projects",
@@ -565,6 +784,8 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       "suggestion" => "suggestions",
       "birthday" => "birthdays",
       "tracked_date" => "tracked_dates",
+      "decision" => "decisions",
+      "decision_attachment" => "decision_attachments",
       _ => continue,
     };
     // Uma edição local depois da exclusão remota vence: a linha fica (e volta para o outro lado).
@@ -576,6 +797,8 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
           "task_history" => "task_history_id",
           "birthdays" => "birthday_id",
           "tracked_dates" => "date_id",
+          "decisions" => "decision_id",
+          "decision_attachments" => "attachment_id",
           _ => "suggestion_id",
         };
         tx.execute(&format!("DELETE FROM {table} WHERE {pk} = ?1"), params![id])?;
@@ -1261,5 +1484,102 @@ mod tests {
     let on_third_task = third.get_tasks(Default::default()).unwrap().into_iter().find(|t| t.uuid == legacy_daily_uuid).unwrap();
     assert!(on_third_task.daily);
     assert_eq!(on_third_task.repeat_every_days, None);
+  }
+
+  #[test]
+  fn decisions_sync_bidirectional_with_attachments_and_tombstones() {
+    use crate::decisions::{
+      AttachmentKind, DecisionKind, DecisionOption, DecisionResolution, DecisionState, NewAttachment, NewDecision,
+    };
+    let png: &[u8] = &[
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+      0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00,
+      0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+      0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let pc = Database::open_in_memory().unwrap();
+    let phone = Database::open_in_memory().unwrap();
+    let mut cursors = Cursors::default();
+
+    let pid = pc.add_project("arca", Policy::Own).unwrap();
+    let tid = pc.add_task(NewTask { title: "task", project_id: Some(pid), created_by: USER, ..Default::default() }).unwrap();
+    let did = pc.create_decision(&NewDecision {
+      title: "Banco de dados",
+      context: Some("Qual usar?"),
+      kind: DecisionKind::Alternatives,
+      allow_multiple: false,
+      options: vec![
+        DecisionOption { id: "sqlite".into(), label: "SQLite".into(), description: None, recommended: true },
+        DecisionOption { id: "pg".into(), label: "Postgres".into(), description: None, recommended: false },
+      ],
+      project_id: Some(pid),
+      task_id: Some(tid),
+      created_by: "agent:claude",
+      attachments: vec![
+        NewAttachment { kind: AttachmentKind::Mermaid, label: Some("Arquitetura".into()), mime_type: None, content_text: Some("graph TD; A-->B".into()), content_blob: None },
+        NewAttachment { kind: AttachmentKind::Image, label: Some("Tela".into()), mime_type: None, content_text: None, content_blob: Some(png.to_vec()) },
+      ],
+    }).unwrap();
+
+    // PC -> phone
+    let (_, on_phone) = sync(&phone, &pc, &mut cursors);
+    assert!(on_phone.applied >= 5); // project, task, decision, 2 attachments
+    let phone_d = phone.list_decisions(None, None).unwrap();
+    assert_eq!(phone_d.len(), 1);
+    assert_eq!(phone_d[0].title, "Banco de dados");
+    assert_eq!(phone_d[0].attachment_count, 2);
+    let phone_atts = phone.get_decision_attachments(phone_d[0].id).unwrap();
+    assert_eq!(phone_atts[0].content_text.as_deref(), Some("graph TD; A-->B"));
+    assert_eq!(phone_atts[1].content_blob.as_deref(), Some(png));
+
+    // Phone resolves -> PC receives answer
+    phone.resolve_decision(phone_d[0].id, &DecisionResolution {
+      selected_options: vec!["sqlite".into()],
+      approved: None,
+      notes: Some("Simples e local".into()),
+    }).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    let pc_d = pc.get_decision(did).unwrap();
+    assert_eq!(pc_d.state, DecisionState::Decided);
+    assert_eq!(pc_d.selected_options, vec!["sqlite"]);
+    assert_eq!(pc_d.notes.as_deref(), Some("Simples e local"));
+
+    // PC reopens -> phone sees PENDING
+    pc.reopen_decision(did).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    let phone_reopened = phone.get_decision(phone_d[0].id).unwrap();
+    assert_eq!(phone_reopened.state, DecisionState::Pending);
+    assert!(phone_reopened.notes.is_none());
+
+    // Invalid attachment skipped cleanly
+    let bad_set = ChangeSet {
+      device: "bad".into(),
+      cursor: "9999999999999:0001:bad".into(),
+      decision_attachments: vec![DecisionAttachmentRow {
+        uuid: "bad-att".into(),
+        decision_uuid: pc_d.uuid.clone(),
+        kind: "IMAGE".into(),
+        label: None,
+        mime_type: Some("image/svg+xml".into()),
+        content_text: None,
+        content_base64: Some(decisions::encode_base64(b"<svg/>")),
+        sort_order: 9,
+        created_at: None,
+        sync_clock: "9999999999999:0001:bad".into(),
+      }],
+      ..Default::default()
+    };
+    let rep = apply(&pc, &bad_set, false).unwrap();
+    assert_eq!(rep.skipped, 1);
+
+    // Delete propagates via tombstone
+    pc.delete_decision(did).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    assert!(phone.list_decisions(None, None).unwrap().is_empty());
+
+    // Legacy ChangeSet JSON without decisions keys deserializes cleanly
+    let legacy: ChangeSet = serde_json::from_str(r#"{"device":"x","cursor":"","projects":[],"tasks":[],"history":[],"suggestions":[],"tombstones":[],"sessions":[]}"#).unwrap();
+    assert!(legacy.is_empty());
   }
 }

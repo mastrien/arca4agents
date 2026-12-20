@@ -144,6 +144,73 @@ export interface TrackedDateChanges {
   note?: string;
 }
 
+export type DecisionKind = "ALTERNATIVES" | "APPROVAL";
+export type DecisionState = "PENDING" | "DECIDED" | "CANCELLED";
+
+export interface DecisionOption {
+  id: string;
+  label: string;
+  description?: string | null;
+  recommended: boolean;
+}
+
+export interface DecisionSummaryView {
+  id: number;
+  title: string;
+  kind: DecisionKind;
+  allow_multiple: boolean;
+  state: DecisionState;
+  project: string | null;
+  task_id: number | null;
+  task_title: string | null;
+  agent: string | null;
+  created_by: string;
+  created_label: string;
+  decided_label: string | null;
+  attachment_count: number;
+  has_mermaid: boolean;
+  has_image: boolean;
+  approved: boolean | null;
+  selected_count: number;
+  has_notes: boolean;
+}
+
+export interface DecisionAttachmentView {
+  id: number;
+  kind: "MERMAID" | "IMAGE";
+  label: string | null;
+  mime_type: string | null;
+  content_text: string | null;
+  data_base64: string | null;
+}
+
+export interface DecisionView {
+  id: number;
+  title: string;
+  context: string | null;
+  kind: DecisionKind;
+  allow_multiple: boolean;
+  options: DecisionOption[];
+  state: DecisionState;
+  selected_options: string[];
+  approved: boolean | null;
+  notes: string | null;
+  project: string | null;
+  task_id: number | null;
+  task_title: string | null;
+  agent: string | null;
+  created_by: string;
+  created_label: string;
+  decided_label: string | null;
+  attachments: DecisionAttachmentView[];
+}
+
+export interface DecisionResolutionInput {
+  selected_options: string[];
+  approved?: boolean | null;
+  notes?: string | null;
+}
+
 export interface Board {
   today: string;
   shelf: TaskView[];
@@ -151,6 +218,7 @@ export interface Board {
   done: TaskView[];
   sessions: SessionView[];
   suggestions: SuggestionView[];
+  pending_decisions: DecisionSummaryView[];
   projects: ProjectView[];
   upcoming_soon: UpcomingItemView[];
   window_minutes: number;
@@ -250,6 +318,12 @@ export const api = {
   deleteTask: (id: number) => invoke<void>("delete_task", { id }),
   approve: (id: number) => invoke<void>("approve_suggestion", { id }),
   reject: (id: number) => invoke<void>("reject_suggestion", { id }),
+  decisions: (project?: string, includeAll = false) =>
+    invoke<DecisionSummaryView[]>("decisions", { project: project ?? null, includeAll }),
+  decision: (id: number) => invoke<DecisionView>("decision", { id }),
+  resolveDecision: (id: number, input: DecisionResolutionInput) => invoke<DecisionView>("resolve_decision", { id, input }),
+  reopenDecision: (id: number) => invoke<DecisionView>("reopen_decision", { id }),
+  deleteDecision: (id: number) => invoke<void>("delete_decision", { id }),
   history: () => invoke<HistoryView[]>("history"),
   changelog: () => invoke<ChangelogView>("changelog"),
   markChangelogSeen: (version?: string) => invoke<string>("mark_changelog_seen", { version: version ?? null }),

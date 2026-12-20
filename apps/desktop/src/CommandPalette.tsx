@@ -17,7 +17,8 @@ export type PaletteIconName =
   | "notes"
   | "sun"
   | "moon"
-  | "monitor";
+  | "monitor"
+  | "decision";
 
 export interface PaletteCommand {
   id: string;
@@ -140,6 +141,14 @@ const PALETTE_ICONS: Record<PaletteIconName, React.ReactNode> = {
     <>
       <rect x="2" y="3" width="20" height="14" rx="2" />
       <path d="M8 21h8M12 17v4" />
+    </>
+  ),
+  decision: (
+    <>
+      <path d="M12 3v18" />
+      <path d="M5 7h14" />
+      <path d="M7 7l-2 5h4l-2-5z" />
+      <path d="M17 7l-2 5h4l-2-5z" />
     </>
   ),
 };

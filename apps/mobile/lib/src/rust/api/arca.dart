@@ -8,6 +8,25 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `json`, `with_db`
 
+Future<String> decisions({String? project, required bool includeAll}) => RustLib
+    .instance
+    .api
+    .crateApiArcaDecisions(project: project, includeAll: includeAll);
+
+Future<String> decision({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaDecision(id: id);
+
+Future<String> resolveDecision({
+  required PlatformInt64 id,
+  required String input,
+}) => RustLib.instance.api.crateApiArcaResolveDecision(id: id, input: input);
+
+Future<String> reopenDecision({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaReopenDecision(id: id);
+
+Future<void> deleteDecision({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaDeleteDecision(id: id);
+
 Future<String> datesOverview({PlatformInt64? maxDays}) =>
     RustLib.instance.api.crateApiArcaDatesOverview(maxDays: maxDays);
 

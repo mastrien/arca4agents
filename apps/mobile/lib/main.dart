@@ -34,7 +34,11 @@ Future<void> main() async {
 }
 
 int agentsAttentionCount(Board? board) =>
-    board == null ? 0 : board.suggestions.length + board.sessions.where((s) => s.activity == 'waiting' && s.isRecent).length;
+    board == null
+        ? 0
+        : board.suggestions.length +
+            board.pendingDecisions.length +
+            board.sessions.where((s) => s.activity == 'waiting' && s.isRecent).length;
 
 class ArcaApp extends StatelessWidget {
   final ArcaStore store;

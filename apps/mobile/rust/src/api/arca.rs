@@ -6,9 +6,30 @@ use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Context, Result};
 use arca_core::api::{
-  self, BirthdayChanges, BirthdayInput, BoardFilter, ProjectChanges, TaskChanges, TaskInput, TrackedDateChanges,
-  TrackedDateInput,
+  self, BirthdayChanges, BirthdayInput, BoardFilter, DecisionResolutionInput, ProjectChanges, TaskChanges, TaskInput,
+  TrackedDateChanges, TrackedDateInput,
 };
+
+pub fn decisions(project: Option<String>, include_all: bool) -> Result<String> {
+  with_db(|db| json(&api::decisions(db, project.as_deref(), include_all)?))
+}
+
+pub fn decision(id: i64) -> Result<String> {
+  with_db(|db| json(&api::decision(db, id)?))
+}
+
+pub fn resolve_decision(id: i64, input: String) -> Result<String> {
+  let input: DecisionResolutionInput = serde_json::from_str(&input)?;
+  with_db(|db| json(&api::resolve_decision(db, id, &input)?))
+}
+
+pub fn reopen_decision(id: i64) -> Result<String> {
+  with_db(|db| json(&api::reopen_decision(db, id)?))
+}
+
+pub fn delete_decision(id: i64) -> Result<()> {
+  with_db(|db| api::delete_decision(db, id))
+}
 
 pub fn dates_overview(max_days: Option<i64>) -> Result<String> {
   with_db(|db| json(&api::dates_overview(db, max_days)?))

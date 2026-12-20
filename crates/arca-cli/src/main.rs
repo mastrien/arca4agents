@@ -327,6 +327,49 @@ enum Commands {
         #[command(subcommand)]
         action: Option<DatesCommands>,
     },
+    /// List pending (or all) agent decision requests
+    Decisions {
+        /// Filter by project name
+        #[arg(short, long)]
+        project: Option<String>,
+
+        /// Include decided and cancelled decisions
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show, answer, or reopen a decision
+    Decision {
+        #[command(subcommand)]
+        action: DecisionCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum DecisionCommands {
+    /// Show full details of a decision
+    Show { id: i64 },
+    /// Answer (or edit the answer of) a decision
+    Decide {
+        id: i64,
+
+        /// Approve an approval decision
+        #[arg(long, conflicts_with = "reject")]
+        approve: bool,
+
+        /// Reject an approval decision
+        #[arg(long, conflicts_with = "approve")]
+        reject: bool,
+
+        /// Select option id (repeat for multiple-choice decisions)
+        #[arg(long)]
+        option: Vec<String>,
+
+        /// Free-form notes
+        #[arg(long)]
+        notes: Option<String>,
+    },
+    /// Reopen a decided decision back to pending
+    Reopen { id: i64 },
 }
 
 #[derive(Subcommand)]
@@ -663,6 +706,14 @@ fn run(action: Commands) -> anyhow::Result<()> {
                 note: note.as_deref(),
             }),
             Some(DatesCommands::Delete {id}) => arca::dates_delete(&db, id),
+        },
+        Commands::Decisions {project, all} => arca::decisions_list(&db, project.as_deref(), all),
+        Commands::Decision {action} => match action {
+            DecisionCommands::Show {id} => arca::decision_show(&db, id),
+            DecisionCommands::Decide {id, approve, reject, option, notes} => {
+                arca::decision_decide(&db, id, approve, reject, option, notes.as_deref())
+            }
+            DecisionCommands::Reopen {id} => arca::decision_reopen(&db, id),
         },
         Commands::Ping {..} => unreachable!("handled in main"),
     }

@@ -2,7 +2,7 @@ pub mod render;
 pub mod mcp;
 
 // O núcleo mora em `arca-core`; reexportado para manter os caminhos `crate::persistence` etc.
-pub use arca_core::{agents, db_path_solver, dates, paths, persistence, policy, suggestions};
+pub use arca_core::{agents, db_path_solver, dates, decisions, paths, persistence, policy, suggestions};
 
 use anyhow::{bail, Context, Result};
 use chrono::Duration;
@@ -102,12 +102,17 @@ pub fn list(db: &Database, options: ListOptions) -> Result<()> {
   Ok(())
 }
 
-/// Lembrete discreto quando há sugestões de agentes esperando o usuário.
+/// Lembrete discreto quando há sugestões ou decisões esperando o usuário.
 fn print_pending_hint(db: &Database) -> Result<()> {
   let pending = db.count_pending_suggestions()?;
   if pending > 0 {
     let text = if pending == 1 { "1 sugestão de agente pendente".to_string() } else { format!("{pending} sugestões de agentes pendentes") };
     println!("\n{}", format!("{text}: arca suggestions").yellow());
+  }
+  let pending_decisions = db.count_pending_decisions()?;
+  if pending_decisions > 0 {
+    let text = if pending_decisions == 1 { "1 decisão pendente".to_string() } else { format!("{pending_decisions} decisões pendentes") };
+    println!("\n{}", format!("{text}: arca decisions").yellow());
   }
   Ok(())
 }
@@ -568,6 +573,95 @@ pub fn approve(db: &Database, id: i64) -> Result<()> {
 pub fn reject(db: &Database, id: i64) -> Result<()> {
   let suggestion = suggestions::reject(db, id)?;
   println!("{} {} #{} {}", "Rejeitada:".red(), suggestions::describe(&suggestion), suggestion.task_id, suggestion.task_title);
+  Ok(())
+}
+
+// ---------- Decisões ----------
+
+pub fn decisions_list(db: &Database, project: Option<&str>, include_all: bool) -> Result<()> {
+  let project_id = optional_project_id(db, project)?;
+  let state = (!include_all).then_some(decisions::DecisionState::Pending);
+  let list = db.list_decisions(project_id, state)?;
+  if list.is_empty() {
+    println!("{}", if include_all { "Nenhuma decisão registrada." } else { "Nenhuma decisão pendente." }.dimmed());
+    return Ok(());
+  }
+  for d in list {
+    let state_tag = match d.state {
+      decisions::DecisionState::Pending => "PENDENTE".yellow(),
+      decisions::DecisionState::Decided => "DECIDIDA".green(),
+      decisions::DecisionState::Cancelled => "CANCELADA".dimmed(),
+    };
+    let kind_tag = match d.kind {
+      decisions::DecisionKind::Approval => "aprovação".cyan(),
+      decisions::DecisionKind::Alternatives => if d.allow_multiple { "múltipla escolha".cyan() } else { "alternativas".cyan() },
+    };
+    let mut extras = Vec::new();
+    if let Some(p) = &d.project_name { extras.push(format!("@{p}").magenta().to_string()); }
+    if let Some(tid) = d.task_id { extras.push(format!("tarefa #{tid}").dimmed().to_string()); }
+    if d.attachment_count > 0 { extras.push(format!("{} anexo(s)", d.attachment_count).blue().to_string()); }
+    let extra_str = if extras.is_empty() { String::new() } else { format!(" · {}", extras.join(" · ")) };
+    println!("{} [{}] {} ({}){}", format!("#{}", d.id).purple(), state_tag, d.title, kind_tag, extra_str);
+  }
+  Ok(())
+}
+
+pub fn decision_show(db: &Database, id: i64) -> Result<()> {
+  let d = db.get_decision(id)?;
+  let atts = db.get_decision_attachments(id)?;
+  println!("{} {}", format!("#{}", d.id).purple(), d.title.bold());
+  println!("Estado: {} · Tipo: {} · Autor: {}", d.state.as_str(), d.kind.as_str(), d.created_by);
+  if let Some(p) = &d.project_name { println!("Projeto: @{p}"); }
+  if let Some(tid) = d.task_id {
+    println!("Tarefa: #{tid}{}", d.task_title.as_deref().map(|t| format!(" — {t}")).unwrap_or_default());
+  }
+  if let Some(ctx) = &d.context {
+    println!("\n{ctx}");
+  }
+  if d.kind == decisions::DecisionKind::Alternatives && !d.options.is_empty() {
+    println!("\nAlternativas{}:", if d.allow_multiple { " (múltipla escolha)" } else { "" });
+    for o in &d.options {
+      let chosen = if d.selected_options.contains(&o.id) { "✓ ".green().to_string() } else { "  ".to_string() };
+      let rec = if o.recommended { format!(" {}", "(recomendada)".green()) } else { String::new() };
+      println!("{chosen}[{}] {}{rec}", o.id.cyan(), o.label);
+      if let Some(desc) = &o.description {
+        println!("    {}", desc.dimmed());
+      }
+    }
+  }
+  if let Some(approved) = d.approved {
+    println!("\nResposta: {}", if approved { "APROVADA".green() } else { "REJEITADA".red() });
+  }
+  if let Some(notes) = &d.notes {
+    println!("\nAnotações:\n{notes}");
+  }
+  if !atts.is_empty() {
+    println!("\nAnexos:");
+    for a in atts {
+      let label = a.label.as_deref().unwrap_or("sem rótulo");
+      match a.kind {
+        decisions::AttachmentKind::Mermaid => println!("  - [Mermaid] {label} ({} bytes)", a.content_text.as_deref().map_or(0, str::len)),
+        decisions::AttachmentKind::Image => println!("  - [Imagem {}] {label} ({} bytes)", a.mime_type.as_deref().unwrap_or("?"), a.content_blob.as_ref().map_or(0, Vec::len)),
+      }
+    }
+  }
+  Ok(())
+}
+
+pub fn decision_decide(db: &Database, id: i64, approve: bool, reject: bool, options: Vec<String>, notes: Option<&str>) -> Result<()> {
+  let approved = if approve { Some(true) } else if reject { Some(false) } else { None };
+  let d = db.resolve_decision(id, &decisions::DecisionResolution {
+    selected_options: options,
+    approved,
+    notes: notes.map(str::to_string),
+  })?;
+  println!("{} #{} {}", "Decisão registrada:".green(), d.id, d.title);
+  Ok(())
+}
+
+pub fn decision_reopen(db: &Database, id: i64) -> Result<()> {
+  let d = db.reopen_decision(id)?;
+  println!("{} #{} {}", "Decisão reaberta:".yellow(), d.id, d.title);
   Ok(())
 }
 

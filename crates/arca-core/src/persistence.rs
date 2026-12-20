@@ -530,6 +530,7 @@ impl Database {
         SELECT MAX(sync_clock) AS c FROM projects UNION ALL SELECT MAX(sync_clock) FROM tasks
         UNION ALL SELECT MAX(sync_clock) FROM task_history UNION ALL SELECT MAX(sync_clock) FROM suggestions
         UNION ALL SELECT MAX(sync_clock) FROM birthdays UNION ALL SELECT MAX(sync_clock) FROM tracked_dates
+        UNION ALL SELECT MAX(sync_clock) FROM decisions UNION ALL SELECT MAX(sync_clock) FROM decision_attachments
         UNION ALL SELECT MAX(sync_clock) FROM sync_tombstones)",
       [], |r| r.get(0),
     )?;
