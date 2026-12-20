@@ -49,6 +49,7 @@ class _MermaidDiagramState extends State<MermaidDiagram> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: AndroidView(
+            key: ValueKey('${widget.code}|$isDark'),
             viewType: 'com.mastrien.arca4agents/mermaid_view',
             creationParams: {'code': widget.code, 'isDark': isDark},
             creationParamsCodec: const StandardMessageCodec(),
@@ -133,18 +134,66 @@ class _MermaidDiagramState extends State<MermaidDiagram> {
   }
 }
 
-class DecisionImageAttachment extends StatelessWidget {
+class DecisionImageAttachment extends StatefulWidget {
   final DecisionAttachmentView attachment;
 
   const DecisionImageAttachment({super.key, required this.attachment});
 
   @override
+  State<DecisionImageAttachment> createState() => _DecisionImageAttachmentState();
+}
+
+class _DecisionImageAttachmentState extends State<DecisionImageAttachment> {
+  Uint8List? _bytes;
+  bool _invalid = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _decode();
+  }
+
+  @override
+  void didUpdateWidget(covariant DecisionImageAttachment oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.attachment.dataBase64 != widget.attachment.dataBase64) {
+      _decode();
+    }
+  }
+
+  void _decode() {
+    final raw = widget.attachment.dataBase64;
+    if (raw == null || raw.isEmpty) {
+      _bytes = null;
+      _invalid = false;
+      return;
+    }
+    try {
+      _bytes = base64Decode(raw);
+      _invalid = false;
+    } on FormatException {
+      _bytes = null;
+      _invalid = true;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.arca;
-    final raw = attachment.dataBase64;
-    if (raw == null || raw.isEmpty) return const SizedBox.shrink();
-    final bytes = base64Decode(raw);
-    final title = attachment.label ?? 'Imagem anexada';
+    final title = widget.attachment.label ?? 'Imagem anexada';
+    final bytes = _bytes;
+    if (_invalid) {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: c.attentionTint,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: c.line),
+        ),
+        child: Text('Imagem inválida: $title', style: TextStyle(fontSize: 13, color: c.attention)),
+      );
+    }
+    if (bytes == null) return const SizedBox.shrink();
 
     void openLightbox() {
       Navigator.of(context).push(MaterialPageRoute<void>(
@@ -456,9 +505,6 @@ class _DecisionDetailScreenState extends State<DecisionDetailScreen> {
   @override
   void initState() {
     super.initState();
-    _notesController.addListener(() {
-      if (mounted) setState(() {});
-    });
     _load();
   }
 
@@ -613,7 +659,6 @@ class _DecisionDetailScreenState extends State<DecisionDetailScreen> {
     final c = context.arca;
     final d = _detail;
     final showForm = d != null && (d.state == 'PENDING' || (d.state == 'DECIDED' && _editing));
-    final canSubmitAlternatives = _selected.isNotEmpty || _notesController.text.trim().isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(
@@ -854,9 +899,15 @@ class _DecisionDetailScreenState extends State<DecisionDetailScreen> {
                           ],
                         )
                       else
-                        FilledButton(
-                          onPressed: (_saving || !canSubmitAlternatives) ? null : () => _resolve(),
-                          child: const Text('Registrar decisão'),
+                        ListenableBuilder(
+                          listenable: _notesController,
+                          builder: (_, _) {
+                            final canSubmit = _selected.isNotEmpty || _notesController.text.trim().isNotEmpty;
+                            return FilledButton(
+                              onPressed: (_saving || !canSubmit) ? null : () => _resolve(),
+                              child: const Text('Registrar decisão'),
+                            );
+                          },
                         ),
                       if (_editing) ...[
                         const SizedBox(height: 8),

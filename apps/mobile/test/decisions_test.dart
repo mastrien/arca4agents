@@ -251,9 +251,10 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    // Mermaid usa AndroidView no Android (padrão no flutter_test) e exibe código ao alternar.
+    // Mermaid usa AndroidView com ValueKey(code|isDark) no Android e exibe código ao alternar.
     expect(find.text('Fluxo'), findsOneWidget);
-    expect(find.byType(AndroidView), findsOneWidget);
+    final androidView = tester.widget<AndroidView>(find.byType(AndroidView));
+    expect(androidView.key, const ValueKey('graph TD; A-->B|false'));
 
     // Alterna para visualização do código Mermaid.
     await tester.tap(find.text('Ver código'));
@@ -352,5 +353,35 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.resolvedCalls.last['approved'], isFalse);
     expect(find.text('Rejeitada'), findsOneWidget);
+  });
+
+  testWidgets('Mermaid recria AndroidView ao trocar tema e imagem base64 inválida não quebra', (tester) async {
+    final store = _FakeDecisionsStore({
+      1: _detailJson(
+        id: 1,
+        title: 'Tema e imagem',
+        attachments: [
+          {'id': 1, 'kind': 'MERMAID', 'label': 'D', 'content_text': 'graph LR; X-->Y'},
+          {'id': 2, 'kind': 'IMAGE', 'label': 'Quebrada', 'mime_type': 'image/png', 'data_base64': '%%%invalido%%%'},
+        ],
+      ),
+    });
+
+    await tester.pumpWidget(MaterialApp(
+      theme: arcaTheme(Brightness.light),
+      home: DecisionDetailScreen(store: store, decisionId: 1),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.widget<AndroidView>(find.byType(AndroidView)).key, const ValueKey('graph LR; X-->Y|false'));
+    await tester.scrollUntilVisible(find.text('Imagem inválida: Quebrada'), 200, scrollable: find.byType(Scrollable).first);
+    expect(find.text('Imagem inválida: Quebrada'), findsOneWidget);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: arcaTheme(Brightness.dark),
+      home: DecisionDetailScreen(store: store, decisionId: 1),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.widget<AndroidView>(find.byType(AndroidView)).key, const ValueKey('graph LR; X-->Y|true'));
+    expect(tester.takeException(), isNull);
   });
 }

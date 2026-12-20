@@ -224,16 +224,43 @@ fn b64_val(b: u8) -> Option<u8> {
 }
 
 pub fn decode_base64(input: &str) -> Result<Vec<u8>> {
-  let clean: Vec<u8> = input.bytes().filter(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n')).collect();
+  decode_base64_inner(input, None)
+}
+
+pub fn decode_base64_bounded(input: &str, max_decoded_bytes: usize) -> Result<Vec<u8>> {
+  decode_base64_inner(input, Some(max_decoded_bytes))
+}
+
+fn decode_base64_inner(input: &str, max_decoded_bytes: Option<usize>) -> Result<Vec<u8>> {
+  let max_encoded = max_decoded_bytes.map(|m| m.div_ceil(3).saturating_mul(4));
+  let mut clean = Vec::new();
+  for b in input.bytes() {
+    if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+      continue;
+    }
+    if let Some(limit) = max_encoded
+      && clean.len() >= limit
+    {
+      bail!("Base64 excede o limite permitido.");
+    }
+    clean.push(b);
+  }
   if clean.is_empty() {
     return Ok(Vec::new());
   }
   if !clean.len().is_multiple_of(4) {
     bail!("Base64 inválido: tamanho não é múltiplo de 4.");
   }
+  if let Some(max_bytes) = max_decoded_bytes {
+    let pad = usize::from(clean[clean.len() - 1] == b'=')
+      + usize::from(clean[clean.len() - 2] == b'=');
+    if clean.len() / 4 * 3 - pad > max_bytes {
+      bail!("Conteúdo decodificado excede o limite permitido.");
+    }
+  }
   let mut out = Vec::with_capacity(clean.len() / 4 * 3);
   let last_idx = clean.len() / 4 - 1;
-  for (i, chunk) in clean.chunks_exact(4).enumerate() {
+  for (i, chunk) in clean.as_chunks::<4>().0.iter().enumerate() {
     let v0 = b64_val(chunk[0]).ok_or_else(|| anyhow::anyhow!("Base64 inválido."))?;
     let v1 = b64_val(chunk[1]).ok_or_else(|| anyhow::anyhow!("Base64 inválido."))?;
     let pad2 = chunk[2] == b'=';
@@ -712,6 +739,9 @@ mod tests {
     assert!(decode_base64("a=aa").is_err());
     assert!(decode_base64("a==aYWJj").is_err());
     assert!(decode_base64("$$$=").is_err());
+    assert_eq!(decode_base64_bounded("YWJj", 3).unwrap(), b"abc");
+    assert!(decode_base64_bounded("YWJj", 2).is_err());
+    assert!(decode_base64_bounded("YWJjZA==", 3).is_err());
   }
 
   #[test]

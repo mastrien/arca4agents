@@ -19,7 +19,8 @@ use serde::{Deserialize, Serialize};
 use crate::clock;
 use crate::dates;
 use crate::decisions::{
-  self, AttachmentKind, DecisionKind, DecisionOption, DecisionState, MAX_CONTEXT, MAX_NOTES, MAX_TITLE,
+  self, AttachmentKind, DecisionKind, DecisionOption, DecisionState, MAX_ATTACHMENTS, MAX_CONTEXT, MAX_IMAGE_BYTES,
+  MAX_NOTES, MAX_OPTIONS, MAX_OPTION_DESC, MAX_OPTION_LABEL, MAX_TITLE,
 };
 use crate::persistence::Database;
 
@@ -663,9 +664,16 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
     let title = row.title.trim();
     let kind_ok = DecisionKind::parse_str(&row.kind).ok();
     let state_ok = DecisionState::parse_str(&row.state).ok();
-    let options_ok = serde_json::from_str::<Vec<DecisionOption>>(&row.options_json).is_ok();
+    let options_ok = serde_json::from_str::<Vec<DecisionOption>>(&row.options_json).is_ok_and(|opts| {
+      opts.len() <= MAX_OPTIONS
+        && opts.iter().all(|o| {
+          !o.label.trim().is_empty()
+            && o.label.chars().count() <= MAX_OPTION_LABEL
+            && o.description.as_deref().is_none_or(|d| d.chars().count() <= MAX_OPTION_DESC)
+        })
+    });
     let selected_ok = row.selected_options_json.as_deref()
-      .is_none_or(|s| serde_json::from_str::<Vec<String>>(s).is_ok());
+      .is_none_or(|s| serde_json::from_str::<Vec<String>>(s).is_ok_and(|sel| sel.len() <= MAX_OPTIONS));
     let context_ok = row.context.as_deref().is_none_or(|c| c.chars().count() <= MAX_CONTEXT);
     let notes_ok = row.notes.as_deref().is_none_or(|n| n.chars().count() <= MAX_NOTES);
     let (Some(kind), Some(state)) = (kind_ok, state_ok) else {
@@ -717,10 +725,15 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       count(false);
       continue;
     };
+    let label_ok = row.label.as_deref().is_none_or(|l| l.chars().count() <= MAX_OPTION_LABEL);
     let Ok(kind) = AttachmentKind::parse_str(&row.kind) else {
       count(false);
       continue;
     };
+    if !label_ok {
+      count(false);
+      continue;
+    }
     let (mime_type, content_text, content_blob): (Option<String>, Option<String>, Option<Vec<u8>>) = match kind {
       AttachmentKind::Mermaid => {
         let Some(raw) = row.content_text.as_deref() else {
@@ -738,7 +751,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
           count(false);
           continue;
         };
-        let Ok(bytes) = decisions::decode_base64(b64) else {
+        let Ok(bytes) = decisions::decode_base64_bounded(b64, MAX_IMAGE_BYTES) else {
           count(false);
           continue;
         };
@@ -763,6 +776,15 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       }
       None if deleted_after(&tx, "decision_attachment", &row.uuid, &row.sync_clock)? => false,
       None => {
+        let existing_count: i64 = tx.query_row(
+          "SELECT COUNT(*) FROM decision_attachments WHERE decision_id = ?1",
+          params![decision_id],
+          |r| r.get(0),
+        )?;
+        if existing_count >= MAX_ATTACHMENTS as i64 {
+          count(false);
+          continue;
+        }
         tx.execute(
           "INSERT INTO decision_attachments (decision_id, kind, label, mime_type, content_text, content_blob,
               sort_order, created_at, uuid, sync_clock)

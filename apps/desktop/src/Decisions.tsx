@@ -19,6 +19,26 @@ interface DecisionsProps {
 type StateFilter = "pending" | "resolved" | "all";
 
 let mermaidSeq = 0;
+let mermaidQueue: Promise<void> = Promise.resolve();
+
+function renderMermaidSerialized(id: string, code: string, isDark: boolean): Promise<string> {
+  const job = mermaidQueue.then(async () => {
+    const mod = await import("mermaid");
+    const mermaid = mod.default;
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: "strict",
+      theme: isDark ? "dark" : "default",
+    });
+    const result = await mermaid.render(id, code);
+    return result.svg;
+  });
+  mermaidQueue = job.then(
+    () => undefined,
+    () => undefined,
+  );
+  return job;
+}
 
 function useDocumentDarkTheme(): boolean {
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark");
@@ -54,24 +74,16 @@ function MermaidDiagram({
     let cancelled = false;
     setRenderError(null);
     const id = `arca-mermaid-${++mermaidSeq}`;
-    (async () => {
-      try {
-        const mod = await import("mermaid");
-        const mermaid = mod.default;
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: "strict",
-          theme: isDark ? "dark" : "default",
-        });
-        const result = await mermaid.render(id, code);
-        if (!cancelled) setSvg(result.svg);
-      } catch (err) {
+    renderMermaidSerialized(id, code, isDark)
+      .then((rendered) => {
+        if (!cancelled) setSvg(rendered);
+      })
+      .catch((err) => {
         if (!cancelled) {
           setSvg(null);
           setRenderError(errorText(err));
         }
-      }
-    })();
+      });
     return () => {
       cancelled = true;
     };
@@ -169,19 +181,32 @@ export default function Decisions({ projects, initialDecisionId, onBack, onBoard
   const [lightbox, setLightbox] = useState<{ kind: "svg"; svg: string; title: string } | { kind: "img"; src: string; title: string } | null>(null);
 
   const initialAppliedRef = useRef(false);
+  const listSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightbox(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightbox]);
 
   const loadList = useCallback(async () => {
+    const seq = ++listSeqRef.current;
     try {
       const includeAll = filter !== "pending";
       const rows = await api.decisions(projectFilter || undefined, includeAll);
+      if (listSeqRef.current !== seq) return rows;
       setSummaries(rows);
       setError(null);
       return rows;
     } catch (e) {
-      setError(errorText(e));
+      if (listSeqRef.current === seq) setError(errorText(e));
       return [];
     } finally {
-      setLoadingList(false);
+      if (listSeqRef.current === seq) setLoadingList(false);
     }
   }, [filter, projectFilter]);
 
@@ -203,26 +228,34 @@ export default function Decisions({ projects, initialDecisionId, onBack, onBoard
   }, [summaries, filter]);
 
   useEffect(() => {
-    if (selectedId == null && filtered.length > 0) {
+    if (loadingList) return;
+    if (filtered.length === 0) {
+      if (selectedId != null) setSelectedId(null);
+      return;
+    }
+    if (selectedId == null || !filtered.some((d) => d.id === selectedId)) {
       setSelectedId(filtered[0].id);
     }
-  }, [filtered, selectedId]);
+  }, [filtered, loadingList, selectedId]);
 
   const loadDetail = useCallback(async (id: number) => {
+    const seq = ++detailSeqRef.current;
     setLoadingDetail(true);
     setConfirmDelete(false);
     try {
       const d = await api.decision(id);
+      if (detailSeqRef.current !== seq) return;
       setDetail(d);
       setSelectedOpts(d.selected_options ?? []);
       setNotes(d.notes ?? "");
       setEditing(false);
       setError(null);
     } catch (e) {
+      if (detailSeqRef.current !== seq) return;
       setDetail(null);
       setError(errorText(e));
     } finally {
-      setLoadingDetail(false);
+      if (detailSeqRef.current === seq) setLoadingDetail(false);
     }
   }, []);
 
@@ -295,7 +328,13 @@ export default function Decisions({ projects, initialDecisionId, onBack, onBoard
       setConfirmDelete(false);
       setDetail(null);
       const rows = await loadList();
-      const next = rows.find((r) => r.id !== deletedId);
+      const visibleAfter =
+        filter === "pending"
+          ? rows.filter((r) => r.state === "PENDING")
+          : filter === "resolved"
+            ? rows.filter((r) => r.state !== "PENDING")
+            : rows;
+      const next = visibleAfter.find((r) => r.id !== deletedId);
       setSelectedId(next?.id ?? null);
       onBoardChanged();
     } catch (e) {
