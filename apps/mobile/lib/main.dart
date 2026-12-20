@@ -66,17 +66,69 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int section = 0;
-  String datesTab = 'upcoming'; // 0 tarefas, 1 agentes, 2 mais
+  String datesTab = 'upcoming'; // 0 tarefas, 1 datas, 2 agentes, 3 mais
   String list = 'CART';
   AppUpdate? update;
   String? updateStatus;
+  bool _pendingNewTaskSheet = false;
 
   ArcaStore get store => widget.store;
 
   @override
   void initState() {
     super.initState();
+    store.widgetBridge.listenRoutes(_handleWidgetRoute);
+    store.widgetBridge.consumePendingRoute().then((route) {
+      if (mounted && route != null && route.isNotEmpty) {
+        _handleWidgetRoute(route);
+      }
+    });
+    store.addListener(_maybeOpenPendingTaskSheet);
     AppUpdate.check().then((u) => mounted ? setState(() => update = u) : null);
+  }
+
+  @override
+  void dispose() {
+    store.removeListener(_maybeOpenPendingTaskSheet);
+    store.widgetBridge.disposeListener();
+    super.dispose();
+  }
+
+  void _maybeOpenPendingTaskSheet() {
+    if (!_pendingNewTaskSheet || !mounted || store.board == null) return;
+    _pendingNewTaskSheet = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && store.board != null) {
+        showTaskSheet(context, store);
+      }
+    });
+  }
+
+  void _handleWidgetRoute(String route) {
+    if (!mounted) return;
+    switch (route) {
+      case 'cart':
+        setState(() {
+          section = 0;
+          list = 'CART';
+        });
+      case 'done':
+        setState(() {
+          section = 0;
+          list = 'DONE';
+        });
+      case 'new_task':
+        setState(() {
+          section = 0;
+          list = 'CART';
+        });
+        _pendingNewTaskSheet = true;
+        _maybeOpenPendingTaskSheet();
+      case 'dates':
+        setState(() => section = 1);
+      case 'agents':
+        setState(() => section = 2);
+    }
   }
 
   void installUpdate() {

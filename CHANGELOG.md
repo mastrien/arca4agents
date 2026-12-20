@@ -4,6 +4,7 @@ Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e 
 
 ## Próxima versão
 
+- **Widgets para a tela inicial (Android):** dois widgets nativos (`Arca — Carrinho` com atalho `+` e `Arca — Agentes e resumo` com faixa de atenção e contadores clicáveis), atualizados automaticamente e acessíveis em `Mais › Widgets da tela inicial`.
 - **Tarefas periódicas configuráveis:** crie tarefas que se repetem a cada N dias (2 a 3650), escolhendo o dia de início dentro dos próximos N dias com prévia das próximas ocorrências no desktop e no celular, além de suporte na CLI (`--every`/`--start`), MCP e sincronização.
 - **Tarefas diárias no topo com sequência:** diárias aparecem sempre no topo das listas e exibem um ícone de fogo com o contador de dias consecutivos concluídos (desktop, celular, CLI e MCP).
 

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_cart_label">Arca — Carrinho</string>
+    <string name="widget_cart_description">Mostra tarefas do carrinho com sequência das diárias, prazos e atalho +.</string>
+    <string name="widget_agents_label">Arca — Agentes e resumo</string>
+    <string name="widget_agents_description">Faixa de atenção, contadores clicáveis e sessões recentes de agentes.</string>
+</resources>
