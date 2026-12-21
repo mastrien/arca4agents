@@ -287,7 +287,7 @@ export default function Stats({ onBack }: { onBack: () => void }) {
   return (
     <div className="stats">
       <div className="stats-head">
-        <button onClick={onBack}>← Quadro</button>
+        <button type="button" className="btn-ghost" onClick={onBack}>← Quadro</button>
         <h1>Gráficos</h1>
         <span className="muted small">versão de avaliação: diga o que fica e o que sai</span>
         <label className="field stats-daily">
