@@ -324,8 +324,18 @@ fn spawn_usage_poller(db_path: PathBuf) {
 // ---------- Projetos ----------
 
 #[tauri::command]
-fn add_project(state: State<AppState>, name: String, policy: String) -> CmdResult<i64> {
-  state.with_db(|db| api::add_project(db, &name, &policy))
+fn add_project(state: State<AppState>, name: String, policy: String, private: Option<bool>) -> CmdResult<i64> {
+  state.with_db(|db| api::add_project_with_privacy(db, &name, &policy, private))
+}
+
+#[tauri::command]
+fn private_default(state: State<AppState>) -> CmdResult<bool> {
+  state.with_db(api::private_default)
+}
+
+#[tauri::command]
+fn set_private_default(state: State<AppState>, enabled: bool) -> CmdResult<bool> {
+  state.with_db(|db| api::set_private_default(db, enabled))
 }
 
 #[tauri::command]
@@ -464,7 +474,7 @@ pub fn run() {
       decisions, decision, resolve_decision, reopen_decision, delete_decision,
       changelog, mark_changelog_seen, theme_mode, set_theme_mode,
       status_snapshots, usage_samples, refresh_codex_usage, refresh_antigravity_usage, usage_hidden, set_usage_hidden,
-      add_project, edit_project, delete_project, link_folder, unlink_folder,
+      add_project, edit_project, delete_project, link_folder, unlink_folder, private_default, set_private_default,
       sync_status, set_sync_enabled, pairing, rotate_token,
       dates_overview, add_birthday, edit_birthday, delete_birthday,
       add_tracked_date, edit_tracked_date, delete_tracked_date,

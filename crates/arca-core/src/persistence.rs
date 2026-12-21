@@ -27,6 +27,8 @@ static MIGRATIONS: LazyLock<Migrations<'static>> =
 pub const META_LAST_ROLLOVER: &str = "last_rollover_date";
 pub const META_ACTIVE_WINDOW: &str = "active_window_minutes";
 pub const META_DEVICE_ID: &str = "device_id";
+pub const META_PRIVATE_DEFAULT: &str = "private_by_default";
+pub const META_PRIVATE_DEFAULT_CLOCK: &str = "private_by_default_clock";
 
 pub const USER: &str = "user";
 pub const AGENT_PREFIX: &str = "agent:";
@@ -138,6 +140,8 @@ pub struct Task {
   pub project_name: Option<String>,
   /// Política de agentes do projeto da tarefa (`None` quando não tem projeto).
   pub project_policy: Option<Policy>,
+  /// Verdadeiro quando a tarefa pertence a um projeto marcado como privado.
+  pub project_private: bool,
   pub created_by: String,
   /// Intervalo de repetição em dias (`>= 2`) para tarefas periódicas.
   pub repeat_every_days: Option<i64>,
@@ -176,6 +180,8 @@ pub struct Project {
   pub active_window: Option<i64>,
   /// Silenciado: fora dos seletores e filtros de tarefas, mas ainda no histórico e nas estatísticas.
   pub muted: bool,
+  /// Privado: completamente invisível e inacessível via MCP.
+  pub private: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -372,7 +378,7 @@ pub struct TrackedDateEdit<'a> {
 
 const TASK_SELECT: &str = "SELECT t.task_id, t.task_title, t.task_status, t.task_is_daily, t.created_at,
     t.due_date, t.done_at, t.project_id, p.project_name, t.created_by, p.agent_policy, COALESCE(t.uuid, ''),
-    t.repeat_every_days, t.repeat_anchor
+    t.repeat_every_days, t.repeat_anchor, COALESCE(p.private, 0)
   FROM tasks t LEFT JOIN projects p ON p.project_id = t.project_id";
 
 fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
@@ -391,6 +397,7 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
     uuid: row.get(11)?,
     repeat_every_days: row.get(12)?,
     repeat_anchor: parse_date_column(row.get(13)?),
+    project_private: row.get(14)?,
   })
 }
 
@@ -531,7 +538,8 @@ impl Database {
         UNION ALL SELECT MAX(sync_clock) FROM task_history UNION ALL SELECT MAX(sync_clock) FROM suggestions
         UNION ALL SELECT MAX(sync_clock) FROM birthdays UNION ALL SELECT MAX(sync_clock) FROM tracked_dates
         UNION ALL SELECT MAX(sync_clock) FROM decisions UNION ALL SELECT MAX(sync_clock) FROM decision_attachments
-        UNION ALL SELECT MAX(sync_clock) FROM sync_tombstones)",
+        UNION ALL SELECT MAX(sync_clock) FROM sync_tombstones
+        UNION ALL SELECT value AS c FROM app_meta WHERE key = 'private_by_default_clock')",
       [], |r| r.get(0),
     )?;
     if let Some(latest) = latest {
@@ -550,6 +558,13 @@ impl Database {
     if let Ok(mut hlc) = self.clock.lock() {
       hlc.observe(clock);
     }
+  }
+
+  /// Gera um novo relógio lógico monotônico deste dispositivo.
+  pub fn tick_clock(&self) -> anyhow::Result<String> {
+    self.clock.lock()
+      .map(|mut c| c.tick())
+      .map_err(|_| anyhow::anyhow!("relógio indisponível"))
   }
 
   pub fn conn(&self) -> &Connection {
@@ -901,12 +916,16 @@ impl Database {
   // ---------- Projetos ----------
 
   pub fn add_project(&self, name: &str, policy: Policy) -> anyhow::Result<i64> {
+    self.add_project_with_privacy(name, policy, false)
+  }
+
+  pub fn add_project_with_privacy(&self, name: &str, policy: Policy, private: bool) -> anyhow::Result<i64> {
     if self.find_project_id(name)?.is_some() {
       bail!("Já existe um projeto chamado '{name}'");
     }
     self.conn.execute(
-      "INSERT INTO projects (project_name, agent_policy) VALUES (?1, ?2)",
-      params![name, policy.as_str()],
+      "INSERT INTO projects (project_name, agent_policy, private) VALUES (?1, ?2, ?3)",
+      params![name, policy.as_str(), private],
     ).context("Fail to insert project")?;
     Ok(self.conn.last_insert_rowid())
   }
@@ -930,7 +949,7 @@ impl Database {
           (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.project_id AND t.task_status = 'CART'),
           (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.project_id AND t.task_status = 'DONE')
             + (SELECT COUNT(*) FROM task_history h WHERE h.task_history_project_id = p.project_id),
-          p.active_window_minutes, p.muted
+          p.active_window_minutes, p.muted, p.private
         FROM projects p ORDER BY p.project_name COLLATE NOCASE"
     )?;
     let mut projects = stmt.query_map([], |row| {
@@ -944,6 +963,7 @@ impl Database {
         done: row.get(5)?,
         active_window: row.get(6)?,
         muted: row.get(7)?,
+        private: row.get(8)?,
       })
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
 
@@ -983,6 +1003,46 @@ impl Database {
 
   pub fn set_project_muted(&self, id: i64, muted: bool) -> anyhow::Result<()> {
     self.conn.execute("UPDATE projects SET muted = ?1 WHERE project_id = ?2", params![muted, id])?;
+    Ok(())
+  }
+
+  pub fn set_project_private(&self, id: i64, private: bool) -> anyhow::Result<()> {
+    self.conn.execute("UPDATE projects SET private = ?1 WHERE project_id = ?2", params![private, id])?;
+    Ok(())
+  }
+
+  pub fn is_project_private(&self, project_id: Option<i64>) -> anyhow::Result<bool> {
+    let Some(id) = project_id else { return Ok(false) };
+    Ok(self.conn.query_row(
+      "SELECT private FROM projects WHERE project_id = ?1",
+      params![id],
+      |r| r.get::<_, bool>(0),
+    ).optional()?.unwrap_or(false))
+  }
+
+  /// Padrão global de privacidade: quando ativo, tarefas sem projeto ficam invisíveis via MCP e
+  /// novos projetos nascem privados por padrão.
+  pub fn private_by_default(&self) -> anyhow::Result<bool> {
+    Ok(self.get_meta(META_PRIVATE_DEFAULT)?.as_deref() == Some("1"))
+  }
+
+  pub fn private_by_default_with_clock(&self) -> anyhow::Result<(bool, Option<String>)> {
+    Ok((self.private_by_default()?, self.get_meta(META_PRIVATE_DEFAULT_CLOCK)?))
+  }
+
+  pub fn set_private_by_default(&self, enabled: bool) -> anyhow::Result<()> {
+    let clock = self.tick_clock()?;
+    let val = if enabled { "1" } else { "0" };
+    let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+    tx.execute(
+      "INSERT INTO app_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      params![META_PRIVATE_DEFAULT, val],
+    )?;
+    tx.execute(
+      "INSERT INTO app_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      params![META_PRIVATE_DEFAULT_CLOCK, clock],
+    )?;
+    tx.commit()?;
     Ok(())
   }
 
@@ -1889,5 +1949,41 @@ mod tests {
     db.delete_tracked_date(id).unwrap();
     assert!(db.get_tracked_date(id).is_err());
     assert!(db.get_tracked_dates(None).unwrap().is_empty());
+  }
+
+  #[test]
+  fn project_private_and_global_default_round_trip() {
+    let db = Database::open_in_memory().unwrap();
+    assert!(!db.private_by_default().unwrap());
+    assert_eq!(db.private_by_default_with_clock().unwrap(), (false, None));
+
+    let pub_id = db.add_project("publico", Policy::Own).unwrap();
+    let priv_id = db.add_project_with_privacy("sigilo", Policy::All, true).unwrap();
+    assert!(!db.get_project(pub_id).unwrap().private);
+    assert!(db.get_project(priv_id).unwrap().private);
+    assert!(!db.is_project_private(Some(pub_id)).unwrap());
+    assert!(db.is_project_private(Some(priv_id)).unwrap());
+    assert!(!db.is_project_private(None).unwrap());
+
+    let t_pub = db.add_task(NewTask { title: "A", project_id: Some(pub_id), created_by: USER, ..Default::default() }).unwrap();
+    let t_priv = db.add_task(NewTask { title: "B", project_id: Some(priv_id), created_by: USER, ..Default::default() }).unwrap();
+    let t_none = db.add_task(NewTask { title: "C", project_id: None, created_by: USER, ..Default::default() }).unwrap();
+    assert!(!db.get_task(t_pub).unwrap().project_private);
+    assert!(db.get_task(t_priv).unwrap().project_private);
+    assert!(!db.get_task(t_none).unwrap().project_private);
+
+    db.set_project_private(pub_id, true).unwrap();
+    assert!(db.get_task(t_pub).unwrap().project_private);
+    db.set_project_private(pub_id, false).unwrap();
+    assert!(!db.get_task(t_pub).unwrap().project_private);
+
+    db.set_private_by_default(true).unwrap();
+    let (enabled, clock1) = db.private_by_default_with_clock().unwrap();
+    assert!(enabled);
+    assert!(clock1.is_some());
+    db.set_private_by_default(false).unwrap();
+    let (enabled2, clock2) = db.private_by_default_with_clock().unwrap();
+    assert!(!enabled2);
+    assert!(clock2 > clock1);
   }
 }

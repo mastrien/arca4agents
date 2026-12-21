@@ -258,12 +258,20 @@ pub fn history(db: &Database) -> Result<()> {
 
 // ---------- Projetos ----------
 
-pub fn project_add(db: &Database, name: &str, policy: Policy) -> Result<()> {
+pub fn project_add(db: &Database, name: &str, policy: Policy, private: Option<bool>) -> Result<()> {
   if name.trim().is_empty() || name.eq_ignore_ascii_case("none") {
     bail!("Nome de projeto inválido: '{name}'");
   }
-  db.add_project(name, policy)?;
-  println!("Projeto '{name}' criado (política {}).", policy.as_str());
+  let is_private = match private {
+    Some(value) => value,
+    None => db.private_by_default()?,
+  };
+  db.add_project_with_privacy(name, policy, is_private)?;
+  if is_private {
+    println!("Projeto '{name}' criado (política {}, privado: invisível via MCP).", policy.as_str());
+  } else {
+    println!("Projeto '{name}' criado (política {}).", policy.as_str());
+  }
   Ok(())
 }
 
@@ -330,6 +338,18 @@ pub fn project_mute(db: &Database, name: &str, muted: bool) -> Result<()> {
     println!("Projeto '{name}' silenciado: fora dos seletores dos apps, mas segue no histórico e nas estatísticas.");
   } else {
     println!("Projeto '{name}' voltou a aparecer nos seletores.");
+  }
+  Ok(())
+}
+
+/// Marca um projeto como privado (invisível via MCP) ou público.
+pub fn project_private(db: &Database, name: &str, private: bool) -> Result<()> {
+  let id = db.project_id(name)?;
+  db.set_project_private(id, private)?;
+  if private {
+    println!("Projeto '{name}' marcado como privado: completamente invisível e inacessível via MCP.");
+  } else {
+    println!("Projeto '{name}' agora é visível via MCP.");
   }
   Ok(())
 }
@@ -670,6 +690,15 @@ pub fn config_active_window(db: &Database, minutes: Option<i64>) -> Result<()> {
     agents::set_global_window(db, m)?;
   }
   println!("active-window = {} min", agents::global_window(db)?);
+  Ok(())
+}
+
+pub fn config_private_default(db: &Database, enabled: Option<bool>) -> Result<()> {
+  if let Some(value) = enabled {
+    db.set_private_by_default(value)?;
+  }
+  let current = db.private_by_default()?;
+  println!("private-default = {}", if current { "on" } else { "off" });
   Ok(())
 }
 

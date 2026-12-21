@@ -35,6 +35,15 @@ pub struct ProjectRow {
   /// Silenciado. `None` vem de versões anteriores, que não conhecem o campo: o valor local fica.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub muted: Option<bool>,
+  /// Privado (invisível via MCP). `None` vem de versões anteriores: preserva o valor local.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub private: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SyncedBoolSetting {
+  pub value: bool,
+  pub sync_clock: String,
 }
 
 /// Desserializa um campo opcional com 3 estados para compatibilidade reversa no sync:
@@ -202,6 +211,9 @@ pub struct ChangeSet {
   pub decisions: Vec<DecisionRow>,
   #[serde(default)]
   pub decision_attachments: Vec<DecisionAttachmentRow>,
+  /// Padrão global de privacidade sincronizado via LWW.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub private_default: Option<SyncedBoolSetting>,
 }
 
 impl ChangeSet {
@@ -210,6 +222,7 @@ impl ChangeSet {
       && self.suggestions.is_empty() && self.tombstones.is_empty() && self.sessions.is_empty()
       && self.usage.is_empty() && self.birthdays.is_empty() && self.tracked_dates.is_empty()
       && self.decisions.is_empty() && self.decision_attachments.is_empty()
+      && self.private_default.is_none()
   }
 }
 
@@ -239,12 +252,12 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
   let mut set = ChangeSet { device: db.device_id(), ..Default::default() };
 
   let mut stmt = conn.prepare(
-    "SELECT uuid, project_name, agent_policy, active_window_minutes, created_at, sync_clock, muted
+    "SELECT uuid, project_name, agent_policy, active_window_minutes, created_at, sync_clock, muted, private
       FROM projects WHERE sync_clock > ?1 ORDER BY sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(ProjectRow {
     uuid: r.get(0)?, name: r.get(1)?, agent_policy: r.get(2)?, active_window_minutes: r.get(3)?,
-    created_at: r.get(4)?, sync_clock: r.get(5)?, muted: Some(r.get(6)?),
+    created_at: r.get(4)?, sync_clock: r.get(5)?, muted: Some(r.get(6)?), private: Some(r.get(7)?),
   }))? {
     let row = row?;
     if keep(&row.sync_clock) { set.projects.push(row); }
@@ -385,6 +398,13 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
     if keep(&row.sync_clock) { set.tombstones.push(row); }
   }
 
+  if let (val, Some(clock)) = db.private_by_default_with_clock()?
+    && clock.as_str() > since
+    && keep(&clock)
+  {
+    set.private_default = Some(SyncedBoolSetting { value: val, sync_clock: clock });
+  }
+
   if include_sessions {
     let mut stmt = conn.prepare(
       "SELECT s.session_id, s.agent, p.uuid, s.cwd, s.state, s.started_at, s.last_seen_at, t.uuid, s.remote_url
@@ -466,14 +486,34 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
 
   for row in &set.projects {
     let applied = match local_clock(&tx, "projects", &row.uuid)? {
-      Some((_, clock)) if clock >= row.sync_clock => false,
+      Some((_, clock)) if clock > row.sync_clock => false,
+      Some((id, clock)) if clock == row.sync_clock => {
+        // Backfill seguro após upgrade de par legado que recebeu esta mesma versão sem `private`:
+        // passa por `sync_clock = NULL` -> `row.sync_clock` dentro da transação para não disparar
+        // `projects_sync_update` (`WHEN NEW.sync_clock IS OLD.sync_clock`) e preservar o relógio remoto.
+        if row.private == Some(true) {
+          let rows = tx.execute(
+            "UPDATE projects SET private = 1, sync_clock = NULL WHERE project_id = ?1 AND private = 0",
+            params![id],
+          )?;
+          if rows > 0 {
+            tx.execute(
+              "UPDATE projects SET sync_clock = ?1 WHERE project_id = ?2",
+              params![row.sync_clock, id],
+            )?;
+          }
+          rows > 0
+        } else {
+          false
+        }
+      }
       Some((id, _)) => {
         let name = free_project_name(&tx, &row.name, Some(id))?;
         tx.execute(
           "UPDATE projects SET project_name = ?1, agent_policy = ?2, active_window_minutes = ?3, sync_clock = ?4,
-              muted = COALESCE(?6, muted)
+              muted = COALESCE(?6, muted), private = COALESCE(?7, private)
             WHERE project_id = ?5",
-          params![name, row.agent_policy, row.active_window_minutes, row.sync_clock, id, row.muted],
+          params![name, row.agent_policy, row.active_window_minutes, row.sync_clock, id, row.muted, row.private],
         )?;
         true
       }
@@ -481,9 +521,9 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       None => {
         let name = free_project_name(&tx, &row.name, None)?;
         tx.execute(
-          "INSERT INTO projects (project_name, agent_policy, active_window_minutes, created_at, uuid, sync_clock, muted)
-            VALUES (?1, ?2, ?3, COALESCE(?4, DATETIME('now', 'localtime')), ?5, ?6, COALESCE(?7, 0))",
-          params![name, row.agent_policy, row.active_window_minutes, row.created_at, row.uuid, row.sync_clock, row.muted],
+          "INSERT INTO projects (project_name, agent_policy, active_window_minutes, created_at, uuid, sync_clock, muted, private)
+            VALUES (?1, ?2, ?3, COALESCE(?4, DATETIME('now', 'localtime')), ?5, ?6, COALESCE(?7, 0), COALESCE(?8, 0))",
+          params![name, row.agent_policy, row.active_window_minutes, row.created_at, row.uuid, row.sync_clock, row.muted, row.private],
         )?;
         true
       }
@@ -796,6 +836,34 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       }
     };
     count(applied);
+  }
+
+  if let Some(setting) = &set.private_default {
+    if setting.sync_clock.trim().is_empty() {
+      count(false);
+    } else {
+      let local_clock: Option<String> = tx.query_row(
+        "SELECT value FROM app_meta WHERE key = ?1",
+        params![crate::persistence::META_PRIVATE_DEFAULT_CLOCK],
+        |r| r.get(0),
+      ).optional()?;
+      let applied = match local_clock.as_deref() {
+        Some(clock) if clock >= setting.sync_clock.as_str() => false,
+        _ => {
+          let val = if setting.value { "1" } else { "0" };
+          tx.execute(
+            "INSERT INTO app_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![crate::persistence::META_PRIVATE_DEFAULT, val],
+          )?;
+          tx.execute(
+            "INSERT INTO app_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![crate::persistence::META_PRIVATE_DEFAULT_CLOCK, setting.sync_clock],
+          )?;
+          true
+        }
+      };
+      count(applied);
+    }
   }
 
   for tombstone in &set.tombstones {
@@ -1603,5 +1671,143 @@ mod tests {
     // Legacy ChangeSet JSON without decisions keys deserializes cleanly
     let legacy: ChangeSet = serde_json::from_str(r#"{"device":"x","cursor":"","projects":[],"tasks":[],"history":[],"suggestions":[],"tombstones":[],"sessions":[]}"#).unwrap();
     assert!(legacy.is_empty());
+  }
+
+  #[test]
+  fn private_projects_and_private_default_sync_with_legacy_compat() {
+    let pc = Database::open_in_memory().unwrap();
+    let phone = Database::open_in_memory().unwrap();
+    let mut cursors = Cursors::default();
+
+    let pid = pc.add_project_with_privacy("pessoal", Policy::Own, true).unwrap();
+    pc.set_private_by_default(true).unwrap();
+
+    // PC -> phone
+    let (_, on_phone) = sync(&phone, &pc, &mut cursors);
+    assert_eq!(on_phone.applied, 2); // 1 project + 1 private_default
+    assert!(phone.get_projects().unwrap()[0].private);
+    assert!(phone.private_by_default().unwrap());
+
+    // Segunda sincronização sem mudanças não reenvia nada.
+    let (s2, c2) = sync(&phone, &pc, &mut cursors);
+    assert_eq!((s2.applied, c2.applied), (0, 0));
+
+    // Phone muda ambos -> PC converge (LWW).
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let phone_pid = phone.get_projects().unwrap()[0].id;
+    phone.set_project_private(phone_pid, false).unwrap();
+    phone.set_private_by_default(false).unwrap();
+    let (on_pc, _) = sync(&phone, &pc, &mut cursors);
+    assert_eq!(on_pc.applied, 2);
+    assert!(!pc.get_project(pid).unwrap().private);
+    assert!(!pc.private_by_default().unwrap());
+
+    // Peer legado (sem campo `private` no JSON) atualizando o projeto preserva `private = true` local.
+    pc.set_project_private(pid, true).unwrap();
+    let proj_uuid: String = pc.conn().query_row(
+      "SELECT uuid FROM projects WHERE project_id = ?1",
+      params![pid],
+      |r| r.get(0),
+    ).unwrap();
+    let legacy_proj_json = serde_json::json!({
+      "device": "old-phone",
+      "cursor": "9999999999999:0001:old-phone",
+      "projects": [{
+        "uuid": proj_uuid,
+        "name": "pessoal-renomeado",
+        "agent_policy": "NONE",
+        "active_window_minutes": null,
+        "created_at": null,
+        "sync_clock": "9999999999999:0001:old-phone"
+      }],
+      "tasks": [],
+      "history": [],
+      "suggestions": [],
+      "tombstones": [],
+      "sessions": []
+    }).to_string();
+    let legacy_set: ChangeSet = serde_json::from_str(&legacy_proj_json).unwrap();
+    assert_eq!(apply(&pc, &legacy_set, false).unwrap().applied, 1);
+    let updated = pc.get_project(pid).unwrap();
+    assert_eq!(updated.name, "pessoal-renomeado");
+    assert!(updated.private, "peer legado não deve apagar flag private local");
+
+    // Relógio mais antigo para private_default é ignorado (skipped).
+    let stale_set = ChangeSet {
+      device: "old".into(),
+      cursor: "0000000000001:0001:old".into(),
+      private_default: Some(SyncedBoolSetting {
+        value: true,
+        sync_clock: "0000000000001:0001:old".into(),
+      }),
+      ..Default::default()
+    };
+    let stale_rep = apply(&pc, &stale_set, false).unwrap();
+    assert_eq!(stale_rep.skipped, 1);
+    assert!(!pc.private_by_default().unwrap());
+  }
+
+  #[test]
+  fn legacy_phone_upgrade_backfills_private_flag_and_does_not_expose_project() {
+    let pc = Database::open_in_memory().unwrap();
+    let phone = Database::open_in_memory().unwrap();
+
+    let pc_pid = pc.add_project_with_privacy("sigilo", Policy::Own, true).unwrap();
+    pc.set_project_muted(pc_pid, true).unwrap();
+    pc.set_private_by_default(true).unwrap();
+
+    let pc_clock_before: String = pc.conn().query_row(
+      "SELECT sync_clock FROM projects WHERE project_id = ?1",
+      params![pc_pid],
+      |r| r.get(0),
+    ).unwrap();
+
+    // 1. Simula sync inicial enquanto o celular ainda rodava versão legada:
+    //    descarta `private`, `muted` e `private_default`, mas avança `last_pulled` para o cursor do PC.
+    let initial_pull = changes_since(&pc, "", Some(&phone.device_id()), true).unwrap();
+    let mut legacy_pull = initial_pull.clone();
+    legacy_pull.private_default = None;
+    for proj in &mut legacy_pull.projects {
+      proj.private = None;
+      proj.muted = None;
+    }
+    apply(&phone, &legacy_pull, true).unwrap();
+    save_peer(&phone, &pc.device_id(), "PC", "http://127.0.0.1:1", "tok").unwrap();
+    update_peer_cursors(&phone, &pc.device_id(), &initial_pull.cursor, "").unwrap();
+
+    assert!(!phone.get_projects().unwrap()[0].private);
+    assert!(!phone.private_by_default().unwrap());
+
+    // 2. Celular atualiza (migration 16 reseta cursores de sync_peers) e sincroniza de novo.
+    phone.conn().execute("UPDATE sync_peers SET last_pulled = '', last_pushed = ''", []).unwrap();
+    let peer = peers(&phone).unwrap().remove(0);
+    let mut cursors = Cursors { pulled: peer.last_pulled, pushed: peer.last_pushed };
+    let (_, on_phone) = sync(&phone, &pc, &mut cursors);
+    assert_eq!(on_phone.applied, 2, "deve aplicar backfill de project.private e private_default");
+    let phone_pid = phone.get_projects().unwrap()[0].id;
+    assert!(phone.get_project(phone_pid).unwrap().private);
+    assert!(phone.private_by_default().unwrap());
+
+    // O backfill preserva o sync_clock remoto (não dispara projects_sync_update) e converge sem eco.
+    let phone_clock_after: String = phone.conn().query_row(
+      "SELECT sync_clock FROM projects WHERE project_id = ?1",
+      params![phone_pid],
+      |r| r.get(0),
+    ).unwrap();
+    assert_eq!(phone_clock_after, pc_clock_before, "backfill não pode gerar sync_clock local novo");
+    let (s_immediate, c_immediate) = sync(&phone, &pc, &mut cursors);
+    assert_eq!((s_immediate.applied, c_immediate.applied), (0, 0), "não pode haver eco espúrio após backfill");
+    assert!(pc.get_project(pc_pid).unwrap().muted, "backfill não pode sobrescrever muted no PC");
+
+    // 3. Celular edita outro campo do projeto e envia push: o projeto continua privado no PC.
+    phone.set_project_policy(phone_pid, Policy::All).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    let pc_proj = pc.get_project(pc_pid).unwrap();
+    assert_eq!(pc_proj.policy, Policy::All);
+    assert!(pc_proj.private, "edição no celular após upgrade não pode expor projeto privado no PC");
+
+    // 4. Novo sync sem mudanças converge sem loop.
+    let (s_idle, c_idle) = sync(&phone, &pc, &mut cursors);
+    assert_eq!((s_idle.applied, c_idle.applied), (0, 0));
   }
 }

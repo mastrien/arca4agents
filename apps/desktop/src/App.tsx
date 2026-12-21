@@ -709,7 +709,9 @@ export default function App() {
       </main>
 
       {modal?.kind === "edit" && <EditTask task={modal.task} projects={board.projects} onClose={() => setModal(null)} run={run} />}
-      {modal?.kind === "projects" && <Projects projects={board.projects} onClose={() => setModal(null)} run={run} />}
+      {modal?.kind === "projects" && (
+        <Projects projects={board.projects} privateDefault={board.private_default} onClose={() => setModal(null)} run={run} />
+      )}
       {modal?.kind === "sync" && <Sync onClose={() => setModal(null)} />}
       {modal?.kind === "history" && <History onClose={() => setModal(null)} />}
       {modal?.kind === "changelog" && (
@@ -929,6 +931,18 @@ const ICONS: Record<string, React.ReactNode> = {
       <path d="M5 7h14" />
       <path d="M2 15l3-8 3 8a3.5 3.5 0 0 1-6 0Z" />
       <path d="M16 15l3-8 3 8a3.5 3.5 0 0 1-6 0Z" />
+    </>
+  ),
+  lock: (
+    <>
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </>
+  ),
+  unlock: (
+    <>
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 7.6-1.7" />
     </>
   ),
 };
@@ -1665,9 +1679,24 @@ const POLICY_LABEL: Record<Policy, string> = {
   ALL: "ALL: agentes gerenciam tudo",
 };
 
-function Projects({ projects, onClose, run }: { projects: ProjectView[]; onClose: () => void; run: Run }) {
+function Projects({
+  projects,
+  privateDefault,
+  onClose,
+  run,
+}: {
+  projects: ProjectView[];
+  privateDefault: boolean;
+  onClose: () => void;
+  run: Run;
+}) {
   const [name, setName] = useState("");
   const [policy, setPolicy] = useState<Policy>("OWN");
+  const [isPrivate, setIsPrivate] = useState(privateDefault);
+
+  useEffect(() => {
+    setIsPrivate(privateDefault);
+  }, [privateDefault]);
 
   async function chooseFolder(project: ProjectView) {
     const folder = await openDialog({ directory: true, title: `Vincular pasta a ${project.name}` });
@@ -1676,13 +1705,27 @@ function Projects({ projects, onClose, run }: { projects: ProjectView[]; onClose
 
   return (
     <Dialog title="Projetos" onClose={onClose} wide>
+      <label className="toggle-row">
+        <span className="toggle-text">
+          <strong>Privado por padrão</strong>
+          <span className="muted">Oculta tarefas e decisões sem projeto do MCP e cria novos projetos como privados.</span>
+        </span>
+        <input
+          type="checkbox"
+          className="switch"
+          checked={privateDefault}
+          onChange={(e) => run(() => api.setPrivateDefault(e.target.checked))}
+        />
+      </label>
+
       <form
         className="row"
         onSubmit={async (e) => {
           e.preventDefault();
           if (!name.trim()) return;
-          await run(() => api.addProject(name, policy));
+          await run(() => api.addProject(name, policy, isPrivate));
           setName("");
+          setIsPrivate(privateDefault);
         }}
       >
         <input id="novo-projeto-nome" className="grow" placeholder="Novo projeto" value={name} onChange={(e) => setName(e.target.value)} aria-label="Nome do novo projeto" />
@@ -1693,6 +1736,10 @@ function Projects({ projects, onClose, run }: { projects: ProjectView[]; onClose
             </option>
           ))}
         </select>
+        <label className="project-private-check" title="Invisível e inacessível via MCP">
+          <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} />
+          Privado
+        </label>
         <button type="submit" className="primary">
           Criar
         </button>
@@ -1743,6 +1790,15 @@ function ProjectRow({ project, run, onChooseFolder }: { project: ProjectView; ru
           onBlur={() => run(() => api.editProject(project.id, { active_window: Number(windowMinutes || 0) }))}
         />
         <button
+          className={project.private ? "btn-private is-private" : "btn-private"}
+          aria-pressed={project.private}
+          onClick={() => run(() => api.editProject(project.id, { private: !project.private }))}
+          title={project.private ? "Projeto privado (invisível via MCP). Clique para tornar público." : "Visível via MCP. Clique para tornar privado."}
+        >
+          <Icon name={project.private ? "lock" : "unlock"} size={14} />
+          {project.private ? "Privado" : "Público"}
+        </button>
+        <button
           onClick={() => run(() => api.editProject(project.id, { muted: !project.muted }))}
           title={project.muted ? "Volta a aparecer para escolher nas tarefas" : "Some dos seletores e filtros; continua no histórico e nas estatísticas"}
         >
@@ -1756,8 +1812,9 @@ function ProjectRow({ project, run, onChooseFolder }: { project: ProjectView; ru
           <button onClick={() => setConfirmDelete(true)}>Apagar</button>
         )}
       </div>
-      <div className="muted small">
-        estante {project.shelf} · carrinho {project.cart} · feitas {project.done}
+      <div className="muted small project-meta">
+        <span>estante {project.shelf} · carrinho {project.cart} · feitas {project.done}</span>
+        {project.private && <span className="project-private-badge">privado · invisível no MCP</span>}
       </div>
       <div className="folders">
         {project.folders.map((f) => (

@@ -149,11 +149,13 @@ pub fn project_summary(project: &Project) -> String {
     .map(|m| format!(" {}", format!("[janela {m} min]").dimmed()))
     .unwrap_or_default();
   let muted = if project.muted { format!(" {}", "[silenciado]".dimmed()) } else { String::new() };
-  format!("{} {}{}{}  estante {} {} carrinho {} {} feitas {}",
+  let private = if project.private { format!(" {}", "[privado]".yellow()) } else { String::new() };
+  format!("{} {}{}{}{}  estante {} {} carrinho {} {} feitas {}",
     project.name.magenta().bold(),
     policy_tag(project.policy),
     window,
     muted,
+    private,
     project.shelf, separator(), project.cart, separator(), project.done,
   )
 }
