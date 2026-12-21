@@ -356,7 +356,7 @@ export default function Decisions({ projects, initialDecisionId, onBack, onBoard
     <div className="decisions-view">
       <div className="decisions-header">
         <div className="decisions-header-left">
-          <button type="button" className="small" onClick={onBack}>
+          <button type="button" className="btn-ghost" onClick={onBack}>
             ← Quadro
           </button>
           <div>

@@ -2,6 +2,10 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
+## Próxima versão
+
+- **Botão `← Quadro` padronizado (desktop):** estilo transparente (`btn-ghost`) da tela de Datas aplicado também nas telas de Decisões e Gráficos.
+
 ## v0.14.1 — 2026-12-20
 
 - **Polimento visual de Decisões (desktop):** novo ícone de balança, correção de altura/padding no alerta lateral, nos cards da lista e nas alternativas (evitando corte de texto), melhor contraste do checkmark no tema escuro e proteção contra corridas ao alternar/excluir itens.
