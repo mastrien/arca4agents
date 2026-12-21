@@ -1764,4 +1764,90 @@ mod tests {
       options: None, project: Some("aberto".into()), task_id: None, attachments: None,
     })).is_ok());
   }
+
+  #[test]
+  fn private_side_channels_are_closed_for_sessions_suggestions_and_task_linked_decisions() {
+    let mut pub_task_id = 0;
+    let mut target_pid = 0;
+    let mut cross_decision_id = 0;
+    let server = server_with(|db| {
+      let pub_p = db.add_project("publico", Policy::Own).unwrap();
+      target_pid = db.add_project("destino", Policy::Own).unwrap();
+      let priv_p = db.add_project_with_privacy("sigilo", Policy::All, true).unwrap();
+      db.link_folder(priv_p, "/workspace/priv-a").unwrap();
+      db.link_folder(priv_p, "/workspace/priv-b").unwrap();
+      // Sessão de hook aberta na primeira pasta do projeto privado.
+      db.upsert_session("hook-priv", "claude-code", Some(priv_p), "/workspace/priv-a", SessionState::Waiting).unwrap();
+
+      pub_task_id = user_task(db, "tarefa publica", Some(pub_p));
+      let priv_task_id = user_task(db, "tarefa secreta", Some(priv_p));
+
+      // Decisão em projeto público (com private_default = false), mas vinculada a uma tarefa privada.
+      cross_decision_id = db.create_decision(&NewDecision {
+        title: "Decisão ligada a tarefa privada",
+        context: None,
+        kind: DecisionKind::Approval,
+        allow_multiple: false,
+        options: vec![],
+        project_id: Some(pub_p),
+        task_id: Some(priv_task_id),
+        created_by: "agent:claude-code",
+        attachments: vec![],
+      }).unwrap();
+    });
+
+    // 1. activity_session não reutiliza sessão de hook em outra pasta do mesmo projeto privado.
+    let act: Value = serde_json::from_str(&server.report_activity(Parameters(ReportActivityParams {
+      state: StateParam::Working,
+      cwd: Some("/workspace/priv-b".into()),
+    })).unwrap()).unwrap();
+    assert_ne!(act["session_id"].as_str(), Some("hook-priv"));
+    assert!(act["session_id"].as_str().unwrap().starts_with("mcp:claude-code:"));
+    assert!(act["project"].is_null());
+
+    // 2. list_suggestions oculta sugestão em tarefa pública cujo projeto de destino virou privado.
+    server.suggest_change(Parameters(SuggestChangeParams {
+      id: pub_task_id,
+      action: SuggestActionParam::Edit,
+      to: None,
+      title: None,
+      due: None,
+      daily: None,
+      project: Some("destino".into()),
+      repeat_every_days: None,
+      repeat_anchor: None,
+      reason: None,
+    })).unwrap();
+    let before: Value = serde_json::from_str(&server.list_suggestions(Parameters(ListSuggestionsParams {
+      only_pending: None,
+    })).unwrap()).unwrap();
+    assert_eq!(before.as_array().unwrap().len(), 1);
+    {
+      let db = server.db.lock().unwrap();
+      db.set_project_private(target_pid, true).unwrap();
+    }
+    let after: Value = serde_json::from_str(&server.list_suggestions(Parameters(ListSuggestionsParams {
+      only_pending: None,
+    })).unwrap()).unwrap();
+    assert!(after.as_array().unwrap().is_empty());
+
+    // 3. Decisão em projeto público vinculada a tarefa privada é invisível e sem oracle.
+    let list_dec: Value = serde_json::from_str(&server.list_decisions(Parameters(ListDecisionsParams {
+      project: Some("publico".into()),
+      only_pending: None,
+      include_all_agents: Some(true),
+    })).unwrap()).unwrap();
+    assert!(list_dec.as_array().unwrap().is_empty());
+    let missing_dec_err = server.get_decision(Parameters(DecisionIdParams { id: 9999 })).unwrap_err();
+    assert_eq!(
+      server.get_decision(Parameters(DecisionIdParams { id: cross_decision_id })).unwrap_err()
+        .replace(&cross_decision_id.to_string(), "N"),
+      missing_dec_err.replace("9999", "N"),
+    );
+    assert_eq!(
+      server.cancel_decision(Parameters(DecisionIdParams { id: cross_decision_id })).unwrap_err()
+        .replace(&cross_decision_id.to_string(), "N"),
+      missing_dec_err.replace("9999", "N"),
+    );
+  }
 }

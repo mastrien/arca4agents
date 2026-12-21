@@ -404,6 +404,7 @@ mod tests {
     let server_stop = Arc::clone(&stop);
     let pulled_counts = Arc::new(std::sync::Mutex::new(Vec::new()));
     let pulled_counts_srv = Arc::clone(&pulled_counts);
+    pc.set_private_by_default(true).unwrap();
     pc.create_decision(&crate::decisions::NewDecision {
       title: "Decisão HTTP",
       context: None,
@@ -431,10 +432,11 @@ mod tests {
     let phone = Database::open_in_memory().unwrap();
     let peer = client::pair(&phone, &pairing).unwrap();
     let report = client::sync_with(&phone, &peer).unwrap();
-    assert_eq!(report.pulled.applied, 3); // 1 task + 1 decision + 1 attachment
+    assert_eq!(report.pulled.applied, 4); // 1 task + 1 decision + 1 attachment + 1 private_default
     assert_eq!(phone.get_tasks(Default::default()).unwrap()[0].title, "Do PC");
     assert_eq!(phone.list_decisions(None, None).unwrap().len(), 1);
-    assert_eq!(*pulled_counts.lock().unwrap(), vec![3]);
+    assert!(phone.private_by_default().unwrap());
+    assert_eq!(*pulled_counts.lock().unwrap(), vec![4]);
     // A cota chega junto, e a segunda sincronização não duplica.
     client::sync_with(&phone, &peer).unwrap();
     let usage = crate::usage::samples(&phone, None).unwrap();

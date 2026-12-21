@@ -939,6 +939,12 @@ const ICONS: Record<string, React.ReactNode> = {
       <path d="M8 11V7a4 4 0 0 1 8 0v4" />
     </>
   ),
+  unlock: (
+    <>
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 7.6-1.7" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 18 }: { name: keyof typeof ICONS; size?: number }) {
@@ -1702,7 +1708,7 @@ function Projects({
       <label className="toggle-row">
         <span className="toggle-text">
           <strong>Privado por padrão</strong>
-          <span className="muted">Oculta tarefas sem projeto do MCP e cria novos projetos como privados.</span>
+          <span className="muted">Oculta tarefas e decisões sem projeto do MCP e cria novos projetos como privados.</span>
         </span>
         <input
           type="checkbox"
@@ -1730,7 +1736,7 @@ function Projects({
             </option>
           ))}
         </select>
-        <label className="check project-private-check" title="Invisível e inacessível via MCP">
+        <label className="project-private-check" title="Invisível e inacessível via MCP">
           <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} />
           Privado
         </label>
@@ -1789,7 +1795,7 @@ function ProjectRow({ project, run, onChooseFolder }: { project: ProjectView; ru
           onClick={() => run(() => api.editProject(project.id, { private: !project.private }))}
           title={project.private ? "Projeto privado (invisível via MCP). Clique para tornar público." : "Visível via MCP. Clique para tornar privado."}
         >
-          <Icon name="lock" size={14} />
+          <Icon name={project.private ? "lock" : "unlock"} size={14} />
           {project.private ? "Privado" : "Público"}
         </button>
         <button

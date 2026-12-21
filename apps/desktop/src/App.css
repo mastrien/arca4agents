@@ -1207,6 +1207,10 @@ input[type="checkbox"] {
 }
 
 .project-private-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
   white-space: nowrap;
   font-size: 13px;
 }

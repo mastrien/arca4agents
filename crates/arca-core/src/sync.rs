@@ -486,7 +486,20 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
 
   for row in &set.projects {
     let applied = match local_clock(&tx, "projects", &row.uuid)? {
-      Some((_, clock)) if clock >= row.sync_clock => false,
+      Some((_, clock)) if clock > row.sync_clock => false,
+      Some((id, clock)) if clock == row.sync_clock => {
+        // Backfill seguro após upgrade de par legado que recebeu esta mesma versão sem `private`:
+        // só promove 0 -> 1 quando `row.private == Some(true)`, sem loop de sincronização.
+        if row.private == Some(true) {
+          let rows = tx.execute(
+            "UPDATE projects SET private = 1, sync_clock = ?1 WHERE project_id = ?2 AND private = 0",
+            params![row.sync_clock, id],
+          )?;
+          rows > 0
+        } else {
+          false
+        }
+      }
       Some((id, _)) => {
         let name = free_project_name(&tx, &row.name, Some(id))?;
         tx.execute(
@@ -1725,5 +1738,50 @@ mod tests {
     let stale_rep = apply(&pc, &stale_set, false).unwrap();
     assert_eq!(stale_rep.skipped, 1);
     assert!(!pc.private_by_default().unwrap());
+  }
+
+  #[test]
+  fn legacy_phone_upgrade_backfills_private_flag_and_does_not_expose_project() {
+    let pc = Database::open_in_memory().unwrap();
+    let phone = Database::open_in_memory().unwrap();
+
+    let pc_pid = pc.add_project_with_privacy("sigilo", Policy::Own, true).unwrap();
+    pc.set_private_by_default(true).unwrap();
+
+    // 1. Simula sync inicial enquanto o celular ainda rodava versão legada:
+    //    descarta `private` do projeto e `private_default`, mas avança `last_pulled` para o cursor do PC.
+    let initial_pull = changes_since(&pc, "", Some(&phone.device_id()), true).unwrap();
+    let mut legacy_pull = initial_pull.clone();
+    legacy_pull.private_default = None;
+    for proj in &mut legacy_pull.projects {
+      proj.private = None;
+    }
+    apply(&phone, &legacy_pull, true).unwrap();
+    save_peer(&phone, &pc.device_id(), "PC", "http://127.0.0.1:1", "tok").unwrap();
+    update_peer_cursors(&phone, &pc.device_id(), &initial_pull.cursor, "").unwrap();
+
+    assert!(!phone.get_projects().unwrap()[0].private);
+    assert!(!phone.private_by_default().unwrap());
+
+    // 2. Celular atualiza (migration 16 reseta cursores de sync_peers) e sincroniza de novo.
+    phone.conn().execute("UPDATE sync_peers SET last_pulled = '', last_pushed = ''", []).unwrap();
+    let peer = peers(&phone).unwrap().remove(0);
+    let mut cursors = Cursors { pulled: peer.last_pulled, pushed: peer.last_pushed };
+    let (_, on_phone) = sync(&phone, &pc, &mut cursors);
+    assert_eq!(on_phone.applied, 2, "deve aplicar backfill de project.private e private_default");
+    assert!(phone.get_projects().unwrap()[0].private);
+    assert!(phone.private_by_default().unwrap());
+
+    // 3. Celular edita outro campo do projeto e envia push: o projeto continua privado no PC.
+    let phone_pid = phone.get_projects().unwrap()[0].id;
+    phone.set_project_policy(phone_pid, Policy::All).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    let pc_proj = pc.get_project(pc_pid).unwrap();
+    assert_eq!(pc_proj.policy, Policy::All);
+    assert!(pc_proj.private, "edição no celular após upgrade não pode expor projeto privado no PC");
+
+    // 4. Novo sync sem mudanças converge sem loop.
+    let (s_idle, c_idle) = sync(&phone, &pc, &mut cursors);
+    assert_eq!((s_idle.applied, c_idle.applied), (0, 0));
   }
 }

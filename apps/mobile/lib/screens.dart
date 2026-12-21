@@ -1947,7 +1947,7 @@ void openProjects(BuildContext context, ArcaStore store) {
                           child: SwitchListTile(
                             title: const Text('Privado por padrão', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
                             subtitle: Text(
-                              'Oculta tarefas sem projeto do MCP e cria novos projetos como privados.',
+                              'Oculta tarefas e decisões sem projeto do MCP e cria novos projetos como privados.',
                               style: TextStyle(fontSize: 13, color: c.muted),
                             ),
                             value: privateDefault,
