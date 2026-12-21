@@ -2,7 +2,7 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
-## Próxima versão
+## v0.14.2 — 2026-12-20
 
 - **Botão `← Quadro` padronizado (desktop):** estilo transparente (`btn-ghost`) da tela de Datas aplicado também nas telas de Decisões e Gráficos.
 
