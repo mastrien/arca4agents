@@ -489,12 +489,19 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       Some((_, clock)) if clock > row.sync_clock => false,
       Some((id, clock)) if clock == row.sync_clock => {
         // Backfill seguro após upgrade de par legado que recebeu esta mesma versão sem `private`:
-        // só promove 0 -> 1 quando `row.private == Some(true)`, sem loop de sincronização.
+        // passa por `sync_clock = NULL` -> `row.sync_clock` dentro da transação para não disparar
+        // `projects_sync_update` (`WHEN NEW.sync_clock IS OLD.sync_clock`) e preservar o relógio remoto.
         if row.private == Some(true) {
           let rows = tx.execute(
-            "UPDATE projects SET private = 1, sync_clock = ?1 WHERE project_id = ?2 AND private = 0",
-            params![row.sync_clock, id],
+            "UPDATE projects SET private = 1, sync_clock = NULL WHERE project_id = ?1 AND private = 0",
+            params![id],
           )?;
+          if rows > 0 {
+            tx.execute(
+              "UPDATE projects SET sync_clock = ?1 WHERE project_id = ?2",
+              params![row.sync_clock, id],
+            )?;
+          }
           rows > 0
         } else {
           false
@@ -1746,15 +1753,23 @@ mod tests {
     let phone = Database::open_in_memory().unwrap();
 
     let pc_pid = pc.add_project_with_privacy("sigilo", Policy::Own, true).unwrap();
+    pc.set_project_muted(pc_pid, true).unwrap();
     pc.set_private_by_default(true).unwrap();
 
+    let pc_clock_before: String = pc.conn().query_row(
+      "SELECT sync_clock FROM projects WHERE project_id = ?1",
+      params![pc_pid],
+      |r| r.get(0),
+    ).unwrap();
+
     // 1. Simula sync inicial enquanto o celular ainda rodava versão legada:
-    //    descarta `private` do projeto e `private_default`, mas avança `last_pulled` para o cursor do PC.
+    //    descarta `private`, `muted` e `private_default`, mas avança `last_pulled` para o cursor do PC.
     let initial_pull = changes_since(&pc, "", Some(&phone.device_id()), true).unwrap();
     let mut legacy_pull = initial_pull.clone();
     legacy_pull.private_default = None;
     for proj in &mut legacy_pull.projects {
       proj.private = None;
+      proj.muted = None;
     }
     apply(&phone, &legacy_pull, true).unwrap();
     save_peer(&phone, &pc.device_id(), "PC", "http://127.0.0.1:1", "tok").unwrap();
@@ -1769,11 +1784,22 @@ mod tests {
     let mut cursors = Cursors { pulled: peer.last_pulled, pushed: peer.last_pushed };
     let (_, on_phone) = sync(&phone, &pc, &mut cursors);
     assert_eq!(on_phone.applied, 2, "deve aplicar backfill de project.private e private_default");
-    assert!(phone.get_projects().unwrap()[0].private);
+    let phone_pid = phone.get_projects().unwrap()[0].id;
+    assert!(phone.get_project(phone_pid).unwrap().private);
     assert!(phone.private_by_default().unwrap());
 
+    // O backfill preserva o sync_clock remoto (não dispara projects_sync_update) e converge sem eco.
+    let phone_clock_after: String = phone.conn().query_row(
+      "SELECT sync_clock FROM projects WHERE project_id = ?1",
+      params![phone_pid],
+      |r| r.get(0),
+    ).unwrap();
+    assert_eq!(phone_clock_after, pc_clock_before, "backfill não pode gerar sync_clock local novo");
+    let (s_immediate, c_immediate) = sync(&phone, &pc, &mut cursors);
+    assert_eq!((s_immediate.applied, c_immediate.applied), (0, 0), "não pode haver eco espúrio após backfill");
+    assert!(pc.get_project(pc_pid).unwrap().muted, "backfill não pode sobrescrever muted no PC");
+
     // 3. Celular edita outro campo do projeto e envia push: o projeto continua privado no PC.
-    let phone_pid = phone.get_projects().unwrap()[0].id;
     phone.set_project_policy(phone_pid, Policy::All).unwrap();
     sync(&phone, &pc, &mut cursors);
     let pc_proj = pc.get_project(pc_pid).unwrap();

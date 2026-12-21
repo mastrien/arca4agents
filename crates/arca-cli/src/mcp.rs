@@ -1527,8 +1527,8 @@ mod tests {
     let server = server_with(|db| {
       let pub_p = db.add_project("publico", Policy::All).unwrap();
       let priv_p = db.add_project_with_privacy("sigilo", Policy::All, true).unwrap();
-      db.link_folder(pub_p, "/workspace/publico").unwrap();
-      db.link_folder(priv_p, "/workspace/sigilo").unwrap();
+      db.link_folder(pub_p, &paths::normalize("/workspace/publico").unwrap()).unwrap();
+      db.link_folder(priv_p, &paths::normalize("/workspace/sigilo").unwrap()).unwrap();
       pub_task_id = user_task(db, "tarefa publica", Some(pub_p));
       priv_task_id = user_task(db, "tarefa secreta", Some(priv_p));
       priv_decision_id = db.create_decision(&NewDecision {
@@ -1548,6 +1548,12 @@ mod tests {
     let projects: Value = serde_json::from_str(&server.list_projects().unwrap()).unwrap();
     let names: Vec<&str> = projects.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
     assert_eq!(names, vec!["publico"]);
+
+    // Controle positivo: project_for_cwd em pasta de projeto público resolve normalmente.
+    let cwd_pub: Value = serde_json::from_str(&server.project_for_cwd(Parameters(ProjectForCwdParams {
+      cwd: "/workspace/publico".into(),
+    })).unwrap()).unwrap();
+    assert_eq!(cwd_pub["project"]["name"].as_str(), Some("publico"));
 
     // project_for_cwd em pasta de projeto privado não vaza existência nem nome.
     let cwd_priv: Value = serde_json::from_str(&server.project_for_cwd(Parameters(ProjectForCwdParams {
@@ -1774,10 +1780,17 @@ mod tests {
       let pub_p = db.add_project("publico", Policy::Own).unwrap();
       target_pid = db.add_project("destino", Policy::Own).unwrap();
       let priv_p = db.add_project_with_privacy("sigilo", Policy::All, true).unwrap();
-      db.link_folder(priv_p, "/workspace/priv-a").unwrap();
-      db.link_folder(priv_p, "/workspace/priv-b").unwrap();
-      // Sessão de hook aberta na primeira pasta do projeto privado.
-      db.upsert_session("hook-priv", "claude-code", Some(priv_p), "/workspace/priv-a", SessionState::Waiting).unwrap();
+      let pub_a = paths::normalize("/workspace/pub-a").unwrap();
+      let pub_b = paths::normalize("/workspace/pub-b").unwrap();
+      let priv_a = paths::normalize("/workspace/priv-a").unwrap();
+      let priv_b = paths::normalize("/workspace/priv-b").unwrap();
+      db.link_folder(pub_p, &pub_a).unwrap();
+      db.link_folder(pub_p, &pub_b).unwrap();
+      db.link_folder(priv_p, &priv_a).unwrap();
+      db.link_folder(priv_p, &priv_b).unwrap();
+      // Sessão de hook aberta na primeira pasta de cada projeto (público e privado).
+      db.upsert_session("hook-pub", "claude-code", Some(pub_p), &pub_a, SessionState::Waiting).unwrap();
+      db.upsert_session("hook-priv", "claude-code", Some(priv_p), &priv_a, SessionState::Waiting).unwrap();
 
       pub_task_id = user_task(db, "tarefa publica", Some(pub_p));
       let priv_task_id = user_task(db, "tarefa secreta", Some(priv_p));
@@ -1796,7 +1809,15 @@ mod tests {
       }).unwrap();
     });
 
-    // 1. activity_session não reutiliza sessão de hook em outra pasta do mesmo projeto privado.
+    // 1. Controle positivo: em projeto público, reutiliza a sessão de hook de outra pasta do mesmo projeto;
+    //    em projeto privado, activity_session NÃO reutiliza sessão de hook em outra pasta do mesmo projeto.
+    let act_pub: Value = serde_json::from_str(&server.report_activity(Parameters(ReportActivityParams {
+      state: StateParam::Working,
+      cwd: Some("/workspace/pub-b".into()),
+    })).unwrap()).unwrap();
+    assert_eq!(act_pub["session_id"].as_str(), Some("hook-pub"));
+    assert_eq!(act_pub["project"].as_str(), Some("publico"));
+
     let act: Value = serde_json::from_str(&server.report_activity(Parameters(ReportActivityParams {
       state: StateParam::Working,
       cwd: Some("/workspace/priv-b".into()),
