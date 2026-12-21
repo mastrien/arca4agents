@@ -222,7 +222,8 @@ pub mod server {
           + set.tracked_dates.len()
           + set.decisions.len()
           + set.decision_attachments.len()
-          + set.tombstones.len();
+          + set.tombstones.len()
+          + usize::from(set.private_default.is_some());
         Ok((serde_json::to_string(&set)?, Some(Event::Pulled { client, name: name.clone(), rows })))
       }
       _ => anyhow::bail!("rota desconhecida: {path}"),
@@ -343,7 +344,8 @@ pub mod client {
       + outgoing.birthdays.len()
       + outgoing.tracked_dates.len()
       + outgoing.decisions.len()
-      + outgoing.decision_attachments.len();
+      + outgoing.decision_attachments.len()
+      + usize::from(outgoing.private_default.is_some());
     let new_pushed = if pushed.applied + pushed.skipped < expected_rows {
       peer.last_pushed.as_str()
     } else {
@@ -461,14 +463,12 @@ mod tests {
 
   #[test]
   fn client_keeps_last_pushed_when_legacy_server_drops_decisions() {
-    let dir = std::env::temp_dir().join(format!("arca-net-legacy-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let port = 41000 + (std::process::id() % 18000) as u16;
-    let url = format!("http://127.0.0.1:{port}");
     let device = "legacy-srv".to_string();
     let token = "tok".to_string();
 
-    let server = tiny_http::Server::http(format!("127.0.0.1:{port}")).unwrap();
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let port = server.server_addr().to_ip().unwrap().port();
+    let url = format!("http://127.0.0.1:{port}");
     let srv_device = device.clone();
     let handle = std::thread::spawn(move || {
       // Simula servidor legado que ignora decisions (applied=0, skipped=0).
@@ -501,7 +501,37 @@ mod tests {
     assert_eq!(after.last_pushed, "", "não deve avançar cursor quando o servidor ignora decisions");
 
     handle.join().unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn client_keeps_last_pushed_when_legacy_server_drops_private_default() {
+    let device = "legacy-srv-priv".to_string();
+    let token = "tok".to_string();
+
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let port = server.server_addr().to_ip().unwrap().port();
+    let url = format!("http://127.0.0.1:{port}");
+    let srv_device = device.clone();
+    let handle = std::thread::spawn(move || {
+      for req in server.incoming_requests().take(2) {
+        let body = if req.url() == "/sync/push" {
+          r#"{"applied":0,"skipped":0,"deleted":0,"archived":0}"#.to_string()
+        } else {
+          format!(r#"{{"device":"{srv_device}","cursor":"","projects":[],"tasks":[],"history":[],"suggestions":[],"tombstones":[],"sessions":[]}}"#)
+        };
+        let _ = req.respond(tiny_http::Response::from_string(body));
+      }
+    });
+
+    let phone = Database::open_in_memory().unwrap();
+    crate::sync::save_peer(&phone, &device, "Legacy PC", &url, &token).unwrap();
+    phone.set_private_by_default(true).unwrap();
+    let peer = crate::sync::peers(&phone).unwrap().remove(0);
+    client::sync_with(&phone, &peer).unwrap();
+    let after = crate::sync::peers(&phone).unwrap().remove(0);
+    assert_eq!(after.last_pushed, "", "não deve avançar cursor quando o servidor ignora private_default");
+
+    handle.join().unwrap();
   }
 
   #[test]

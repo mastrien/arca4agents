@@ -65,6 +65,8 @@ export interface ProjectView {
   done: number;
   /** Silenciado: fora dos seletores e filtros, mas segue no histórico e nas estatísticas. */
   muted: boolean;
+  /** Privado: completamente invisível e inacessível via MCP. */
+  private: boolean;
 }
 
 /** Projetos que aparecem para escolher: os não silenciados, mais `keep` (o já escolhido). */
@@ -222,6 +224,7 @@ export interface Board {
   projects: ProjectView[];
   upcoming_soon: UpcomingItemView[];
   window_minutes: number;
+  private_default: boolean;
 }
 
 export interface HistoryView {
@@ -308,6 +311,7 @@ export interface ProjectChanges {
   policy?: Policy;
   active_window?: number;
   muted?: boolean;
+  private?: boolean;
 }
 
 export const api = {
@@ -335,9 +339,12 @@ export const api = {
   refreshAntigravityUsage: () => invoke<void>("refresh_antigravity_usage"),
   usageHidden: () => invoke<string[]>("usage_hidden"),
   setUsageHidden: (keys: string[]) => invoke<string[]>("set_usage_hidden", { keys }),
-  addProject: (name: string, policy: Policy) => invoke<number>("add_project", { name, policy }),
+  addProject: (name: string, policy: Policy, isPrivate?: boolean) =>
+    invoke<number>("add_project", { name, policy, private: isPrivate ?? null }),
   editProject: (id: number, changes: ProjectChanges) => invoke<void>("edit_project", { id, changes }),
   deleteProject: (id: number) => invoke<void>("delete_project", { id }),
+  privateDefault: () => invoke<boolean>("private_default"),
+  setPrivateDefault: (enabled: boolean) => invoke<boolean>("set_private_default", { enabled }),
   linkFolder: (id: number, folder: string) => invoke<void>("link_folder", { id, folder }),
   unlinkFolder: (folder: string) => invoke<void>("unlink_folder", { folder }),
   syncStatus: () => invoke<SyncStatus>("sync_status"),

@@ -1206,6 +1206,42 @@ input[type="checkbox"] {
   font-weight: 600;
 }
 
+.project-private-check {
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.btn-private {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.btn-private.is-private {
+  background: var(--attention-tint);
+  border-color: var(--attention-line);
+  color: var(--attention);
+}
+
+.project-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-private-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--attention-tint);
+  color: var(--attention);
+  border: 1px solid var(--attention-line);
+}
+
 .folders {
   display: flex;
   flex-wrap: wrap;

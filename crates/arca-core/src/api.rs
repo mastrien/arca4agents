@@ -112,6 +112,8 @@ pub struct ProjectView {
   /// Silenciado: os apps o tiram dos seletores e filtros de tarefas, mas ele segue no histórico,
   /// nas estatísticas e na lista de projetos.
   pub muted: bool,
+  /// Privado: completamente invisível e inacessível via MCP.
+  pub private: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -227,6 +229,8 @@ pub struct Board {
   pub upcoming_soon: Vec<UpcomingItemView>,
   /// Minutos até "trabalhando" virar "possivelmente parada" (janela global).
   pub window_minutes: i64,
+  /// Padrão global de privacidade (oculta tarefas sem projeto e faz novos projetos nascerem privados).
+  pub private_default: bool,
 }
 
 /// Filtro do board: projeto (por nome) e quais autores mostrar.
@@ -352,6 +356,7 @@ fn project_view(project: &Project) -> ProjectView {
     cart: project.cart,
     done: project.done,
     muted: project.muted,
+    private: project.private,
   }
 }
 
@@ -404,6 +409,7 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
     projects: db.get_projects()?.iter().map(project_view).collect(),
     upcoming_soon: collect_upcoming(db, today, project, Some(UPCOMING_SOON_DAYS))?,
     window_minutes: window.default,
+    private_default: db.private_by_default()?,
   })
 }
 
@@ -698,11 +704,28 @@ fn parse_policy(value: &str) -> Result<Policy> {
 }
 
 pub fn add_project(db: &Database, name: &str, policy: &str) -> Result<i64> {
+  add_project_with_privacy(db, name, policy, None)
+}
+
+pub fn add_project_with_privacy(db: &Database, name: &str, policy: &str, private: Option<bool>) -> Result<i64> {
   let name = name.trim();
   if name.is_empty() {
     anyhow::bail!("O projeto precisa de um nome");
   }
-  db.add_project(name, parse_policy(policy)?)
+  let is_private = match private {
+    Some(value) => value,
+    None => db.private_by_default()?,
+  };
+  db.add_project_with_privacy(name, parse_policy(policy)?, is_private)
+}
+
+pub fn private_default(db: &Database) -> Result<bool> {
+  db.private_by_default()
+}
+
+pub fn set_private_default(db: &Database, enabled: bool) -> Result<bool> {
+  db.set_private_by_default(enabled)?;
+  Ok(enabled)
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -712,6 +735,7 @@ pub struct ProjectChanges {
   /// Minutos; 0 volta a usar a janela global.
   pub active_window: Option<i64>,
   pub muted: Option<bool>,
+  pub private: Option<bool>,
 }
 
 pub fn edit_project(db: &Database, id: i64, changes: &ProjectChanges) -> Result<()> {
@@ -726,6 +750,9 @@ pub fn edit_project(db: &Database, id: i64, changes: &ProjectChanges) -> Result<
   }
   if let Some(muted) = changes.muted {
     db.set_project_muted(id, muted)?;
+  }
+  if let Some(private) = changes.private {
+    db.set_project_private(id, private)?;
   }
   Ok(())
 }
@@ -1409,5 +1436,33 @@ mod tests {
       notes: None,
     }).unwrap();
     assert_eq!(alt_res.selected_options, vec!["a", "b"]);
+  }
+
+  #[test]
+  fn private_projects_inherit_global_default_and_toggle_via_edit() {
+    let db = Database::open_in_memory().unwrap();
+    assert!(!private_default(&db).unwrap());
+    assert!(!board(&db, &BoardFilter::default()).unwrap().private_default);
+
+    let p_pub = add_project(&db, "aberto", "OWN").unwrap();
+    assert!(!db.get_project(p_pub).unwrap().private);
+
+    assert!(set_private_default(&db, true).unwrap());
+    assert!(private_default(&db).unwrap());
+    assert!(board(&db, &BoardFilter::default()).unwrap().private_default);
+
+    // Novo projeto sem override herda private_default = true.
+    let p_inherited = add_project(&db, "pessoal", "OWN").unwrap();
+    assert!(db.get_project(p_inherited).unwrap().private);
+
+    // Override explícito para público funciona mesmo com private_default = true.
+    let p_override = add_project_with_privacy(&db, "publico-explicito", "OWN", Some(false)).unwrap();
+    assert!(!db.get_project(p_override).unwrap().private);
+
+    // Edição parcial preserva flag private; edição explícita alterna.
+    edit_project(&db, p_inherited, &ProjectChanges { policy: Some("ALL".into()), ..Default::default() }).unwrap();
+    assert!(db.get_project(p_inherited).unwrap().private);
+    edit_project(&db, p_inherited, &ProjectChanges { private: Some(false), ..Default::default() }).unwrap();
+    assert!(!db.get_project(p_inherited).unwrap().private);
   }
 }

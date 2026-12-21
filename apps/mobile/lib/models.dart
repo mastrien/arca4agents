@@ -121,6 +121,8 @@ class ProjectView {
   final int shelf, cart, done;
   /// Silenciado: fora dos seletores e filtros, mas segue no histórico e nas estatísticas.
   final bool muted;
+  /// Privado: completamente invisível e inacessível via MCP.
+  final bool private;
 
   ProjectView.fromJson(Map<String, dynamic> j)
       : id = j['id'],
@@ -129,7 +131,8 @@ class ProjectView {
         shelf = j['shelf'],
         cart = j['cart'],
         done = j['done'],
-        muted = j['muted'] ?? false;
+        muted = j['muted'] ?? false,
+        private = j['private'] ?? false;
 }
 
 /// Projetos que aparecem para escolher: os não silenciados, mais `keep` (o já escolhido).
@@ -217,6 +220,7 @@ class Board {
   final List<ProjectView> projects;
   final List<UpcomingItemView> upcomingSoon;
   final int windowMinutes;
+  final bool privateDefault;
 
   Board.fromJson(Map<String, dynamic> j)
       : today = j['today'],
@@ -230,7 +234,8 @@ class Board {
             : _list(j['pending_decisions'], DecisionSummaryView.fromJson),
         projects = _list(j['projects'], ProjectView.fromJson),
         upcomingSoon = j['upcoming_soon'] == null ? const [] : _list(j['upcoming_soon'], UpcomingItemView.fromJson),
-        windowMinutes = j['window_minutes'] ?? 10;
+        windowMinutes = j['window_minutes'] ?? 10,
+        privateDefault = j['private_default'] ?? false;
 
   List<TaskView> tasks(String status) => switch (status) { 'SHELF' => shelf, 'CART' => cart, _ => done };
 }

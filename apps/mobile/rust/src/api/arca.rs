@@ -171,8 +171,16 @@ pub fn set_usage_hidden(keys: String) -> Result<String> {
   with_db(|db| json(&arca_core::usage::set_hidden(db, &keys)?))
 }
 
-pub fn add_project(name: String, policy: String) -> Result<i64> {
-  with_db(|db| api::add_project(db, &name, &policy))
+pub fn add_project(name: String, policy: String, private: Option<bool>) -> Result<i64> {
+  with_db(|db| api::add_project_with_privacy(db, &name, &policy, private))
+}
+
+pub fn private_default() -> Result<bool> {
+  with_db(api::private_default)
+}
+
+pub fn set_private_default(enabled: bool) -> Result<bool> {
+  with_db(|db| api::set_private_default(db, enabled))
 }
 
 pub fn edit_project(id: i64, changes: String) -> Result<()> {

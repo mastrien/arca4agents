@@ -2,6 +2,10 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
+## Próxima versão
+
+- **Projetos privados e padrão privado no MCP:** projetos podem ser marcados como privados (completamente invisíveis e inacessíveis via MCP, sem vazar existência ou nome), e o padrão global **Privado por padrão** oculta tarefas e decisões sem projeto do MCP além de fazer novos projetos nascerem privados (desktop, celular, CLI `arca project private|public` / `arca config private-default` e sincronização).
+
 ## v0.14.2 — 2026-12-20
 
 - **Botão `← Quadro` padronizado (desktop):** estilo transparente (`btn-ghost`) da tela de Datas aplicado também nas telas de Decisões e Gráficos.

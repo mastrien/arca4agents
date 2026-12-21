@@ -526,6 +526,14 @@ enum ProjectCommands {
         /// What agents may do with the project's tasks
         #[arg(long, value_enum, default_value_t = PolicyArg::Own)]
         policy: PolicyArg,
+
+        /// Mark the project as private (completely invisible via MCP)
+        #[arg(long, conflicts_with = "public")]
+        private: bool,
+
+        /// Mark the project as public (overrides private-default)
+        #[arg(long, conflicts_with = "private")]
+        public: bool,
     },
     /// List projects with folders and task counts
     List,
@@ -545,6 +553,10 @@ enum ProjectCommands {
     Mute { name: String },
     /// Unmute a project
     Unmute { name: String },
+    /// Mark a project as private (completely invisible and inaccessible via MCP)
+    Private { name: String },
+    /// Make a private project visible via MCP again
+    Public { name: String },
     /// Link a folder to a project (default: current folder)
     Link { name: String, folder: Option<String> },
     /// Unlink a folder (default: current folder)
@@ -553,10 +565,27 @@ enum ProjectCommands {
     Which { folder: Option<String> },
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum ToggleArg {
+    On,
+    Off,
+}
+
+impl From<ToggleArg> for bool {
+    fn from(value: ToggleArg) -> Self {
+        matches!(value, ToggleArg::On)
+    }
+}
+
 #[derive(Subcommand)]
 enum ConfigCommands {
     /// Minutes an agent counts as "working" after its last signal (default 10)
     ActiveWindow { minutes: Option<i64> },
+    /// Hide unassigned tasks from MCP and default new projects to private (on/off)
+    PrivateDefault {
+        #[arg(value_enum)]
+        value: Option<ToggleArg>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -627,7 +656,10 @@ fn run(action: Commands) -> anyhow::Result<()> {
         Commands::Check => arca::check(&db),
         Commands::History => arca::history(&db),
         Commands::Project {action} => match action {
-            ProjectCommands::Add {name, policy} => arca::project_add(&db, &name, policy.into()),
+            ProjectCommands::Add {name, policy, private, public} => {
+                let privacy = if private { Some(true) } else if public { Some(false) } else { None };
+                arca::project_add(&db, &name, policy.into(), privacy)
+            }
             ProjectCommands::List => arca::project_list(&db),
             ProjectCommands::Rename {name, new_name} => arca::project_rename(&db, &name, &new_name),
             ProjectCommands::Delete {name} => arca::project_delete(&db, &name),
@@ -635,6 +667,8 @@ fn run(action: Commands) -> anyhow::Result<()> {
             ProjectCommands::Policy {name, policy} => arca::project_policy(&db, &name, policy.into()),
             ProjectCommands::Mute {name} => arca::project_mute(&db, &name, true),
             ProjectCommands::Unmute {name} => arca::project_mute(&db, &name, false),
+            ProjectCommands::Private {name} => arca::project_private(&db, &name, true),
+            ProjectCommands::Public {name} => arca::project_private(&db, &name, false),
             ProjectCommands::Link {name, folder} => arca::project_link(&db, &name, folder.as_deref()),
             ProjectCommands::Unlink {folder} => arca::project_unlink(&db, folder.as_deref()),
             ProjectCommands::Which {folder} => arca::project_which(&db, folder.as_deref()),
@@ -653,6 +687,7 @@ fn run(action: Commands) -> anyhow::Result<()> {
         Commands::Agents {all, window} => arca::agents(&db, all, window),
         Commands::Config {action} => match action {
             ConfigCommands::ActiveWindow {minutes} => arca::config_active_window(&db, minutes),
+            ConfigCommands::PrivateDefault {value} => arca::config_private_default(&db, value.map(Into::into)),
         },
         Commands::Serve {port, bind, no_qr} => arca::serve(db, &bind, port, !no_qr),
         Commands::Sync {action} => match action {

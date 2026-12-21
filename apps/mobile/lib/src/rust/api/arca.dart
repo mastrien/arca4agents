@@ -115,7 +115,18 @@ Future<String> setUsageHidden({required String keys}) =>
 Future<PlatformInt64> addProject({
   required String name,
   required String policy,
-}) => RustLib.instance.api.crateApiArcaAddProject(name: name, policy: policy);
+  bool? private,
+}) => RustLib.instance.api.crateApiArcaAddProject(
+  name: name,
+  policy: policy,
+  private: private,
+);
+
+Future<bool> privateDefault() =>
+    RustLib.instance.api.crateApiArcaPrivateDefault();
+
+Future<bool> setPrivateDefault({required bool enabled}) =>
+    RustLib.instance.api.crateApiArcaSetPrivateDefault(enabled: enabled);
 
 Future<void> editProject({
   required PlatformInt64 id,
