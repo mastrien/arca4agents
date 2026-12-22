@@ -2801,6 +2801,39 @@ mod tests {
   }
 
   #[test]
+  fn the_task_links_migration_asks_for_everything_again() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    register_sync_functions(&conn, &Arc::new(Mutex::new(Hlc::new("d")))).unwrap();
+    MIGRATIONS.to_version(&mut conn, 21).unwrap();
+    conn.execute("INSERT INTO sync_peers (peer_device, name, url, token, last_pulled, last_pushed) VALUES ('p', 'PC', 'u', 't', '5', '7')", []).unwrap();
+    MIGRATIONS.to_version(&mut conn, 22).unwrap();
+    let cursors: (String, String) = conn.query_row("SELECT last_pulled, last_pushed FROM sync_peers", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(cursors, ("".into(), "7".into()));
+  }
+
+  #[test]
+  fn task_link_clock_survives_reopening() {
+    let dir = std::env::temp_dir().join(format!("arca-link-clock-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("arca.db");
+    let _ = std::fs::remove_file(&path);
+    // Uma ligação de um aparelho com o relógio adiantado é a escrita mais nova do banco.
+    let ahead = crate::clock::format(9_000_000_000_000, 0, "outro");
+    let task = |db: &Database, title| db.add_task(NewTask { title, created_by: USER, ..Default::default() }).unwrap();
+    {
+      let db = Database::init(&path).unwrap();
+      let (a, b) = (task(&db, "a"), task(&db, "b"));
+      db.conn().execute("INSERT INTO task_links (task_id, blocker_id, created_by, uuid, sync_clock) VALUES (?1, ?2, 'user', 'u', ?3)", params![a, b, ahead]).unwrap();
+    }
+    let db = Database::init(&path).unwrap();
+    let id = task(&db, "c");
+    let clock: String = db.conn().query_row("SELECT sync_clock FROM tasks WHERE task_id = ?1", [id], |r| r.get(0)).unwrap();
+    assert!(clock > ahead, "{clock}");
+    drop(db);
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
   fn cart_limit_clock_survives_reopening() {
     let dir = std::env::temp_dir().join(format!("arca-cart-limit-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

@@ -409,6 +409,8 @@ mod tests {
 
     let pc = Database::init(&pc_path).unwrap();
     pc.add_task(NewTask { title: "Do PC", daily: false, status: Status::Cart, due_date: None, project_id: None, created_by: USER, ..Default::default() }).unwrap();
+    let first = pc.add_task(NewTask { title: "Antes", created_by: USER, ..Default::default() }).unwrap();
+    pc.link_tasks(1, first, USER).unwrap();
     let reading = crate::usage::Reading { window_key: "five_hour".into(), used_percent: 42.0, window_minutes: Some(300), resets_at: None };
     crate::usage::record(&pc, crate::usage::CLAUDE_CODE, &[reading], crate::dates::now()).unwrap();
     pc.upsert_session("s1", "codex", None, "/x", crate::persistence::SessionState::Working).unwrap();
@@ -454,12 +456,13 @@ mod tests {
       peer
     }).expect("o servidor não subiu");
     let report = client::sync_with(&phone, &peer).unwrap();
-    assert_eq!(report.pulled.applied, 5); // 1 task + 1 decision + 1 attachment + 1 private_default + 1 cart_limit
-    assert_eq!(phone.get_tasks(Default::default()).unwrap()[0].title, "Do PC");
+    assert_eq!(report.pulled.applied, 7); // 2 tasks + 1 ligação + 1 decision + 1 attachment + 1 private_default + 1 cart_limit
+    assert!(phone.get_tasks(Default::default()).unwrap().iter().any(|t| t.title == "Do PC"));
+    assert_eq!(phone.blockers().unwrap().len(), 1);
     assert_eq!(phone.list_decisions(None, None).unwrap().len(), 1);
     assert!(phone.private_by_default().unwrap());
     assert_eq!(phone.cart_limit().unwrap(), Some(7));
-    assert_eq!(*pulled_counts.lock().unwrap(), vec![5]);
+    assert_eq!(*pulled_counts.lock().unwrap(), vec![7]);
     // A cota chega junto, e a segunda sincronização não duplica.
     client::sync_with(&phone, &peer).unwrap();
     let usage = crate::usage::samples(&phone, None).unwrap();

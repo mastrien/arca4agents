@@ -300,6 +300,9 @@ mod tests {
     assert_eq!(all.task_links.len(), 1);
     assert_eq!(sync::apply(&phone, &all, true).unwrap().applied, 0);
     assert_eq!(links(&phone), ["AB"]);
+    phone.conn().execute("DELETE FROM task_links", []).unwrap();
+    assert_eq!(sync::apply(&phone, &all, true).unwrap().applied, 0);
+    assert!(links(&phone).is_empty(), "removida aqui depois de enviada");
   }
 
   #[test]
@@ -352,9 +355,11 @@ mod tests {
       let (editor, linker) = if recurring_on_phone { (&phone, &pc) } else { (&pc, &phone) };
       editor.conn().execute("UPDATE tasks SET task_is_daily = 1 WHERE task_title = 'B'", []).unwrap();
       link(linker, "AB").unwrap();
-      for _ in 0..2 {
-        sync(&phone, &pc, &mut cursors);
-      }
+      sync(&phone, &pc, &mut cursors);
+      assert!(links(&phone).is_empty(), "{recurring_on_phone}");
+      // Nem por um instante: o PC não pode mostrar uma diária bloqueando até a próxima sincronização.
+      assert!(links(&pc).is_empty(), "{recurring_on_phone}");
+      sync(&phone, &pc, &mut cursors);
       assert!(links(&pc).is_empty() && links(&phone).is_empty(), "{recurring_on_phone}");
     }
   }
