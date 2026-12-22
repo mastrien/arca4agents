@@ -593,6 +593,16 @@ export default function App() {
             onPrivateDefault={(enabled) => run(() => api.setPrivateDefault(enabled))}
             onTaskSort={(sort) => run(() => api.setTaskSort(sort))}
             cartLimit={board.cart_limit}
+            cartLifetime={board.cart_lifetime}
+            onCartLifetime={(days) => run(() => api.setCartLifetime(days))}
+            cartAutoReturn={board.cart_auto_return}
+            onCartAutoReturn={async (enabled) => {
+              let notice: string | null = null;
+              await run(async () => {
+                notice = await api.setCartAutoReturn(enabled);
+              });
+              return notice;
+            }}
             onCartLimit={(limit) =>
               run(async () => {
                 await api.setCartLimit(limit);
@@ -1277,6 +1287,7 @@ function StreakBadge({ streak }: { streak: number }) {
 
 function Card({ task, run, moveTask, onEdit, showProject }: { task: TaskView; run: Run; moveTask: MoveTask; onEdit: (task: TaskView) => void; showProject: boolean }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [expiredOpen, setExpiredOpen] = useState(false);
   const working = task.working_agents.length > 0;
 
   return (
@@ -1285,6 +1296,35 @@ function Card({ task, run, moveTask, onEdit, showProject }: { task: TaskView; ru
         {task.position !== null && <span className="position">{task.position}</span>}
         <span>{task.title}</span>
       </div>
+      {/* Fora dos metadados: as ações do cartão os cobrem quando o mouse está em cima. */}
+      {task.expired_label && (
+        <div className="expired">
+          <button type="button" className="expired-mark" aria-expanded={expiredOpen} onClick={() => setExpiredOpen((open) => !open)}>
+            <Icon name="clock" size={12} />
+            {task.expired_label}
+          </button>
+          {expiredOpen && (
+            <>
+              <button type="button" onClick={() => moveTask(task.id, "DONE")}>
+                Concluir
+              </button>
+              <button type="button" onClick={() => moveTask(task.id, "SHELF")}>
+                Devolver à estante
+              </button>
+              <button
+                type="button"
+                title="Recomeça a contagem"
+                onClick={() => {
+                  setExpiredOpen(false);
+                  void run(() => api.keepTask(task.id));
+                }}
+              >
+                Mais dias
+              </button>
+            </>
+          )}
+        </div>
+      )}
       <div className="meta">
         {showProject && task.project && <ProjectTag name={task.project} />}
         {task.daily && (

@@ -1,6 +1,6 @@
 use crate::agents::{self, Activity, ActiveWindow};
 use crate::dates::{self, humanize_ago, humanize_due};
-use crate::persistence::{CartUsage, HistoryEntry, Policy, Project, Session, Status, Suggestion, Task, AGENT_PREFIX};
+use crate::persistence::{CartLifetime, CartUsage, HistoryEntry, Policy, Project, Session, Status, Suggestion, Task, AGENT_PREFIX};
 use crate::suggestions;
 use arca_core::api::{BirthdayView, DueState, UpcomingItemView, UpcomingKind};
 use chrono::{NaiveDate, NaiveDateTime};
@@ -17,6 +17,8 @@ pub struct ListStyle {
   /// Autor da tarefa (`--agents` / `--only-agents`).
   pub show_author: bool,
   pub today: NaiveDate,
+  /// Tempo de vida no carrinho, para marcar as vencidas.
+  pub lifetime: Option<CartLifetime>,
   /// Sequência de dias consecutivos concluídos por id de tarefa diária.
   pub streaks: HashMap<i64, u32>,
 }
@@ -60,6 +62,9 @@ fn task_tags(task: &Task, style: &ListStyle, show_done: bool) -> Vec<ColoredStri
   }
   if let Some(due) = task.due_date {
     tags.push(due_tag(due, style.today));
+  }
+  if let Some(expired) = style.lifetime.and_then(|l| l.expired_label(task, style.today)) {
+    tags.push(expired.red().bold());
   }
   if let Some(age) = task.age_label(style.today) {
     tags.push(format!("criada {age}").dimmed());
@@ -566,11 +571,17 @@ mod tests {
     let today = dates::today();
     let created = format!("{} 08:00:00", today - chrono::Duration::days(21));
     db.conn().execute("UPDATE tasks SET created_at = ?1", [&created]).unwrap();
-    let style = ListStyle { show_id: true, show_project: true, show_author: false, today, streaks: HashMap::new() };
+    let style = ListStyle { show_id: true, show_project: true, show_author: false, today, lifetime: db.cart_lifetime().unwrap(), streaks: HashMap::new() };
     let tags = |show_done| join_tags(task_tags(&db.get_task(id).unwrap(), &style, show_done));
     assert!(tags(true).contains("criada há 3 semanas"));
+    assert!(!tags(true).contains("no carrinho"));
+    db.change_task_status(id, Status::Cart).unwrap();
+    db.set_cart_lifetime(Some(5)).unwrap();
+    db.conn().execute("UPDATE tasks SET carted_at = DATETIME('now', 'localtime', '-6 days')", []).unwrap();
+    let style = ListStyle { lifetime: db.cart_lifetime().unwrap(), ..style };
+    assert!(join_tags(task_tags(&db.get_task(id).unwrap(), &style, true)).contains("há 6 dias no carrinho"));
     db.change_task_status(id, Status::Done).unwrap();
-    assert!(!tags(true).contains("criada"));
+    assert!(!join_tags(task_tags(&db.get_task(id).unwrap(), &style, true)).contains("criada"));
   }
 
   #[test]

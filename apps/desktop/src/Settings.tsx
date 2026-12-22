@@ -32,41 +32,69 @@ function Text({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
-const DEFAULT_CART_LIMIT = 7;
-
 /** Interruptor mais número. O número só é gravado ao sair do campo ou com Enter, e fora da faixa volta ao que era. */
-function CartLimit({ limit, onChange }: { limit: number | null; onChange: (limit: number | null) => void }) {
-  const [draft, setDraft] = useState(String(limit ?? DEFAULT_CART_LIMIT));
+function NumberSetting({
+  title,
+  children,
+  value,
+  max,
+  initial,
+  unit,
+  onChange,
+}: {
+  title: string;
+  children: React.ReactNode;
+  value: number | null;
+  max: number;
+  initial: number;
+  unit: string;
+  onChange: (value: number | null) => void;
+}) {
+  const [draft, setDraft] = useState(String(value ?? initial));
   useEffect(() => {
-    if (limit !== null) setDraft(String(limit));
-  }, [limit]);
+    if (value !== null) setDraft(String(value));
+  }, [value]);
 
   function commit() {
-    const value = Number(draft);
-    if (!Number.isInteger(value) || value < 1 || value > 99) setDraft(String(limit ?? DEFAULT_CART_LIMIT));
-    else if (value !== limit) onChange(value);
+    const next = Number(draft);
+    if (!Number.isInteger(next) || next < 1 || next > max) setDraft(String(value ?? initial));
+    else if (next !== value) onChange(next);
   }
 
   return (
     <div className="settings-row">
-      <Text title="Limite do carrinho">
-        Acima dele, a contagem fica vermelha e o app sugere devolver a tarefa mais antiga à estante. Conta só as suas tarefas, sem diárias nem periódicas. Vale também no celular.
-      </Text>
-      {limit !== null && (
-        <input
-          type="number"
-          className="settings-number"
-          min={1}
-          max={99}
-          value={draft}
-          aria-label="Número de tarefas no limite do carrinho"
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => e.key === "Enter" && commit()}
-        />
+      <Text title={title}>{children}</Text>
+      {value !== null && (
+        <label className="settings-number">
+          <input
+            type="number"
+            min={1}
+            max={max}
+            value={draft}
+            aria-label={`${title}, em ${unit}`}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => e.key === "Enter" && commit()}
+          />
+          {unit}
+        </label>
       )}
-      <input type="checkbox" className="switch" aria-label="Limite do carrinho" checked={limit !== null} onChange={(e) => onChange(e.target.checked ? DEFAULT_CART_LIMIT : null)} />
+      <input type="checkbox" className="switch" aria-label={title} checked={value !== null} onChange={(e) => onChange(e.target.checked ? initial : null)} />
     </div>
+  );
+}
+
+/** Ao ligar, mostra quantas tarefas já passaram do prazo. */
+function AutoReturn({ enabled, onChange }: { enabled: boolean; onChange: (enabled: boolean) => Promise<string | null> }) {
+  const [notice, setNotice] = useState<string | null>(null);
+  return (
+    <label className="settings-row">
+      <Text title="Devolver sozinha à estante">
+        Na virada do dia, a tarefa que passou do tempo de vida volta à estante. Desligado, ela só ganha a marca vermelha.
+        {enabled && notice && <strong className="settings-notice"> {notice}</strong>}
+      </Text>
+      <input type="checkbox" className="switch" checked={enabled} onChange={async (e) => setNotice(await onChange(e.target.checked))} />
+    </label>
   );
 }
 
@@ -83,6 +111,10 @@ export default function Settings({
   privateDefault,
   taskSort,
   cartLimit,
+  cartLifetime,
+  onCartLifetime,
+  cartAutoReturn,
+  onCartAutoReturn,
   version,
   onBack,
   onSyncEnabled,
@@ -98,6 +130,10 @@ export default function Settings({
   privateDefault: boolean;
   taskSort: TaskSort;
   cartLimit: number | null;
+  cartLifetime: number | null;
+  onCartLifetime: (days: number | null) => void;
+  cartAutoReturn: boolean;
+  onCartAutoReturn: (enabled: boolean) => Promise<string | null>;
   version: string | undefined;
   onBack: () => void;
   onSyncEnabled: (enabled: boolean) => void;
@@ -144,7 +180,13 @@ export default function Settings({
             ))}
           </div>
         </div>
-        <CartLimit limit={cartLimit} onChange={onCartLimit} />
+        <NumberSetting title="Limite do carrinho" value={cartLimit} max={99} initial={7} unit="tarefas" onChange={onCartLimit}>
+          Acima dele, a contagem fica vermelha e o app sugere devolver a tarefa mais antiga à estante. Conta só as suas tarefas, sem diárias nem periódicas. Vale também no celular.
+        </NumberSetting>
+        <NumberSetting title="Tempo de vida no carrinho" value={cartLifetime} max={365} initial={7} unit="dias" onChange={onCartLifetime}>
+          Depois desse prazo no carrinho, a tarefa ganha uma marca vermelha. Diárias e periódicas nunca vencem. Vale também no celular.
+        </NumberSetting>
+        {cartLifetime !== null && <AutoReturn enabled={cartAutoReturn} onChange={onCartAutoReturn} />}
       </Section>
 
       <Section title="Aparência">

@@ -781,6 +781,26 @@ button.icon.tiny {
   margin-left: 20px;
 }
 
+.expired {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.column.cart .expired {
+  margin-left: 20px;
+}
+
+.expired-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-color: var(--danger);
+  color: var(--danger);
+  font-weight: 600;
+}
+
 .meta-project,
 .meta-daily,
 .meta-age {
@@ -3043,6 +3063,12 @@ button.btn-ghost:hover:not(:disabled),
 }
 
 .settings-number {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-number input {
   width: 72px;
   text-align: center;
 }

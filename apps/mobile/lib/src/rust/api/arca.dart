@@ -105,6 +105,29 @@ Future<String> setTaskSort({required String sort}) =>
 Future<void> setCartLimit({PlatformInt64? limit}) =>
     RustLib.instance.api.crateApiArcaSetCartLimit(limit: limit);
 
+/// Tempo de vida no carrinho em todos os aparelhos: 1 a 365 dias, ou nulo para desligar.
+Future<void> setCartLifetime({PlatformInt64? days}) =>
+    RustLib.instance.api.crateApiArcaSetCartLifetime(days: days);
+
+/// Ao ligar, devolve o aviso de quantas tarefas já passaram do prazo.
+Future<String?> setCartAutoReturn({required bool enabled}) =>
+    RustLib.instance.api.crateApiArcaSetCartAutoReturn(enabled: enabled);
+
+/// "Mais dias": recomeça a contagem do tempo de vida.
+Future<void> keepTask({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaKeepTask(id: id);
+
+/// Desfaz um `move_task`, com o `carted_at` que a tarefa tinha antes.
+Future<void> restoreTask({
+  required PlatformInt64 id,
+  required String status,
+  String? cartedAt,
+}) => RustLib.instance.api.crateApiArcaRestoreTask(
+  id: id,
+  status: status,
+  cartedAt: cartedAt,
+);
+
 /// JSON de `CartOverflow` (ou `null`) depois que a tarefa `id` entrou no carrinho.
 Future<String> cartOverflow({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiArcaCartOverflow(id: id);

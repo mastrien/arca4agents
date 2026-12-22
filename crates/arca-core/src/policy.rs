@@ -100,6 +100,7 @@ mod tests {
       created_by: created_by.into(),
       repeat_every_days: None,
       repeat_anchor: None,
+      carted_at: None,
     }
   }
 

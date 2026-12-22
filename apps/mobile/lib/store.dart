@@ -198,6 +198,10 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
           ));
 
   Future<bool> moveTask(int id, String status) => run(() => arca.moveTask(id: id, status: status));
+  /// Desfaz um [moveTask]: a tarefa volta com a data de entrada no carrinho que tinha antes.
+  Future<bool> restoreTask(TaskView before) =>
+      run(() => arca.restoreTask(id: before.id, status: before.status, cartedAt: before.cartedAt));
+  Future<bool> keepTask(int id) => run(() => arca.keepTask(id: id));
   Future<bool> deleteTask(int id) => run(() => arca.deleteTask(id: id));
   Future<bool> approve(int id) => run(() => arca.approveSuggestion(id: id));
   Future<bool> reject(int id) => run(() => arca.rejectSuggestion(id: id));
@@ -247,6 +251,15 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
   Future<bool> setPrivate(int id, bool isPrivate) => run(() => arca.editProject(id: id, changes: jsonEncode({'private': isPrivate})));
   Future<bool> setPrivateDefault(bool enabled) => run(() => arca.setPrivateDefault(enabled: enabled));
   Future<bool> setCartLimit(int? limit) => run(() => arca.setCartLimit(limit: limit));
+  Future<bool> setCartLifetime(int? days) => run(() => arca.setCartLifetime(days: days));
+
+  /// Ao ligar, devolve o aviso de quantas tarefas já passaram do prazo.
+  Future<String?> setCartAutoReturn(bool enabled) async {
+    String? notice;
+    await run(() async => notice = await arca.setCartAutoReturn(enabled: enabled));
+    return notice;
+  }
+
   Future<bool> setTaskSort(String sort) => run(() => arca.setTaskSort(sort: sort));
   Future<bool> deleteProject(int id) => run(() => arca.deleteProject(id: id));
 
