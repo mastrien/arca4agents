@@ -6,6 +6,7 @@ pub mod dates;
 pub mod paths;
 pub mod policy;
 pub mod agents;
+pub mod context;
 pub mod suggestions;
 pub mod clock;
 pub mod sync;

@@ -1260,11 +1260,32 @@ impl Database {
     Ok(())
   }
 
-  /// Remove sessões encerradas há mais de `days` dias, para a tabela não crescer sem limite.
+  pub fn session_started_at(&self, session_id: &str) -> anyhow::Result<Option<String>> {
+    Ok(self.conn.query_row(
+      "SELECT started_at FROM agent_sessions WHERE session_id = ?1", params![session_id], |r| r.get(0),
+    ).optional()?.flatten())
+  }
+
+  /// Esta sessão já recebeu esta versão da resposta (`decided_at`)?
+  pub fn was_decision_delivered(&self, session_id: &str, decision_id: i64, decided_at: &str) -> anyhow::Result<bool> {
+    Ok(self.conn.query_row(
+      "SELECT EXISTS(SELECT 1 FROM decision_deliveries WHERE session_id = ?1 AND decision_id = ?2 AND decided_at = ?3)",
+      params![session_id, decision_id, decided_at], |r| r.get(0),
+    )?)
+  }
+
+  /// Remove sessões encerradas há mais de `days` dias, para a tabela não crescer sem limite, e com
+  /// elas o registro das respostas entregues.
   pub fn prune_sessions(&self, days: u32) -> anyhow::Result<()> {
     self.conn.execute(
       "DELETE FROM agent_sessions WHERE state = 'ENDED'
         AND last_seen_at < DATETIME('now', 'localtime', ?1)",
+      params![format!("-{days} days")],
+    )?;
+    // O prazo também protege a sessão que o `ping` ainda não registrou.
+    self.conn.execute(
+      "DELETE FROM decision_deliveries WHERE delivered_at < DATETIME('now', 'localtime', ?1)
+        AND session_id NOT IN (SELECT session_id FROM agent_sessions)",
       params![format!("-{days} days")],
     )?;
     Ok(())

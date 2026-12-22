@@ -503,23 +503,11 @@ impl ArcaServer {
     })
   }
 
-  fn is_task_hidden_with(task: &Task, private_default: bool) -> bool {
-    (task.project_id.is_some() && task.project_private)
-      || (task.project_id.is_none() && private_default)
-  }
-
-  fn is_task_hidden(db: &Database, task: &Task) -> anyhow::Result<bool> {
-    if task.project_id.is_some() {
-      return Ok(task.project_private);
-    }
-    db.private_by_default()
-  }
-
   /// Carrega uma tarefa visível via MCP. Tarefas de projetos privados (ou sem projeto quando o
   /// padrão global é privado) retornam o mesmo erro de tarefa inexistente para evitar enumeração.
   fn visible_task(db: &Database, id: i64) -> anyhow::Result<Task> {
     let task = db.get_task(id)?;
-    if Self::is_task_hidden(db, &task)? {
+    if policy::is_task_hidden(&task, db.private_by_default()?) {
       anyhow::bail!("Tarefa #{id} não encontrada");
     }
     Ok(task)
@@ -536,26 +524,10 @@ impl ArcaServer {
     Ok(project)
   }
 
-  fn is_decision_hidden_with(db: &Database, d: &Decision, private_default: bool) -> anyhow::Result<bool> {
-    if d.project_id.is_some() && db.is_project_private(d.project_id)? {
-      return Ok(true);
-    }
-    if d.project_id.is_none() && private_default {
-      return Ok(true);
-    }
-    if let Some(tid) = d.task_id
-      && let Ok(task) = db.get_task(tid)
-      && Self::is_task_hidden_with(&task, private_default)
-    {
-      return Ok(true);
-    }
-    Ok(false)
-  }
-
   /// Carrega uma decisão visível via MCP. Decisões privadas retornam o mesmo erro de inexistente.
   fn visible_decision(db: &Database, id: i64) -> anyhow::Result<Decision> {
     let d = db.get_decision(id)?;
-    if Self::is_decision_hidden_with(db, &d, db.private_by_default()?)? {
+    if policy::is_decision_hidden(db, &d, db.private_by_default()?)? {
       anyhow::bail!("Decisão #{id} não encontrada.");
     }
     Ok(d)
@@ -637,7 +609,7 @@ impl ArcaServer {
       let status = p.status.map(Status::from);
       let tasks = db.get_tasks(TaskFilter { project_id, authors })?
         .into_iter()
-        .filter(|t| !Self::is_task_hidden_with(t, private_default) && status.is_none_or(|s| t.status == s))
+        .filter(|t| !policy::is_task_hidden(t, private_default) && status.is_none_or(|s| t.status == s))
         .collect::<Vec<_>>();
       let streaks = db.daily_streaks(&tasks, today)?;
       Ok((tasks, streaks))
@@ -937,7 +909,7 @@ impl ArcaServer {
           continue;
         }
         let Ok(task) = db.get_task(s.task_id) else { continue };
-        if Self::is_task_hidden_with(&task, private_default) {
+        if policy::is_task_hidden(&task, private_default) {
           continue;
         }
         if let Some(target_proj) = s.payload.get("project").and_then(|v| v.as_str())
@@ -1061,7 +1033,7 @@ impl ArcaServer {
         if !(include_all || d.created_by == self.author) {
           continue;
         }
-        if Self::is_decision_hidden_with(db, &d, private_default)? {
+        if policy::is_decision_hidden(db, &d, private_default)? {
           continue;
         }
         list.push(decision_mcp_json(&d, None));
