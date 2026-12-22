@@ -1843,8 +1843,12 @@ mod tests {
     for bad in ["0", "100", "", "sete"] {
       assert_eq!(push("cart_limit", bad, future), (0, 1), "{bad}");
     }
-    assert_eq!(push("cart_limit", "8", ""), (0, 1));
     assert_eq!(db.cart_limit().unwrap(), Some(5));
+    // Sem relógio não há como comparar, nem num aparelho que nunca mudou a configuração.
+    let fresh = Database::open_in_memory().unwrap();
+    let row = SettingRow { key: "cart_limit".into(), value: "8".into(), sync_clock: String::new() };
+    let r = apply(&fresh, &ChangeSet { settings: vec![row], ..Default::default() }, false).unwrap();
+    assert_eq!((r.skipped, fresh.cart_limit().unwrap()), (1, None));
     assert_eq!(push("cart_limit", "8", future), (1, 0));
     assert_eq!(db.cart_limit().unwrap(), Some(8));
   }
