@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import 'attention.dart';
 import 'home_widget.dart';
 import 'models.dart';
 import 'src/rust/api/arca.dart' as arca;
@@ -12,7 +14,10 @@ import 'theme.dart';
 class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
   final HomeWidgetBridge widgetBridge;
 
-  ArcaStore({HomeWidgetBridge? widgetBridge}) : widgetBridge = widgetBridge ?? HomeWidgetBridge();
+  final AttentionBridge attention;
+
+  ArcaStore({HomeWidgetBridge? widgetBridge, this.attention = const AttentionBridge()})
+      : widgetBridge = widgetBridge ?? HomeWidgetBridge();
 
   Board? board;
   DatesOverview? dates;
@@ -28,6 +33,15 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
   bool hasUnreadChangelog = false;
   ThemeMode themeMode = ThemeMode.system;
 
+  /// Avisar pelo sistema quando um agente espera o usuário. Só no Android.
+  bool notifyAttention = false;
+  /// Por que a opção acima não ficou ligada.
+  String? attentionProblem;
+  bool get canNotify => Platform.isAndroid;
+
+  static const _notPermitted =
+      'O Android não deixou o Arca notificar. Libere as notificações do Arca nas configurações do sistema e ligue de novo.';
+
   Timer? _timer;
 
   /// Com o app aberto, tenta sincronizar a cada minuto (só funciona na rede de casa).
@@ -39,6 +53,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     await loadPeers();
     await _refreshChangelogBadge();
     await _loadThemeMode();
+    await loadAttention();
     unawaited(sync(quiet: true));
     _timer = Timer.periodic(syncEvery, (_) => sync(quiet: true));
   }
@@ -66,6 +81,39 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  Future<void> loadAttention() async {
+    try {
+      notifyAttention = await arca.attentionEnabled();
+      await _checkAttentionPermission();
+      await _scheduleAttention();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> setNotifyAttention(bool on) async {
+    attentionProblem = null;
+    if (on && !await attention.requestPermission()) {
+      attentionProblem = _notPermitted;
+      notifyListeners();
+      return;
+    }
+    if (await run(() => arca.setAttentionEnabled(enabled: on))) {
+      notifyAttention = on;
+      await _scheduleAttention();
+      notifyListeners();
+    }
+  }
+
+  /// A permissão pode ser retirada nas configurações do sistema com a opção ligada.
+  Future<void> _checkAttentionPermission() async {
+    if (!notifyAttention || await attention.permitted()) return;
+    await arca.setAttentionEnabled(enabled: false);
+    notifyAttention = false;
+    attentionProblem = _notPermitted;
+  }
+
+  Future<void> _scheduleAttention() => attention.schedule(notifyAttention && peers.isNotEmpty);
+
   Future<void> _refreshChangelogBadge() async {
     try {
       final view = await changelog();
@@ -86,8 +134,15 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     // Ao voltar para o app (ex.: chegou em casa), sincroniza e relê o board.
     if (state == AppLifecycleState.resumed) {
       unawaited(sync(quiet: true));
+      if (notifyAttention) unawaited(loadAttention());
     }
   }
+
+  /// O app está na tela. Fechado, mas ainda na memória, ele segue sincronizando e precisa avisar.
+  bool get _visible => switch (WidgetsBinding.instance.lifecycleState) {
+        AppLifecycleState.hidden || AppLifecycleState.paused || AppLifecycleState.detached => false,
+        _ => true,
+      };
 
   Future<void> reload() async {
     try {
@@ -405,6 +460,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     try {
       await arca.pair(code: code);
       await loadPeers();
+      await _scheduleAttention();
       await sync();
       return true;
     } catch (e) {
@@ -417,6 +473,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> unpair(String device) async {
     await run(() => arca.unpair(device: device));
     await loadPeers();
+    await _scheduleAttention();
   }
 
   /// `quiet`: falhas (ex.: fora de casa) não viram mensagem de erro, só ficam em `lastSyncMessage`.
@@ -436,6 +493,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
         lastSyncMessage = 'Sem conexão com o PC ($time)';
         if (!quiet) error = failed.map((r) => '${r['peer']}: ${r['error']}').join('\n');
       }
+      await attention.afterSync(results, visible: _visible);
     } catch (e) {
       lastSyncOk = false;
       if (!quiet) error = '$e';

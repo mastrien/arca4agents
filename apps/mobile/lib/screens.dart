@@ -1566,6 +1566,24 @@ class MoreScreen extends StatelessWidget {
             icon: const Icon(Icons.qr_code_scanner, size: 20),
             label: Text(store.peers.isEmpty ? 'Parear com o PC' : 'Parear de novo'),
           ),
+          if (store.canNotify) ...[
+            const SizedBox(height: 22),
+            const SectionTitle('Avisos'),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Avisar quando um agente esperar você'),
+              subtitle: Text(
+                store.peers.isEmpty
+                    ? 'Pareie com o PC para usar.'
+                    : 'Também avisa das decisões pendentes, mesmo com o app fechado. Só funciona no Wi-Fi, com o PC na mesma rede. O Android sincroniza a cada 15 minutos ou mais, então o aviso pode atrasar.',
+                style: TextStyle(fontSize: 13, color: c.muted),
+              ),
+              value: store.notifyAttention,
+              onChanged: store.peers.isEmpty && !store.notifyAttention ? null : store.setNotifyAttention,
+            ),
+            if (store.attentionProblem != null)
+              Text(store.attentionProblem!, style: TextStyle(fontSize: 13, color: c.attention)),
+          ],
           const SizedBox(height: 22),
           const SectionTitle('Tarefas mostradas'),
           SegmentedButton<String>(

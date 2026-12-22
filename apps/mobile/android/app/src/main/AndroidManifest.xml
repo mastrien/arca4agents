@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Atualização automática: baixar o APK do GitHub Releases e abrir o instalador. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Avisos de "agente esperando você"; pedida só ao ligar a opção. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:label="Arca"
         android:name="${applicationName}"

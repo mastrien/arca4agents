@@ -62,6 +62,7 @@ pub fn edit_tracked_date(id: i64, changes: String) -> Result<()> {
 pub fn delete_tracked_date(id: i64) -> Result<()> {
   with_db(|db| api::delete_tracked_date(db, id))
 }
+use arca_core::attention;
 use arca_core::net::{client, Pairing};
 use arca_core::persistence::Database;
 use arca_core::sync;
@@ -258,6 +259,21 @@ pub fn set_device_name(name: String) -> Result<()> {
 pub fn pair(code: String) -> Result<String> {
   let pairing = Pairing::from_json(&code)?;
   with_db(|db| json(&client::pair(db, &pairing)?))
+}
+
+/// Se este celular avisa quando um agente espera o usuário.
+pub fn attention_enabled() -> Result<bool> {
+  with_db(attention::enabled)
+}
+
+pub fn set_attention_enabled(enabled: bool) -> Result<()> {
+  with_db(|db| attention::set_enabled(db, enabled))
+}
+
+/// O que avisar depois de uma sincronização (`attention::Updates` em JSON). Marca tudo como avisado.
+/// `visible`: o app está na tela, então nada é avisado.
+pub fn attention_updates(visible: bool) -> Result<String> {
+  with_db(|db| json(&attention::updates(db, visible, arca_core::dates::now())?))
 }
 
 /// Servidores pareados (`Vec<Peer>` em JSON).

@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:ota_update/ota_update.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'attention.dart';
 import 'changelog.dart';
+import 'decisions.dart';
 import 'models.dart';
 import 'screens.dart';
 import 'src/rust/api/arca.dart' as arca;
@@ -14,13 +16,31 @@ import 'store.dart';
 import 'theme.dart';
 import 'updater.dart';
 
-Future<void> main() async {
+Future<void> _openCore() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
   // ARCA_DB aponta para outro banco (testes no desktop); no celular vale a pasta do app.
   final custom = Platform.environment['ARCA_DB'];
   final path = custom ?? '${(await getApplicationDocumentsDirectory()).path}/arca.db';
   await arca.openDatabase(path: path);
+}
+
+/// Entrada do motor sem tela que o Android sobe com o app fechado (`AttentionWorker`, Attention.kt).
+@pragma('vm:entry-point')
+Future<void> backgroundSync() async {
+  const bridge = AttentionBridge();
+  try {
+    await _openCore();
+    await syncInBackground(bridge);
+  } catch (_) {
+    // A próxima rodada tenta de novo.
+  } finally {
+    await bridge.done();
+  }
+}
+
+Future<void> main() async {
+  await _openCore();
   // O PC mostra o celular pelo modelo ("Pixel 8") na lista de aparelhos sincronizados.
   if (Platform.isAndroid) {
     try {
@@ -131,8 +151,22 @@ class _HomeScreenState extends State<HomeScreen> {
       case 'dates':
         setState(() => section = 1);
       case 'agents':
-        setState(() => section = 2);
+        _openAgents();
+      case _ when route.startsWith('decision:'):
+        final id = int.tryParse(route.substring('decision:'.length));
+        _openAgents();
+        if (id != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => DecisionDetailScreen(store: store, decisionId: id)),
+          );
+        }
     }
+  }
+
+  /// Vai para a aba Agentes mesmo com outra tela aberta por cima.
+  void _openAgents() {
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    setState(() => section = 2);
   }
 
   void installUpdate() {

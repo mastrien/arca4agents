@@ -286,7 +286,7 @@ pub struct BoardFilter {
   pub authors: Option<String>,
 }
 
-fn agent_of(created_by: &str) -> Option<String> {
+pub(crate) fn agent_of(created_by: &str) -> Option<String> {
   (created_by != USER).then(|| created_by.strip_prefix(AGENT_PREFIX).unwrap_or(created_by).to_string())
 }
 

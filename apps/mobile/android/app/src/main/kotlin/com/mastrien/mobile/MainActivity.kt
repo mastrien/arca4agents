@@ -1,8 +1,11 @@
 package com.mastrien.mobile
 
+import android.Manifest
+import android.app.NotificationManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
@@ -13,10 +16,31 @@ class MainActivity : FlutterActivity() {
     private val channelName = "com.mastrien.arca4agents/widgets"
     private var widgetChannel: MethodChannel? = null
     private var pendingRoute: String? = null
+    private var pendingPermission: MethodChannel.Result? = null
+
+    companion object {
+        private const val REQUEST_NOTIFICATIONS = 40
+
+        /** O app está na tela: os avisos ficam só dentro dele. */
+        @Volatile
+        var visible = false
+            private set
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         captureRoute(intent, notifyIfReady = false)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        Attention.clear(this)
+    }
+
+    override fun onStop() {
+        visible = false
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -31,6 +55,13 @@ class MainActivity : FlutterActivity() {
             "com.mastrien.arca4agents/mermaid_view",
             MermaidPlatformViewFactory(),
         )
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, Attention.CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method == "requestPermission") {
+                requestNotifications(result)
+            } else if (!Attention.handle(applicationContext, call, result)) {
+                result.notImplemented()
+            }
+        }
         widgetChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).also { channel ->
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -58,6 +89,24 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+    }
+
+    /** No Android 13 ou mais novo, pergunta; antes dele, vale o que está nas configurações do sistema. */
+    private fun requestNotifications(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            result.success(getSystemService(NotificationManager::class.java).areNotificationsEnabled())
+            return
+        }
+        pendingPermission?.success(false)
+        pendingPermission = result
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_NOTIFICATIONS) return
+        pendingPermission?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        pendingPermission = null
     }
 
     private fun captureRoute(intent: Intent?, notifyIfReady: Boolean) {

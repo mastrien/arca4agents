@@ -193,6 +193,18 @@ Future<void> setDeviceName({required String name}) =>
 Future<String> pair({required String code}) =>
     RustLib.instance.api.crateApiArcaPair(code: code);
 
+/// Se este celular avisa quando um agente espera o usuário.
+Future<bool> attentionEnabled() =>
+    RustLib.instance.api.crateApiArcaAttentionEnabled();
+
+Future<void> setAttentionEnabled({required bool enabled}) =>
+    RustLib.instance.api.crateApiArcaSetAttentionEnabled(enabled: enabled);
+
+/// O que avisar depois de uma sincronização (`attention::Updates` em JSON). Marca tudo como avisado.
+/// `visible`: o app está na tela, então nada é avisado.
+Future<String> attentionUpdates({required bool visible}) =>
+    RustLib.instance.api.crateApiArcaAttentionUpdates(visible: visible);
+
 /// Servidores pareados (`Vec<Peer>` em JSON).
 Future<String> peers() => RustLib.instance.api.crateApiArcaPeers();
 
