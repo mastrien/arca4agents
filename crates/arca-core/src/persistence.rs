@@ -2258,6 +2258,11 @@ mod tests {
     assert_eq!(suggested(newer), Some((2, oldest, "antiga".into())));
     // Nunca sugere devolver a que acabou de entrar.
     assert_eq!(suggested(oldest), Some((2, newer, "nova".into())));
+    // Com mais de uma candidata, vale a data de criação, não a ordem de id.
+    let middle = cart_task(&db, "do meio", USER, false, None, Status::Cart);
+    db.conn().execute("UPDATE tasks SET created_at = '2021-01-01 10:00:00' WHERE task_id = ?1", params![middle]).unwrap();
+    assert_eq!(suggested(newer), Some((3, oldest, "antiga".into())));
+    assert_eq!(suggested(oldest), Some((3, middle, "do meio".into())));
     // Diárias e tarefas de agentes não contam, então a entrada delas não avisa.
     assert_eq!((suggested(daily), suggested(agent)), (None, None));
   }
