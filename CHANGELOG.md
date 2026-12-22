@@ -2,7 +2,7 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
-## Próxima versão
+## v0.14.3 — 2026-12-21
 
 - **Projetos privados e padrão privado no MCP:** projetos podem ser marcados como privados (completamente invisíveis e inacessíveis via MCP, sem vazar existência ou nome), e o padrão global **Privado por padrão** oculta tarefas e decisões sem projeto do MCP além de fazer novos projetos nascerem privados (desktop, celular, CLI `arca project private|public` / `arca config private-default` e sincronização).
 - **Novo cabeçalho (desktop):** a primeira linha reúne marca, versão, sincronização e as áreas do app, agora com nome ao lado do ícone; projetos e filtro de autor ficam na linha de baixo. Com muitos projetos, os que não cabem vão para `+N projetos`, e o escolhido continua sempre à vista. Em janelas estreitas, as áreas que não cabem vão para `Mais`.
