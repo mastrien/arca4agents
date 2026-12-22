@@ -67,6 +67,7 @@ pub struct TaskView {
   pub expired_label: Option<String>,
   /// Entrada no carrinho, para o "Desfazer" devolver a tarefa como estava (ver `restore_task`).
   pub carted_at: Option<String>,
+  pub notes: Option<String>,
   /// Posição no carrinho do `arca list`, só na visão do usuário (nas outras a CLI usa ids).
   pub position: Option<usize>,
   /// Data exata da criação ("22/12/2026 14:30"), presente quando há `age_label`.
@@ -105,6 +106,8 @@ pub struct SuggestionView {
   /// "concluir", "mover para a estante", "editar (...)".
   pub summary: String,
   pub reason: Option<String>,
+  /// Notas propostas, inteiras: precisam aparecer antes de aprovar.
+  pub notes: Option<String>,
   pub created_label: String,
 }
 
@@ -136,6 +139,7 @@ pub struct HistoryView {
   pub project: Option<String>,
   pub agent: Option<String>,
   pub repeat_every_days: Option<i64>,
+  pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -335,6 +339,7 @@ fn task_view(task: &Task, today: NaiveDate, sessions: &[Session], streak: u32, l
     created_label,
     expired_label: lifetime.and_then(|l| l.expired_label(task, today)),
     carted_at: task.carted_at.clone(),
+    notes: task.notes.clone(),
     position: None,
     next_repeat_date,
   }
@@ -379,6 +384,7 @@ fn suggestion_view(suggestion: &Suggestion, now: chrono::NaiveDateTime) -> Sugge
     agent: agent_of(&suggestion.created_by).unwrap_or_else(|| suggestion.created_by.clone()),
     summary: suggestions::describe(suggestion),
     reason: suggestion.reason.clone(),
+    notes: suggestions::proposed_notes(suggestion).map(str::to_string),
     created_label: ago(&suggestion.created_at, now),
   }
 }
@@ -481,6 +487,13 @@ pub struct TaskInput {
   pub repeat_every_days: Option<i64>,
   /// Data inicial escolhida para a tarefa periódica (AAAA-MM-DD, hoje, amanhã, +Nd).
   pub repeat_anchor: Option<String>,
+  pub notes: Option<String>,
+}
+
+/// Notas digitadas ou coladas pelo usuário: um caractere de controle invisível sai do texto em vez de
+/// virar erro.
+pub fn typed_notes(value: &str) -> String {
+  value.replace("\r\n", "\n").chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
 }
 
 fn optional_project(db: &Database, name: Option<&str>) -> Result<Option<i64>> {
@@ -531,6 +544,7 @@ pub fn add_task(db: &Database, input: &TaskInput) -> Result<i64> {
     created_by: USER,
     repeat_every_days,
     repeat_anchor,
+    notes: input.notes.as_deref().map(typed_notes).as_deref(),
   })
 }
 
@@ -543,6 +557,8 @@ pub struct TaskChanges {
   pub daily: Option<bool>,
   pub repeat_every_days: Option<i64>,
   pub repeat_anchor: Option<String>,
+  /// `""` apaga as notas.
+  pub notes: Option<String>,
 }
 
 fn parse_project_edit(db: &Database, value: Option<&str>) -> Result<Option<Option<i64>>> {
@@ -613,6 +629,7 @@ pub fn edit_task(db: &Database, id: i64, changes: &TaskChanges) -> Result<()> {
     project_id,
     repeat_every_days,
     repeat_anchor,
+    notes: changes.notes.as_deref().map(typed_notes).as_deref().map(Some),
   })
 }
 
@@ -733,6 +750,7 @@ pub fn history(db: &Database) -> Result<Vec<HistoryView>> {
     project: h.project_name,
     agent: agent_of(&h.created_by),
     repeat_every_days: h.repeat_every_days,
+    notes: h.notes,
   }).collect())
 }
 
@@ -1659,5 +1677,29 @@ mod tests {
     assert!(db.get_project(p_inherited).unwrap().private);
     edit_project(&db, p_inherited, &ProjectChanges { private: Some(false), ..Default::default() }).unwrap();
     assert!(!db.get_project(p_inherited).unwrap().private);
+  }
+
+  #[test]
+  fn notes_reach_the_apps_through_board_suggestions_and_history() {
+    let db = Database::open_in_memory().unwrap();
+    // Um controle invisível colado pelo usuário sai do texto em vez de recusar tudo.
+    let id = add_task(&db, &TaskInput { title: "t".into(), notes: Some("a\r\n\u{0}b".into()), ..Default::default() }).unwrap();
+    let on_card = || board(&db, &BoardFilter::default()).unwrap().cart[0].notes.clone();
+    assert_eq!(on_card().as_deref(), Some("a\nb"));
+    edit_task(&db, id, &TaskChanges { title: Some("u".into()), ..Default::default() }).unwrap();
+    assert_eq!(on_card().as_deref(), Some("a\nb"), "campo ausente não muda");
+    edit_task(&db, id, &TaskChanges { notes: Some(String::new()), ..Default::default() }).unwrap();
+    assert_eq!(on_card(), None);
+    edit_task(&db, id, &TaskChanges { notes: Some("c\u{7}\nd".into()), ..Default::default() }).unwrap();
+    assert_eq!(on_card().as_deref(), Some("c\nd"));
+
+    let payload = serde_json::json!({ "notes": "proposta\ninteira" });
+    db.add_suggestion(id, "agent:claude", crate::persistence::SuggestionAction::Edit, &payload, None).unwrap();
+    let suggestion = board(&db, &BoardFilter::default()).unwrap().suggestions.remove(0);
+    assert_eq!((suggestion.summary.as_str(), suggestion.notes.as_deref()), ("editar (notas novas)", Some("proposta\ninteira")));
+
+    db.change_task_status(id, Status::Done).unwrap();
+    db.archive_done_before(dates::today() + chrono::Duration::days(1)).unwrap();
+    assert_eq!(history(&db).unwrap()[0].notes.as_deref(), Some("c\nd"));
   }
 }

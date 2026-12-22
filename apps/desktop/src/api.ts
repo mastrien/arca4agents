@@ -35,6 +35,7 @@ export interface TaskView {
   /** "há 6 dias no carrinho", só nas que passaram do tempo de vida. */
   expired_label: string | null;
   next_repeat_date: string | null;
+  notes: string | null;
 }
 
 export interface SessionView {
@@ -63,6 +64,8 @@ export interface SuggestionView {
   summary: string;
   reason: string | null;
   created_label: string;
+  /** Notas propostas, inteiras. */
+  notes: string | null;
 }
 
 export interface ProjectView {
@@ -261,6 +264,7 @@ export interface HistoryView {
   project: string | null;
   agent: string | null;
   repeat_every_days: number | null;
+  notes: string | null;
 }
 
 export interface ChangelogItem {
@@ -320,6 +324,7 @@ export interface TaskInput {
   status?: Status;
   repeat_every_days?: number;
   repeat_anchor?: string;
+  notes?: string;
 }
 
 export interface TaskChanges {
@@ -329,6 +334,8 @@ export interface TaskChanges {
   daily?: boolean;
   repeat_every_days?: number;
   repeat_anchor?: string;
+  /** `""` apaga as notas. */
+  notes?: string;
 }
 
 export interface ProjectChanges {

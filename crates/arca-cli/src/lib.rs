@@ -126,6 +126,7 @@ pub struct AddOptions<'a> {
   pub project: Option<&'a str>,
   pub every: Option<i64>,
   pub start: Option<&'a str>,
+  pub notes: Option<&'a str>,
 }
 
 pub fn add(db: &Database, options: AddOptions) -> Result<()> {
@@ -154,6 +155,7 @@ pub fn add(db: &Database, options: AddOptions) -> Result<()> {
     created_by: USER,
     repeat_every_days,
     repeat_anchor,
+    notes: options.notes,
   })?;
   println!("Tarefa #{id} adicionada {}.", if options.shelf { "à estante" } else { "ao carrinho" });
   if !options.shelf {
@@ -185,6 +187,7 @@ pub struct EditOptions<'a> {
   pub project: Option<&'a str>,
   pub every: Option<&'a str>,
   pub start: Option<&'a str>,
+  pub notes: Option<&'a str>,
 }
 
 pub fn edit(db: &Database, id: i64, options: EditOptions) -> Result<()> {
@@ -228,6 +231,7 @@ pub fn edit(db: &Database, id: i64, options: EditOptions) -> Result<()> {
     project_id: clearable(options.project, |p| db.project_id(p))?,
     repeat_every_days,
     repeat_anchor,
+    notes: options.notes.map(|n| (!n.eq_ignore_ascii_case("none")).then_some(n)),
   };
   db.edit_task(id, edit)?;
   println!("Tarefa #{id} atualizada.");
@@ -268,6 +272,11 @@ pub fn check(db: &Database) -> Result<()> {
   let archived = db.archive_done_before(dates::today() + Duration::days(1))?;
   println!("Cart checked ({archived} archived).");
   eprintln!("{}", "`arca check` é legado: a virada do dia agora acontece sozinha no primeiro comando do dia.".dimmed());
+  Ok(())
+}
+
+pub fn show(db: &Database, id: i64) -> Result<()> {
+  render::render_task(&db.get_task(id)?, dates::today());
   Ok(())
 }
 

@@ -115,6 +115,45 @@ pub fn render_all(cart: &[Task], shelf: &[Task], style: &ListStyle) {
   render_shelf(shelf, style);
 }
 
+/// Imprime um texto de várias linhas recuado, para não se confundir com a lista em volta.
+fn print_indented(text: &str) {
+  for line in text.lines() {
+    println!("    {line}");
+  }
+}
+
+/// Uma tarefa com as notas inteiras (`arca show`).
+pub fn render_task(task: &Task, today: NaiveDate) {
+  let place = match task.status {
+    Status::Shelf => "estante",
+    Status::Cart => "carrinho",
+    Status::Done => "concluída",
+  };
+  println!("{} {}", format!("#{}", task.id).purple(), task.title.bold());
+  println!("  {} {place}", "onde:".dimmed());
+  if let Some(project) = &task.project_name {
+    println!("  {} {project}", "projeto:".dimmed());
+  }
+  if let Some(due) = task.due_date {
+    println!("  {} {due} ({})", "prazo:".dimmed(), humanize_due(due, today));
+  }
+  if task.daily {
+    println!("  {} diária", "repete:".dimmed());
+  } else if let Some(days) = task.repeat_every_days {
+    println!("  {} a cada {days} dias", "repete:".dimmed());
+  }
+  if task.created_by != crate::persistence::USER {
+    println!("  {} {}", "criada por:".dimmed(), agent_display(&task.created_by));
+  }
+  match &task.notes {
+    Some(notes) => {
+      println!("  {}", "notas:".dimmed());
+      print_indented(notes);
+    }
+    None => println!("  {}", "sem notas".dimmed()),
+  }
+}
+
 pub fn render_history(entries: &[HistoryEntry]) {
   println!("History");
   if entries.is_empty() {
@@ -145,6 +184,9 @@ pub fn render_history(entries: &[HistoryEntry]) {
       entry.title,
       join_tags(tags),
     );
+    if let Some(notes) = &entry.notes {
+      print_indented(notes);
+    }
   }
 }
 
@@ -280,6 +322,10 @@ pub fn render_suggestions(suggestions: &[Suggestion], now: NaiveDateTime) {
     );
     if let Some(reason) = &suggestion.reason {
       println!("    {} {}", "motivo:".dimmed(), reason);
+    }
+    if let Some(notes) = suggestions::proposed_notes(suggestion) {
+      println!("    {}", "notas propostas:".dimmed());
+      print_indented(notes);
     }
   }
 }

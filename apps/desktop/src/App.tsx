@@ -853,6 +853,12 @@ const ICONS = {
       <path d="M12 7v5l3 2" />
     </>
   ),
+  note: (
+    <>
+      <path d="M6 3h8l4 4v14H6z" />
+      <path d="M9 12h6M9 16h6" />
+    </>
+  ),
   close: <path d="M6 6l12 12M18 6L6 18" />,
   check: <path d="M5 12l5 5L20 7" />,
   repeat: (
@@ -1349,6 +1355,11 @@ function Card({ task, run, moveTask, onEdit, showProject }: { task: TaskView; ru
             {task.age_label}
           </span>
         )}
+        {task.notes && (
+          <span className="meta-age" role="img" aria-label="Tem notas" title="Tem notas">
+            <Icon name="note" size={12} />
+          </span>
+        )}
         {task.agent && <AgentChip agent={task.agent} />}
         <span className="mono id">#{task.id}</span>
       </div>
@@ -1554,6 +1565,12 @@ function Suggestions({ board, run }: { board: Board; run: Run }) {
               <strong>{s.agent}</strong> propõe <strong>{s.summary}</strong> #{s.task_id} {s.task_title}
             </div>
             {s.reason && <div className="reason">“{s.reason}”</div>}
+            {s.notes && (
+              <div>
+                <span className="muted small">Notas propostas</span>
+                <div className="task-notes">{s.notes}</div>
+              </div>
+            )}
             <div className="actions always">
               <button className="primary" onClick={() => run(() => api.approve(s.id))}>
                 Aprovar
@@ -1596,6 +1613,7 @@ function EditTask({ task, projects, onClose, run }: { task: TaskView; projects: 
   const [title, setTitle] = useState(task.title);
   const [due, setDue] = useState(task.due_date ?? "");
   const [project, setProject] = useState(task.project ?? "");
+  const [notes, setNotes] = useState(task.notes ?? "");
   const [recurrence, setRecurrence] = useState<RecurrenceMode>(
     task.daily ? "daily" : task.repeat_every_days ? "periodic" : "none",
   );
@@ -1604,6 +1622,8 @@ function EditTask({ task, projects, onClose, run }: { task: TaskView; projects: 
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    // Só vão se mudaram, para não desfazer uma edição feita em outro aparelho.
+    const changedNotes = notes === (task.notes ?? "") ? undefined : notes;
     if (recurrence === "periodic") {
       await run(() =>
         api.editTask(task.id, {
@@ -1612,6 +1632,7 @@ function EditTask({ task, projects, onClose, run }: { task: TaskView; projects: 
           daily: false,
           repeat_every_days: clampRepeatDays(repeatDays),
           repeat_anchor: repeatAnchor,
+          notes: changedNotes,
         }),
       );
     } else {
@@ -1622,6 +1643,7 @@ function EditTask({ task, projects, onClose, run }: { task: TaskView; projects: 
           project,
           daily: recurrence === "daily",
           repeat_every_days: 0,
+          notes: changedNotes,
         }),
       );
     }
@@ -1634,6 +1656,10 @@ function EditTask({ task, projects, onClose, run }: { task: TaskView; projects: 
         <label>
           Título
           <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
+        </label>
+        <label>
+          Notas
+          <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={5} maxLength={4000} />
         </label>
         {recurrence !== "periodic" ? (
           <label>
@@ -1981,6 +2007,12 @@ function History({ onClose }: { onClose: () => void }) {
             <span className="history-title">
               {h.title}
               {h.project && <ProjectPill name={h.project} />}
+              {h.notes && (
+                <details className="history-notes">
+                  <summary className="muted small">Notas</summary>
+                  <div className="task-notes">{h.notes}</div>
+                </details>
+              )}
             </span>
             <span className="meta">
               {h.daily && <span className="meta-daily">diária</span>}

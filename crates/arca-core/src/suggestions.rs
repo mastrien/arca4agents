@@ -87,6 +87,7 @@ fn apply(db: &Database, suggestion: &Suggestion) -> Result<()> {
         project_id,
         repeat_every_days,
         repeat_anchor,
+        notes: payload.get("notes").map(|v| v.as_str()),
       })
     }
   }
@@ -105,6 +106,11 @@ pub fn reject(db: &Database, id: i64) -> Result<Suggestion> {
   let suggestion = pending(db, id)?;
   db.resolve_suggestion(id, SuggestionState::Rejected)?;
   Ok(suggestion)
+}
+
+/// Texto inteiro das notas propostas, para o usuário ler antes de aprovar.
+pub fn proposed_notes(suggestion: &Suggestion) -> Option<&str> {
+  (suggestion.action == SuggestionAction::Edit).then(|| suggestion.payload.get("notes")?.as_str()).flatten()
 }
 
 /// "concluir", "mover para o carrinho", "editar (título → 'x', prazo → 2026-11-05)", "apagar".
@@ -144,6 +150,12 @@ pub fn describe(suggestion: &Suggestion) -> String {
       }
       if let Some(anchor) = payload.get("repeat_anchor").and_then(|v| v.as_str()) {
         changes.push(format!("início → {anchor}"));
+      }
+      // Sem o texto: este resumo também vai para a trilha de auditoria. Quem mostra usa `proposed_notes`.
+      match payload.get("notes") {
+        Some(serde_json::Value::Null) => changes.push("sem notas".to_string()),
+        Some(_) => changes.push("notas novas".to_string()),
+        None => {}
       }
       format!("editar ({})", changes.join(", "))
     }
@@ -198,6 +210,19 @@ mod tests {
     let task = db.get_task(id).unwrap();
     assert!(task.daily);
     assert_eq!((task.repeat_every_days, task.repeat_anchor), (None, None));
+
+    // Notas: o resumo não traz o texto (vai para a auditoria), quem mostra a sugestão recebe inteiro.
+    let notes = db.add_suggestion(id, "agent:claude-code", SuggestionAction::Edit,
+      &serde_json::json!({"notes": "linha 1\nlinha 2"}), None).unwrap();
+    let suggestion = db.get_suggestion(notes).unwrap();
+    assert_eq!(describe(&suggestion), "editar (notas novas)");
+    assert_eq!(proposed_notes(&suggestion), Some("linha 1\nlinha 2"));
+    approve(&db, notes).unwrap();
+    assert_eq!(db.get_task(id).unwrap().notes.as_deref(), Some("linha 1\nlinha 2"));
+    let clear = db.add_suggestion(id, "agent:claude-code", SuggestionAction::Edit, &serde_json::json!({"notes": null}), None).unwrap();
+    assert_eq!(describe(&db.get_suggestion(clear).unwrap()), "editar (sem notas)");
+    approve(&db, clear).unwrap();
+    assert_eq!(db.get_task(id).unwrap().notes, None);
 
     let delete = db.add_suggestion(id, "agent:claude-code", SuggestionAction::Delete, &serde_json::json!({}), None).unwrap();
     approve(&db, delete).unwrap();

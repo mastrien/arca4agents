@@ -101,6 +101,7 @@ mod tests {
       repeat_every_days: None,
       repeat_anchor: None,
       carted_at: None,
+      notes: None,
     }
   }
 

@@ -43,6 +43,8 @@ arca config sort due              # ordem da estante e do carrinho: oldest (padr
 arca config cart-limit 7          # avisa quando o carrinho passar de 7 tarefas suas; none desliga (padrão)
 arca config cart-lifetime 5       # marca em vermelho quem está há 5 dias ou mais no carrinho; none desliga (padrão)
 arca config cart-auto-return on   # devolve as vencidas à estante na virada do dia; off só marca (padrão)
+arca edit 12 --notes "contexto"     # notas da tarefa, até 4000 caracteres (none apaga)
+arca show 12                        # a tarefa com as notas inteiras
 arca keep 2                       # mais dias: recomeça a contagem dessa tarefa
 ```
 
@@ -304,7 +306,7 @@ arca board --width 50             # abaixo de 72 colunas (ex.: Termux) as coluna
 ## Servidor MCP
 
 `arca mcp` é um servidor MCP (stdio) com as ferramentas `project_for_cwd`, `list_projects`,
-`list_tasks`, `add_task`, `edit_task`, `move_task`, `done_task`, `delete_task`, `suggest_change`,
+`list_tasks`, `get_task` (com as notas), `add_task`, `edit_task`, `move_task`, `done_task`, `delete_task`, `suggest_change`,
 `list_suggestions`, `set_working_task` e `report_activity`.
 Todas operam por **id** e passam pela política do projeto, aplicada no servidor:
 
