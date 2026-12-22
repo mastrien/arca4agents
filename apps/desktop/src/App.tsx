@@ -555,12 +555,14 @@ export default function App() {
             sync={sync}
             themeMode={themeMode}
             privateDefault={board.private_default}
+            taskSort={board.task_sort}
             version={shownVersion}
             onBack={() => setView("board")}
             onSyncEnabled={(enabled) => run(() => api.setSyncEnabled(enabled))}
             onOpenSync={() => setModal({ kind: "sync" })}
             onThemeMode={(mode) => void changeThemeMode(mode)}
             onPrivateDefault={(enabled) => run(() => api.setPrivateDefault(enabled))}
+            onTaskSort={(sort) => run(() => api.setTaskSort(sort))}
             onOpenChangelog={() => void openChangelog()}
           />
         ) : view === "decisions" ? (
@@ -1184,11 +1186,11 @@ function Column({ kind, title, hint, status, tasks, run, onEdit, showProject }: 
       {/* A lista cresce até o espaço disponível e depois rola; o cabeçalho fica fixo. */}
       <div className="column-body">
         {tasks.length === 0 && <div className="empty">vazio</div>}
-        {tasks.map((task, i) =>
+        {tasks.map((task) =>
           status === "DONE" ? (
             <DoneRow key={task.id} task={task} run={run} showProject={showProject} />
           ) : (
-            <Card key={task.id} task={task} position={status === "CART" ? i : null} run={run} onEdit={onEdit} showProject={showProject} />
+            <Card key={task.id} task={task} run={run} onEdit={onEdit} showProject={showProject} />
           ),
         )}
       </div>
@@ -1219,14 +1221,14 @@ function StreakBadge({ streak }: { streak: number }) {
   );
 }
 
-function Card({ task, position, run, onEdit, showProject }: { task: TaskView; position: number | null; run: Run; onEdit: (task: TaskView) => void; showProject: boolean }) {
+function Card({ task, run, onEdit, showProject }: { task: TaskView; run: Run; onEdit: (task: TaskView) => void; showProject: boolean }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const working = task.working_agents.length > 0;
 
   return (
     <article className={`card ${working ? "working" : ""}`} {...dragProps(task)} onDoubleClick={() => onEdit(task)}>
       <div className="card-title">
-        {position !== null && <span className="position">{position}</span>}
+        {task.position !== null && <span className="position">{task.position}</span>}
         <span>{task.title}</span>
       </div>
       <div className="meta">

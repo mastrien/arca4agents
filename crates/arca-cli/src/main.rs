@@ -1,4 +1,4 @@
-use arca::persistence::{Authors, Database, Policy, SessionState};
+use arca::persistence::{Authors, Database, Policy, SessionState, TaskSort};
 use arca::{
     dates, AddOptions, BirthdayAddOptions, BirthdayEditOptions, BoardOptions, DatesListOptions, EditOptions,
     ListOptions, Ping, Target, TrackedDateAddOptions, TrackedDateEditOptions,
@@ -586,6 +586,28 @@ enum ConfigCommands {
         #[arg(value_enum)]
         value: Option<ToggleArg>,
     },
+    /// Order of cart and shelf on this device: oldest (default), newest or due (closest first)
+    Sort {
+        #[arg(value_enum)]
+        order: Option<SortArg>,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SortArg {
+    Oldest,
+    Newest,
+    Due,
+}
+
+impl From<SortArg> for TaskSort {
+    fn from(value: SortArg) -> Self {
+        match value {
+            SortArg::Oldest => TaskSort::Oldest,
+            SortArg::Newest => TaskSort::Newest,
+            SortArg::Due => TaskSort::Due,
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -688,6 +710,7 @@ fn run(action: Commands) -> anyhow::Result<()> {
         Commands::Config {action} => match action {
             ConfigCommands::ActiveWindow {minutes} => arca::config_active_window(&db, minutes),
             ConfigCommands::PrivateDefault {value} => arca::config_private_default(&db, value.map(Into::into)),
+            ConfigCommands::Sort {order} => arca::config_sort(&db, order.map(Into::into)),
         },
         Commands::Serve {port, bind, no_qr} => arca::serve(db, &bind, port, !no_qr),
         Commands::Sync {action} => match action {

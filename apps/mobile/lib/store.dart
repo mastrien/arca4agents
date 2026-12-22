@@ -229,6 +229,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
   Future<bool> setMuted(int id, bool muted) => run(() => arca.editProject(id: id, changes: jsonEncode({'muted': muted})));
   Future<bool> setPrivate(int id, bool isPrivate) => run(() => arca.editProject(id: id, changes: jsonEncode({'private': isPrivate})));
   Future<bool> setPrivateDefault(bool enabled) => run(() => arca.setPrivateDefault(enabled: enabled));
+  Future<bool> setTaskSort(String sort) => run(() => arca.setTaskSort(sort: sort));
   Future<bool> deleteProject(int id) => run(() => arca.deleteProject(id: id));
 
   Future<bool> addBirthday({

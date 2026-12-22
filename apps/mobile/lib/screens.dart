@@ -1428,6 +1428,22 @@ class MoreScreen extends StatelessWidget {
             onSelectionChanged: (s) => store.setAuthors(s.first),
           ),
           const SizedBox(height: 22),
+          const SectionTitle('Ordem das tarefas'),
+          SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: 'oldest', label: Text('Mais antigas')),
+              ButtonSegment(value: 'newest', label: Text('Mais novas')),
+              ButtonSegment(value: 'due', label: Text('Prazo')),
+            ],
+            selected: {store.board?.taskSort ?? 'oldest'},
+            onSelectionChanged: (s) => store.setTaskSort(s.first),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text('O que vem primeiro na estante e no carrinho deste celular. As diárias ficam sempre no topo.', style: TextStyle(fontSize: 13, color: c.muted)),
+          ),
+          const SizedBox(height: 22),
           const SectionTitle('Aparência'),
           SegmentedButton<ThemeMode>(
             showSelectedIcon: false,

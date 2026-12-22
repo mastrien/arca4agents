@@ -261,6 +261,11 @@ fn set_theme_mode(state: State<AppState>, window: tauri::WebviewWindow, mode: St
 }
 
 #[tauri::command]
+fn set_task_sort(state: State<AppState>, sort: String) -> CmdResult<String> {
+  state.with_db(|db| api::set_task_sort(db, &sort))
+}
+
+#[tauri::command]
 fn status_snapshots(state: State<AppState>) -> CmdResult<Vec<StatusSnapshotView>> {
   state.with_db(api::status_snapshots)
 }
@@ -472,7 +477,7 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![
       board, add_task, edit_task, move_task, delete_task, approve_suggestion, reject_suggestion, history,
       decisions, decision, resolve_decision, reopen_decision, delete_decision,
-      changelog, mark_changelog_seen, theme_mode, set_theme_mode,
+      changelog, mark_changelog_seen, theme_mode, set_theme_mode, set_task_sort,
       status_snapshots, usage_samples, refresh_codex_usage, refresh_antigravity_usage, usage_hidden, set_usage_hidden,
       add_project, edit_project, delete_project, link_folder, unlink_folder, private_default, set_private_default,
       sync_status, set_sync_enabled, pairing, rotate_token,

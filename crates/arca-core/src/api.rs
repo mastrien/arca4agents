@@ -11,7 +11,7 @@ use crate::dates;
 use crate::decisions::{self, Decision, DecisionAttachment, DecisionOption, DecisionResolution, DecisionState};
 use crate::persistence::{
   Authors, Birthday, BirthdayEdit, Database, HistoryEntry, NewBirthday, NewTask, NewTrackedDate, Policy, Project,
-  Session, Status, Suggestion, Task, TaskEdit, TaskFilter, TrackedDateEdit, AGENT_PREFIX, DEFAULT_BIRTHDAY_GROUP,
+  Session, Status, Suggestion, Task, TaskEdit, TaskFilter, TaskSort, TrackedDateEdit, AGENT_PREFIX, DEFAULT_BIRTHDAY_GROUP,
   USER,
 };
 use crate::suggestions;
@@ -63,6 +63,8 @@ pub struct TaskView {
   pub repeat_label: Option<String>,
   /// Há quanto tempo a tarefa foi criada ("há 10 dias"). Ausente nas concluídas, diárias e periódicas.
   pub age_label: Option<String>,
+  /// Posição no carrinho do `arca list`, só na visão do usuário (nas outras a CLI usa ids).
+  pub position: Option<usize>,
   /// Data exata da criação ("22/12/2026 14:30"), presente quando há `age_label`.
   pub created_label: Option<String>,
   /// Próxima ocorrência (`DD/MM` ou `DD/MM/AAAA`), preenchida quando `status == DONE` e periódica.
@@ -235,6 +237,8 @@ pub struct Board {
   pub window_minutes: i64,
   /// Padrão global de privacidade (oculta tarefas sem projeto e faz novos projetos nascerem privados).
   pub private_default: bool,
+  /// Ordem da estante e do carrinho neste aparelho: `oldest`, `newest` ou `due`.
+  pub task_sort: String,
 }
 
 /// Filtro do board: projeto (por nome) e quais autores mostrar.
@@ -308,6 +312,7 @@ fn task_view(task: &Task, today: NaiveDate, sessions: &[Session], streak: u32) -
     repeat_label,
     age_label,
     created_label,
+    position: None,
     next_repeat_date,
   }
 }
@@ -388,19 +393,28 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
   let window = ActiveWindow::load(db, None)?;
   let all_sessions = agents::recent_sessions(db, false, now)?;
 
-  let tasks = db.get_tasks(TaskFilter { project_id: project, authors: parse_authors(filter.authors.as_deref()) })?;
+  let authors = parse_authors(filter.authors.as_deref());
+  let tasks = db.get_tasks_sorted(TaskFilter { project_id: project, authors })?;
   let streaks = db.daily_streaks(&tasks, today)?;
 
   let (mut shelf, mut cart, mut done) = (Vec::new(), Vec::new(), Vec::new());
+  // O carrinho do `arca list` conta também as concluídas.
+  let mut position = 0;
   for task in tasks {
     let streak = streaks.get(&task.id).copied().unwrap_or(0);
-    let view = task_view(&task, today, &all_sessions, streak);
+    let mut view = task_view(&task, today, &all_sessions, streak);
+    if task.status != Status::Shelf {
+      view.position = (authors == Authors::User && task.status == Status::Cart).then_some(position);
+      position += 1;
+    }
     match task.status {
       Status::Shelf => shelf.push(view),
       Status::Cart => cart.push(view),
       Status::Done => done.push(view),
     }
   }
+  // "Feito hoje" não segue a escolha: diárias no topo e ordem de id.
+  done.sort_by_key(|t| (!t.daily, t.id));
 
   let project_name = project.map(|id| db.get_project(id)).transpose()?.map(|p| p.name);
   let sessions = all_sessions.iter()
@@ -420,6 +434,7 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
     upcoming_soon: collect_upcoming(db, today, project, Some(UPCOMING_SOON_DAYS))?,
     window_minutes: window.default,
     private_default: db.private_by_default()?,
+    task_sort: db.task_sort()?.as_str().to_string(),
   })
 }
 
@@ -1105,6 +1120,14 @@ pub fn set_theme_mode(db: &Database, mode: &str) -> Result<String> {
   Ok(normalized.to_string())
 }
 
+/// Grava a ordem da estante e do carrinho neste aparelho (`oldest`, `newest` ou `due`).
+pub fn set_task_sort(db: &Database, sort: &str) -> Result<String> {
+  let sort = TaskSort::parse(sort)
+    .ok_or_else(|| anyhow::anyhow!("Ordem inválida: {sort} (use oldest, newest ou due)"))?;
+  db.set_task_sort(sort)?;
+  Ok(sort.as_str().to_string())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1166,6 +1189,31 @@ mod tests {
     for id in [done, daily, periodic] {
       assert_eq!((&find(id).age_label, &find(id).created_label), (&None, &None), "#{id}");
     }
+  }
+
+  #[test]
+  fn board_order_and_positions_follow_the_choice() {
+    let db = Database::open_in_memory().unwrap();
+    let add = |title: &str, day: u32, status: &str| {
+      let id = add_task(&db, &TaskInput { title: title.into(), status: Some(status.into()), ..Default::default() }).unwrap();
+      db.conn().execute("UPDATE tasks SET created_at = ?1 WHERE task_id = ?2", rusqlite::params![format!("2026-12-{day:02} 09:00:00"), id]).unwrap();
+    };
+    add("c", 3, "CART");
+    add("feita 2", 2, "DONE");
+    add("a", 1, "CART");
+    add("feita 1", 1, "DONE");
+    let view = |sort: &str, authors: Option<&str>| {
+      assert_eq!(set_task_sort(&db, sort).unwrap(), sort);
+      let b = board(&db, &BoardFilter { project: None, authors: authors.map(Into::into) }).unwrap();
+      assert_eq!(b.task_sort, sort);
+      assert_eq!(b.done.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["feita 2", "feita 1"]);
+      b.cart.into_iter().map(|t| (t.title, t.position)).collect::<Vec<_>>()
+    };
+    // As concluídas ocupam posições no `arca list`.
+    assert_eq!(view("oldest", None), [("a".to_string(), Some(0)), ("c".to_string(), Some(3))]);
+    assert_eq!(view("newest", None), [("c".to_string(), Some(0)), ("a".to_string(), Some(2))]);
+    assert_eq!(view("newest", Some("all")), [("c".to_string(), None), ("a".to_string(), None)]);
+    assert!(set_task_sort(&db, "urgência").is_err());
   }
 
   #[test]

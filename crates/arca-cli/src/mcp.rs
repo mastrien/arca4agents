@@ -1433,6 +1433,22 @@ mod tests {
     assert_eq!(items[2], json!({ "truncated": true, "shown": 2, "total": 5 }));
   }
 
+  /// A escolha de ordem é visual: não pode mudar quais tarefas sobram depois do corte de `limit`.
+  #[test]
+  fn list_tasks_ignores_the_device_sort() {
+    let server = server_with(|db| {
+      for (title, day) in [("t0", 1), ("t1", 2), ("t2", 3)] {
+        let id = user_task(db, title, None);
+        db.conn().execute("UPDATE tasks SET created_at = ?1 WHERE task_id = ?2", (format!("2026-12-0{day} 09:00:00"), id)).unwrap();
+      }
+      db.set_task_sort(crate::persistence::TaskSort::Newest).unwrap();
+    });
+    let list: Value = serde_json::from_str(&server.list_tasks(Parameters(ListTasksParams {
+      project: None, status: None, include_user_tasks: None, limit: Some(2),
+    })).unwrap()).unwrap();
+    assert_eq!((&list[0]["title"], &list[1]["title"]), (&json!("t0"), &json!("t1")));
+  }
+
   #[test]
   fn decisions_mcp_lifecycle_policy_and_no_base64() {
     let server = server_with(|db| {
