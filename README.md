@@ -41,6 +41,9 @@ arca delete 12
 arca history
 arca config sort due              # ordem da estante e do carrinho: oldest (padrão) | newest | due
 arca config cart-limit 7          # avisa quando o carrinho passar de 7 tarefas suas; none desliga (padrão)
+arca config cart-lifetime 5       # marca em vermelho quem está há 5 dias ou mais no carrinho; none desliga (padrão)
+arca config cart-auto-return on   # devolve as vencidas à estante na virada do dia; off só marca (padrão)
+arca keep 2                       # mais dias: recomeça a contagem dessa tarefa
 ```
 
 A ordem vale para o aparelho (não sincroniza) e o app desktop usa a mesma. As diárias ficam sempre no
@@ -48,6 +51,10 @@ topo, e as posições `[n]` seguem o que o `arca list` mostra.
 
 O limite do carrinho (1 a 99) nunca bloqueia: a tarefa entra e o `arca` sugere devolver a mais antiga. Ele conta
 só as suas tarefas, sem diárias nem periódicas, e sincroniza com os outros aparelhos.
+
+O tempo de vida (1 a 365 dias) conta dias de calendário desde que a tarefa saiu da estante, inclusive nas tarefas
+de agentes: com 5 dias, quem entrou na segunda vence no sábado. Editar, concluir e reabrir não mudam a contagem.
+Diárias e periódicas nunca vencem. A devolução automática roda só no aparelho que recebe as sincronizações (o PC).
 
 O prazo é **só referência**: passar dele não muda status nem apaga nada. O `list` mostra "em 3 dias", "hoje", "passou há 2 dias".
 

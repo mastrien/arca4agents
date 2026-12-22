@@ -159,6 +159,26 @@ pub fn set_cart_limit(limit: Option<i64>) -> Result<()> {
   with_db(|db| api::set_cart_limit(db, limit))
 }
 
+/// Tempo de vida no carrinho em todos os aparelhos: 1 a 365 dias, ou nulo para desligar.
+pub fn set_cart_lifetime(days: Option<i64>) -> Result<()> {
+  with_db(|db| api::set_cart_lifetime(db, days))
+}
+
+/// Ao ligar, devolve o aviso de quantas tarefas já passaram do prazo.
+pub fn set_cart_auto_return(enabled: bool) -> Result<Option<String>> {
+  with_db(|db| api::set_cart_auto_return(db, enabled))
+}
+
+/// "Mais dias": recomeça a contagem do tempo de vida.
+pub fn keep_task(id: i64) -> Result<()> {
+  with_db(|db| api::keep_task(db, id))
+}
+
+/// Desfaz um `move_task`, com o `carted_at` que a tarefa tinha antes.
+pub fn restore_task(id: i64, status: String, carted_at: Option<String>) -> Result<()> {
+  with_db(|db| api::restore_task(db, id, &status, carted_at.as_deref()))
+}
+
 /// JSON de `CartOverflow` (ou `null`) depois que a tarefa `id` entrou no carrinho.
 pub fn cart_overflow(id: i64) -> Result<String> {
   with_db(|db| json(&api::cart_overflow(db, id)?))

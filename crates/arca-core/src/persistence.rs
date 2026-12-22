@@ -34,13 +34,21 @@ pub const META_PRIVATE_DEFAULT_CLOCK: &str = "private_by_default_clock";
 /// Limite de tarefas do usuário no carrinho: `1` a `99`, ou `none`.
 pub const META_CART_LIMIT: &str = "cart_limit";
 
+/// Dias que uma tarefa pode ficar no carrinho: `1` a `365`, ou `none`.
+pub const META_CART_LIFETIME: &str = "cart_lifetime_days";
+/// `on`: a tarefa que passa do tempo de vida volta sozinha à estante, na virada do dia. `none`: só a marca.
+pub const META_CART_AUTO_RETURN: &str = "cart_auto_return";
+/// Data em que este aparelho passou a guardar `carted_at` (migration 19): conta para quem tem NULL.
+const META_CARTED_AT_SINCE: &str = "carted_at_since";
+
 /// Configurações que sincronizam em `ChangeSet::settings` (a última mudança vence, por chave). O
 /// relógio de cada uma fica em `<chave>_clock`. Quem não conhece uma chave a ignora; por isso, a
 /// versão que acrescentar outra precisa zerar os cursores de `sync_peers` na migration (ver a 18).
-pub const SYNCED_SETTINGS: &[&str] = &[META_CART_LIMIT];
+pub const SYNCED_SETTINGS: &[&str] = &[META_CART_LIMIT, META_CART_LIFETIME, META_CART_AUTO_RETURN];
 
 /// Valor que desliga uma configuração sincronizada.
 pub const SETTING_OFF: &str = "none";
+pub const SETTING_ON: &str = "on";
 
 pub fn setting_clock_key(key: &str) -> String {
   format!("{key}_clock")
@@ -50,11 +58,43 @@ pub fn setting_clock_key(key: &str) -> String {
 pub fn is_valid_setting(key: &str, value: &str) -> bool {
   match key {
     META_CART_LIMIT => value == SETTING_OFF || value.parse().is_ok_and(|n| CART_LIMIT_RANGE.contains(&n)),
+    META_CART_LIFETIME => value == SETTING_OFF || value.parse().is_ok_and(|n| CART_LIFETIME_RANGE.contains(&n)),
+    META_CART_AUTO_RETURN => value == SETTING_OFF || value == SETTING_ON,
     _ => false,
   }
 }
 
 pub const CART_LIMIT_RANGE: std::ops::RangeInclusive<i64> = 1..=99;
+pub const CART_LIFETIME_RANGE: std::ops::RangeInclusive<i64> = 1..=365;
+
+/// Tempo de vida das tarefas no carrinho, com o que é preciso para dizer quais já venceram.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CartLifetime {
+  pub days: i64,
+  /// Entrada de quem já estava no carrinho antes de `carted_at` existir.
+  since: NaiveDate,
+}
+
+impl CartLifetime {
+  /// Dias de calendário que `task` está no carrinho, se já passou do tempo de vida. Diárias,
+  /// periódicas e tarefas fora do carrinho nunca vencem.
+  pub fn expired_days(self, task: &Task, today: NaiveDate) -> Option<i64> {
+    if task.status != Status::Cart || task.daily || task.repeat_every_days.is_some() {
+      return None;
+    }
+    let entered = task.carted_at.as_deref()
+      .and_then(|s| NaiveDate::parse_from_str(s.get(..10)?, DATE_FORMAT).ok())
+      .unwrap_or(self.since);
+    let days = (today - entered).num_days();
+    (days >= self.days).then_some(days)
+  }
+
+  /// "há 6 dias no carrinho", só nas vencidas.
+  pub fn expired_label(self, task: &Task, today: NaiveDate) -> Option<String> {
+    let days = self.expired_days(task, today)?;
+    Some(format!("há {days} {} no carrinho", if days == 1 { "dia" } else { "dias" }))
+  }
+}
 
 /// Quantas tarefas o usuário tem no carrinho inteiro (sem diárias nem periódicas) e o limite escolhido.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +230,8 @@ pub struct Task {
   pub repeat_every_days: Option<i64>,
   /// Data âncora usada para calcular todas as próximas ocorrências da tarefa periódica.
   pub repeat_anchor: Option<NaiveDate>,
+  /// Quando saiu da estante. `None` na estante e nas que já estavam no carrinho antes da migration 19.
+  pub carted_at: Option<String>,
 }
 
 impl Task {
@@ -461,7 +503,7 @@ pub struct TrackedDateEdit<'a> {
 
 const TASK_SELECT: &str = "SELECT t.task_id, t.task_title, t.task_status, t.task_is_daily, t.created_at,
     t.due_date, t.done_at, t.project_id, p.project_name, t.created_by, p.agent_policy, COALESCE(t.uuid, ''),
-    t.repeat_every_days, t.repeat_anchor, COALESCE(p.private, 0)
+    t.repeat_every_days, t.repeat_anchor, COALESCE(p.private, 0), t.carted_at
   FROM tasks t LEFT JOIN projects p ON p.project_id = t.project_id";
 
 /// Grava valor e relógio juntos: nunca um sem o outro.
@@ -492,6 +534,7 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
     repeat_every_days: row.get(12)?,
     repeat_anchor: parse_date_column(row.get(13)?),
     project_private: row.get(14)?,
+    carted_at: row.get(15)?,
   })
 }
 
@@ -689,6 +732,7 @@ impl Database {
     }
 
     Self::archive_done(&tx, today)?;
+    self.return_expired(&tx, today)?;
     tx.execute(
       "INSERT INTO app_meta (key, value) VALUES (?1, ?2)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -696,6 +740,19 @@ impl Database {
     )?;
     tx.commit()?;
     Ok(true)
+  }
+
+  /// Devolve à estante o que passou do tempo de vida, se o usuário ligou essa opção. Só no aparelho
+  /// sem servidor pareado: um celular desatualizado desfaria um "mais dias" dado no PC.
+  fn return_expired(&self, tx: &Transaction, today: NaiveDate) -> anyhow::Result<()> {
+    let paired: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM sync_peers)", [], |r| r.get(0))?;
+    if paired || !self.cart_auto_return()? {
+      return Ok(());
+    }
+    for id in self.expired_tasks(today)? {
+      tx.execute("UPDATE tasks SET task_status = 'SHELF', carted_at = NULL WHERE task_id = ?1", params![id])?;
+    }
+    Ok(())
   }
 
   /// Arquiva as tarefas concluídas antes de `cutoff`: todas vão para o histórico
@@ -894,8 +951,9 @@ impl Database {
     };
     self.conn.execute(
       "INSERT INTO tasks (task_title, task_is_daily, task_status, due_date, project_id, created_by, done_at,
-          repeat_every_days, repeat_anchor)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, CASE WHEN ?3 = 'DONE' THEN DATETIME('now', 'localtime') END, ?7, ?8)",
+          repeat_every_days, repeat_anchor, carted_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, CASE WHEN ?3 = 'DONE' THEN DATETIME('now', 'localtime') END, ?7, ?8,
+          CASE WHEN ?3 <> 'SHELF' THEN DATETIME('now', 'localtime') END)",
       params![
         task.title,
         task.daily,
@@ -983,6 +1041,11 @@ impl Database {
           WHEN ?1 <> 'DONE' THEN NULL
           WHEN task_status = 'DONE' THEN done_at
           ELSE DATETIME('now', 'localtime')
+        END,
+        carted_at = CASE
+          WHEN ?1 = 'SHELF' THEN NULL
+          WHEN task_status = 'SHELF' THEN DATETIME('now', 'localtime')
+          ELSE carted_at
         END
       WHERE task_id = ?2",
       params![status.as_str(), id],
@@ -991,6 +1054,33 @@ impl Database {
     if rows == 0 {
       bail!("Tarefa #{id} não encontrada");
     }
+    Ok(())
+  }
+
+  /// Desfaz uma mudança de status: a tarefa volta com a data de entrada que tinha antes.
+  pub fn restore_task_status(&self, id: i64, status: Status, carted_at: Option<&str>) -> anyhow::Result<()> {
+    if carted_at.is_some_and(|s| crate::dates::parse_datetime(s).is_none()) {
+      bail!("Data de entrada no carrinho inválida");
+    }
+    let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+    self.change_task_status(id, status)?;
+    if status != Status::Shelf {
+      tx.execute("UPDATE tasks SET carted_at = ?1 WHERE task_id = ?2", params![carted_at, id])?;
+    }
+    tx.commit()?;
+    Ok(())
+  }
+
+  /// "Mais dias": recomeça a contagem do tempo de vida no carrinho.
+  pub fn keep_in_cart(&self, id: i64) -> anyhow::Result<()> {
+    let task = self.get_task(id)?;
+    if task.status != Status::Cart {
+      bail!("Tarefa #{id} não está no carrinho");
+    }
+    if task.daily || task.repeat_every_days.is_some() {
+      bail!("Tarefa #{id} se repete, então não tem tempo de vida no carrinho");
+    }
+    self.conn.execute("UPDATE tasks SET carted_at = DATETIME('now', 'localtime') WHERE task_id = ?1", params![id])?;
     Ok(())
   }
 
@@ -1193,6 +1283,38 @@ impl Database {
       bail!("O limite do carrinho vai de {} a {}", CART_LIMIT_RANGE.start(), CART_LIMIT_RANGE.end());
     }
     self.set_synced_setting(META_CART_LIMIT, &value)
+  }
+
+  /// Tempo de vida das tarefas no carrinho; `None` (padrão) quando está desligado.
+  pub fn cart_lifetime(&self) -> anyhow::Result<Option<CartLifetime>> {
+    let days = self.get_meta(META_CART_LIFETIME)?
+      .filter(|v| is_valid_setting(META_CART_LIFETIME, v)).and_then(|v| v.parse().ok());
+    let since = self.get_meta(META_CARTED_AT_SINCE)?
+      .and_then(|s| NaiveDate::parse_from_str(&s, DATE_FORMAT).ok()).unwrap_or_else(crate::dates::today);
+    Ok(days.map(|days| CartLifetime { days, since }))
+  }
+
+  pub fn set_cart_lifetime(&self, days: Option<i64>) -> anyhow::Result<()> {
+    let value = days.map_or(SETTING_OFF.to_string(), |n| n.to_string());
+    if !is_valid_setting(META_CART_LIFETIME, &value) {
+      bail!("O tempo de vida no carrinho vai de {} a {} dias", CART_LIFETIME_RANGE.start(), CART_LIFETIME_RANGE.end());
+    }
+    self.set_synced_setting(META_CART_LIFETIME, &value)
+  }
+
+  pub fn cart_auto_return(&self) -> anyhow::Result<bool> {
+    Ok(self.get_meta(META_CART_AUTO_RETURN)?.as_deref() == Some(SETTING_ON))
+  }
+
+  pub fn set_cart_auto_return(&self, enabled: bool) -> anyhow::Result<()> {
+    self.set_synced_setting(META_CART_AUTO_RETURN, if enabled { SETTING_ON } else { SETTING_OFF })
+  }
+
+  /// Ids das tarefas que passaram do tempo de vida, de qualquer autor.
+  pub fn expired_tasks(&self, today: NaiveDate) -> anyhow::Result<Vec<i64>> {
+    let Some(lifetime) = self.cart_lifetime()? else { return Ok(Vec::new()) };
+    let tasks = self.get_tasks(TaskFilter { project_id: None, authors: Authors::All })?;
+    Ok(tasks.iter().filter(|t| lifetime.expired_days(t, today).is_some()).map(|t| t.id).collect())
   }
 
   pub fn cart_usage(&self) -> anyhow::Result<CartUsage> {
@@ -2265,6 +2387,164 @@ mod tests {
     assert_eq!(suggested(oldest), Some((3, middle, "do meio".into())));
     // Diárias e tarefas de agentes não contam, então a entrada delas não avisa.
     assert_eq!((suggested(daily), suggested(agent)), (None, None));
+  }
+
+  fn carted(db: &Database, id: i64) -> Option<String> {
+    db.get_task(id).unwrap().carted_at
+  }
+
+  fn set_carted(db: &Database, id: i64, value: Option<&str>) {
+    db.conn().execute("UPDATE tasks SET carted_at = ?1 WHERE task_id = ?2", params![value, id]).unwrap();
+  }
+
+  fn day(s: &str) -> NaiveDate {
+    NaiveDate::parse_from_str(s, DATE_FORMAT).unwrap()
+  }
+
+  #[test]
+  fn carted_at_changes_only_when_leaving_or_returning_to_the_shelf() {
+    let db = Database::open_in_memory().unwrap();
+    let old = "2020-01-01 10:00:00";
+    let shelf = cart_task(&db, "estante", USER, false, None, Status::Shelf);
+    assert_eq!(carted(&db, shelf), None);
+    let id = cart_task(&db, "carrinho", USER, false, None, Status::Cart);
+    assert!(carted(&db, id).is_some());
+
+    set_carted(&db, id, Some(old));
+    db.edit_task(id, TaskEdit { title: Some("outro"), due_date: Some(Some(day("2026-01-01"))), ..Default::default() }).unwrap();
+    db.change_task_status(id, Status::Done).unwrap();
+    db.change_task_status(id, Status::Cart).unwrap();
+    db.change_task_status(id, Status::Cart).unwrap();
+    assert_eq!(carted(&db, id).as_deref(), Some(old), "editar, concluir e reabrir não contam");
+
+    db.change_task_status(id, Status::Shelf).unwrap();
+    assert_eq!(carted(&db, id), None);
+    db.change_task_status(id, Status::Cart).unwrap();
+    assert!(carted(&db, id).unwrap().as_str() > old, "a volta da estante recomeça");
+
+    // Concluir direto da estante e reabrir: a entrada é a conclusão, não a data da atualização.
+    db.change_task_status(shelf, Status::Done).unwrap();
+    db.change_task_status(shelf, Status::Cart).unwrap();
+    assert!(carted(&db, shelf).is_some());
+  }
+
+  #[test]
+  fn undo_restores_the_original_entry() {
+    let db = Database::open_in_memory().unwrap();
+    let id = cart_task(&db, "t", USER, false, None, Status::Cart);
+    for original in [Some("2020-01-01 10:00:00"), None] {
+      set_carted(&db, id, original);
+      db.change_task_status(id, Status::Shelf).unwrap();
+      db.restore_task_status(id, Status::Cart, original).unwrap();
+      let task = db.get_task(id).unwrap();
+      assert_eq!((task.status, task.carted_at.as_deref()), (Status::Cart, original));
+    }
+    db.restore_task_status(id, Status::Shelf, Some("2020-01-01 10:00:00")).unwrap();
+    assert_eq!(carted(&db, id), None, "na estante não há data");
+    assert!(db.restore_task_status(id, Status::Cart, Some("ontem")).is_err());
+    assert_eq!(db.get_task(id).unwrap().status, Status::Shelf);
+  }
+
+  #[test]
+  fn tasks_expire_by_calendar_days() {
+    let db = Database::open_in_memory().unwrap();
+    db.set_meta(META_CARTED_AT_SINCE, "2026-12-16").unwrap();
+    let id = cart_task(&db, "t", USER, false, None, Status::Cart);
+    let label = |today: &str| {
+      db.cart_lifetime().unwrap().and_then(|l| l.expired_label(&db.get_task(id).unwrap(), day(today)))
+    };
+    // Entrou na segunda à noite; com 5 dias, vence no sábado.
+    set_carted(&db, id, Some("2026-12-14 23:59:00"));
+    assert_eq!(label("2027-12-14"), None, "desligado");
+    db.set_cart_lifetime(Some(5)).unwrap();
+    assert_eq!(label("2026-12-18"), None);
+    assert_eq!(label("2026-12-19").as_deref(), Some("há 5 dias no carrinho"));
+    // Quem já estava no carrinho conta a partir da atualização.
+    set_carted(&db, id, None);
+    assert_eq!(label("2026-12-20"), None);
+    assert_eq!(label("2026-12-21").as_deref(), Some("há 5 dias no carrinho"));
+    db.set_cart_lifetime(Some(1)).unwrap();
+    assert_eq!(label("2026-12-17").as_deref(), Some("há 1 dia no carrinho"));
+    for status in [Status::Shelf, Status::Done] {
+      db.change_task_status(id, status).unwrap();
+      set_carted(&db, id, Some("2020-01-01 10:00:00"));
+      assert_eq!(label("2026-12-30"), None);
+    }
+
+    for bad in [0, 366] {
+      assert!(db.set_cart_lifetime(Some(bad)).is_err());
+    }
+    db.set_cart_lifetime(Some(365)).unwrap();
+    assert_eq!(db.cart_lifetime().unwrap().unwrap().days, 365);
+  }
+
+  #[test]
+  fn keep_restarts_the_count_only_for_plain_cart_tasks() {
+    let db = Database::open_in_memory().unwrap();
+    let id = cart_task(&db, "t", USER, false, None, Status::Cart);
+    set_carted(&db, id, Some("2020-01-01 10:00:00"));
+    db.keep_in_cart(id).unwrap();
+    assert!(carted(&db, id).unwrap().as_str() > "2026");
+    for other in [
+      cart_task(&db, "estante", USER, false, None, Status::Shelf),
+      cart_task(&db, "diária", USER, true, None, Status::Cart),
+      cart_task(&db, "periódica", USER, false, Some(3), Status::Cart),
+    ] {
+      assert!(db.keep_in_cart(other).is_err());
+    }
+  }
+
+  #[test]
+  fn auto_return_runs_at_rollover_only_when_enabled_and_unpaired() {
+    let statuses = |auto: bool, lifetime: Option<i64>, paired: bool| {
+      let db = Database::open_in_memory().unwrap();
+      let expired = [
+        cart_task(&db, "minha", USER, false, None, Status::Cart),
+        cart_task(&db, "agente", "agent:claude", false, None, Status::Cart),
+        cart_task(&db, "diária", USER, true, None, Status::Cart),
+        cart_task(&db, "periódica", USER, false, Some(3), Status::Cart),
+      ];
+      for id in expired {
+        set_carted(&db, id, Some("2020-01-01 10:00:00"));
+      }
+      let recent = cart_task(&db, "recente", USER, false, None, Status::Cart);
+      set_carted(&db, recent, Some("2026-12-21 10:00:00"));
+      db.set_cart_lifetime(lifetime).unwrap();
+      db.set_cart_auto_return(auto).unwrap();
+      if paired {
+        crate::sync::save_peer(&db, "pc", "PC", "http://127.0.0.1:1", "t").unwrap();
+      }
+      assert!(db.rollover_if_needed(day("2026-12-22")).unwrap());
+      let task = db.get_task(expired[0]).unwrap();
+      assert_eq!(task.carted_at.is_none(), task.status == Status::Shelf);
+      expired.iter().chain([&recent]).filter(|id| db.get_task(**id).unwrap().status == Status::Shelf).count()
+    };
+    assert_eq!(statuses(true, Some(5), false), 2, "a do usuário e a do agente");
+    assert_eq!(statuses(false, Some(5), false), 0);
+    assert_eq!(statuses(true, None, false), 0);
+    assert_eq!(statuses(true, Some(5), true), 0);
+  }
+
+  #[test]
+  fn migration_19_does_not_touch_existing_tasks() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    register_sync_functions(&conn, &Arc::new(Mutex::new(Hlc::new(new_uuid())))).unwrap();
+    MIGRATIONS.to_version(&mut conn, 18).unwrap();
+    conn.execute_batch(
+      "INSERT INTO tasks (task_title, task_status, updated_at, uuid, sync_clock)
+        VALUES ('t', 'CART', '2020-01-01 10:00:00', 'u', '0000000000001:00001:d');
+      INSERT INTO sync_peers (peer_device, name, url, token, last_pulled) VALUES ('d', 'PC', 'u', 't', '5');",
+    ).unwrap();
+    MIGRATIONS.to_version(&mut conn, 19).unwrap();
+    let row: (Option<String>, String, String) = conn.query_row(
+      "SELECT carted_at, updated_at, sync_clock FROM tasks", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    ).unwrap();
+    assert_eq!(row, (None, "2020-01-01 10:00:00".into(), "0000000000001:00001:d".into()));
+    let (since, pulled): (String, String) = conn.query_row(
+      "SELECT value, (SELECT last_pulled FROM sync_peers) FROM app_meta WHERE key = 'carted_at_since'", [],
+      |r| Ok((r.get(0)?, r.get(1)?)),
+    ).unwrap();
+    assert_eq!((since, pulled), (crate::dates::today().to_string(), String::new()));
   }
 
   #[test]

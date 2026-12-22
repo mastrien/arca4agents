@@ -32,6 +32,8 @@ export interface TaskView {
   created_label: string | null;
   /** Posição no carrinho do `arca list`; nula fora do filtro "Minhas". */
   position: number | null;
+  /** "há 6 dias no carrinho", só nas que passaram do tempo de vida. */
+  expired_label: string | null;
   next_repeat_date: string | null;
 }
 
@@ -245,6 +247,9 @@ export interface Board {
   /** Tarefas do usuário no carrinho inteiro, sem diárias nem periódicas; não segue o filtro. */
   cart_count: number;
   cart_limit: number | null;
+  /** Dias que uma tarefa pode ficar no carrinho. */
+  cart_lifetime: number | null;
+  cart_auto_return: boolean;
 }
 
 export interface HistoryView {
@@ -354,6 +359,10 @@ export const api = {
   themeMode: () => invoke<ThemeMode>("theme_mode"),
   setThemeMode: (mode: ThemeMode) => invoke<ThemeMode>("set_theme_mode", { mode }),
   setCartLimit: (limit: number | null) => invoke<void>("set_cart_limit", { limit }),
+  setCartLifetime: (days: number | null) => invoke<void>("set_cart_lifetime", { days }),
+  /** Ao ligar, devolve o aviso de quantas tarefas já passaram do prazo. */
+  setCartAutoReturn: (enabled: boolean) => invoke<string | null>("set_cart_auto_return", { enabled }),
+  keepTask: (id: number) => invoke<void>("keep_task", { id }),
   cartOverflow: (id: number) => invoke<CartOverflow | null>("cart_overflow", { id }),
   setTaskSort: (sort: TaskSort) => invoke<TaskSort>("set_task_sort", { sort }),
   statusSnapshots: () => invoke<StatusSnapshot[]>("status_snapshots"),

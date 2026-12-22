@@ -198,6 +198,11 @@ enum Commands {
         #[command(flatten)]
         target: TargetArgs,
     },
+    /// Restart the time a cart task has left (see `config cart-lifetime`)
+    Keep {
+        #[command(flatten)]
+        target: TargetArgs,
+    },
     /// (Legacy) Archive done tasks now; the day rollover is automatic
     Check,
     /// Check all tasks you've already done
@@ -622,6 +627,16 @@ enum ConfigCommands {
         #[arg(value_parser = parse_optional_number)]
         limit: Option<OptionalNumber>,
     },
+    /// Days a task can stay in the cart before it is flagged: 1 to 365, or none (default). Syncs
+    CartLifetime {
+        #[arg(value_parser = parse_optional_number)]
+        days: Option<OptionalNumber>,
+    },
+    /// Put tasks past their lifetime back on the shelf at the day rollover (on/off, default off). Syncs
+    CartAutoReturn {
+        #[arg(value_enum)]
+        value: Option<ToggleArg>,
+    },
 }
 
 /// Número ou `none`. O tipo existe para o clap não confundir `none` com o argumento ausente.
@@ -723,6 +738,7 @@ fn run(action: Commands) -> anyhow::Result<()> {
         Commands::Delete {id} => arca::delete(&db, id),
         Commands::Take {target} => arca::take(&db, target.target(), target.project.as_deref()),
         Commands::PutBack {target} => arca::putback(&db, target.target(), target.project.as_deref()),
+        Commands::Keep {target} => arca::keep(&db, target.target(), target.project.as_deref()),
         Commands::Check => arca::check(&db),
         Commands::History => arca::history(&db),
         Commands::Project {action} => match action {
@@ -760,6 +776,8 @@ fn run(action: Commands) -> anyhow::Result<()> {
             ConfigCommands::PrivateDefault {value} => arca::config_private_default(&db, value.map(Into::into)),
             ConfigCommands::Sort {order} => arca::config_sort(&db, order.map(Into::into)),
             ConfigCommands::CartLimit {limit} => arca::config_cart_limit(&db, limit.map(|l| l.0)),
+            ConfigCommands::CartLifetime {days} => arca::config_cart_lifetime(&db, days.map(|d| d.0)),
+            ConfigCommands::CartAutoReturn {value} => arca::config_cart_auto_return(&db, value.map(Into::into)),
         },
         Commands::Serve {port, bind, no_qr} => arca::serve(db, &bind, port, !no_qr),
         Commands::Sync {action} => match action {

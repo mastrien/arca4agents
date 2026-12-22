@@ -18,6 +18,10 @@ class TaskView {
   final String? repeatLabel;
   /// "há 10 dias"; nulo nas concluídas, diárias e periódicas.
   final String? ageLabel;
+  /// "há 6 dias no carrinho", só nas que passaram do tempo de vida.
+  final String? expiredLabel;
+  /// Entrada no carrinho, para o "Desfazer" devolver a tarefa como estava.
+  final String? cartedAt;
   final String? nextRepeatDate;
 
   TaskView.fromJson(Map<String, dynamic> j)
@@ -37,6 +41,8 @@ class TaskView {
         repeatAnchor = j['repeat_anchor'],
         repeatLabel = j['repeat_label'],
         ageLabel = j['age_label'],
+        expiredLabel = j['expired_label'],
+        cartedAt = j['carted_at'],
         nextRepeatDate = j['next_repeat_date'];
 }
 
@@ -229,6 +235,9 @@ class Board {
   /// Tarefas do usuário no carrinho inteiro, sem diárias nem periódicas; não segue o filtro.
   final int cartCount;
   final int? cartLimit;
+  /// Dias que uma tarefa pode ficar no carrinho.
+  final int? cartLifetime;
+  final bool cartAutoReturn;
 
   Board.fromJson(Map<String, dynamic> j)
       : today = j['today'],
@@ -246,7 +255,9 @@ class Board {
         privateDefault = j['private_default'] ?? false,
         taskSort = j['task_sort'] ?? 'oldest',
         cartCount = j['cart_count'] ?? 0,
-        cartLimit = j['cart_limit'];
+        cartLimit = j['cart_limit'],
+        cartLifetime = j['cart_lifetime'],
+        cartAutoReturn = j['cart_auto_return'] ?? false;
 
   bool get cartOverLimit => cartLimit != null && cartCount > cartLimit!;
 

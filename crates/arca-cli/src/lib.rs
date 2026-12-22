@@ -90,6 +90,7 @@ pub fn list(db: &Database, options: ListOptions) -> Result<()> {
     show_author: options.authors != Authors::User,
     today,
     streaks,
+    lifetime: db.cart_lifetime()?,
   };
 
   // Sem flags (ou com as duas) mostra tudo, como no Arca original.
@@ -251,6 +252,13 @@ pub fn putback(db: &Database, target: Target, project: Option<&str>) -> Result<(
   let task = resolve(db, target, Place::Cart, project)?;
   db.change_task_status(task.id, Status::Shelf)?;
   println!("De volta à estante: {}", task.title);
+  Ok(())
+}
+
+pub fn keep(db: &Database, target: Target, project: Option<&str>) -> Result<()> {
+  let task = resolve(db, target, Place::Cart, project)?;
+  db.keep_in_cart(task.id)?;
+  println!("Contagem recomeçada: {}", task.title);
   Ok(())
 }
 
@@ -567,6 +575,7 @@ pub fn board(db: &Database, options: BoardOptions) -> Result<()> {
     show_author: options.authors != Authors::User,
     today,
     streaks,
+    lifetime: db.cart_lifetime()?,
   };
   render::render_board(&shelf, &cart, &done, db.cart_usage()?, &style, terminal_width(options.width));
 
@@ -744,6 +753,26 @@ pub fn config_cart_limit(db: &Database, limit: Option<Option<i64>>) -> Result<()
     db.set_cart_limit(limit)?;
   }
   println!("cart-limit = {}", db.cart_limit()?.map_or("none".to_string(), |n| n.to_string()));
+  Ok(())
+}
+
+pub fn config_cart_lifetime(db: &Database, days: Option<Option<i64>>) -> Result<()> {
+  if let Some(days) = days {
+    db.set_cart_lifetime(days)?;
+  }
+  println!("cart-lifetime = {}", db.cart_lifetime()?.map_or("none".to_string(), |l| format!("{} d", l.days)));
+  Ok(())
+}
+
+pub fn config_cart_auto_return(db: &Database, enabled: Option<bool>) -> Result<()> {
+  let notice = match enabled {
+    Some(value) => arca_core::api::set_cart_auto_return(db, value)?,
+    None => None,
+  };
+  println!("cart-auto-return = {}", if db.cart_auto_return()? { "on" } else { "off" });
+  if let Some(notice) = notice {
+    println!("{notice}");
+  }
   Ok(())
 }
 

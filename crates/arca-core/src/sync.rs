@@ -83,6 +83,8 @@ pub struct TaskRow {
   pub repeat_every_days: Option<Option<i64>>,
   #[serde(default, deserialize_with = "deserialize_double_option")]
   pub repeat_anchor: Option<Option<String>>,
+  #[serde(default, deserialize_with = "deserialize_double_option")]
+  pub carted_at: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -276,7 +278,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
 
   let mut stmt = conn.prepare(
     "SELECT t.uuid, t.task_title, t.task_status, t.task_is_daily, t.created_at, t.updated_at, t.due_date,
-        t.done_at, p.uuid, t.created_by, t.sync_clock, t.repeat_every_days, t.repeat_anchor
+        t.done_at, p.uuid, t.created_by, t.sync_clock, t.repeat_every_days, t.repeat_anchor, t.carted_at
       FROM tasks t LEFT JOIN projects p ON p.project_id = t.project_id
       WHERE t.sync_clock > ?1 ORDER BY t.sync_clock",
   )?;
@@ -286,6 +288,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
     created_by: r.get(9)?, sync_clock: r.get(10)?,
     repeat_every_days: Some(r.get(11)?),
     repeat_anchor: Some(r.get(12)?),
+    carted_at: Some(r.get(13)?),
   }))? {
     let row = row?;
     if keep(&row.sync_clock) { set.tasks.push(row); }
@@ -573,29 +576,68 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       None => (false, None),
     };
     let project_id = local_id(&tx, "projects", "project_id", row.project_uuid.as_deref())?;
+    let shelved = row.status == "SHELF";
+    let sent_carted_at = row.carted_at.as_ref().and_then(|v| v.as_deref())
+      .filter(|s| !shelved && dates::parse_datetime(s).is_some());
     let applied = match local_clock(&tx, "tasks", &row.uuid)? {
-      Some((_, clock)) if clock >= row.sync_clock => false,
+      Some((_, clock)) if clock > row.sync_clock => false,
+      Some((id, clock)) if clock == row.sync_clock => {
+        // Este aparelho recebeu a mesma versão antes de atualizar, sem a data: completa agora. O relógio
+        // passa por NULL para não disparar os triggers (ver `projects.private`, acima).
+        let rows = match sent_carted_at {
+          Some(carted_at) => tx.execute(
+            "UPDATE tasks SET carted_at = ?1, sync_clock = NULL WHERE task_id = ?2 AND carted_at IS NULL",
+            params![carted_at, id],
+          )?,
+          None => 0,
+        };
+        if rows > 0 {
+          tx.execute("UPDATE tasks SET sync_clock = ?1 WHERE task_id = ?2", params![row.sync_clock, id])?;
+        }
+        rows > 0
+      }
       Some((id, _)) => {
+        let (local_status, local_carted_at): (String, Option<String>) = tx.query_row(
+          "SELECT task_status, carted_at FROM tasks WHERE task_id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        // Sem data (versão antiga, ou tarefa anterior à migration 19), vale a que já temos. Se aqui ela
+        // estava na estante, a entrada foi essa mudança.
+        let carted_at = match sent_carted_at {
+          _ if shelved => None,
+          Some(sent) => Some(sent.to_string()),
+          None if local_status == "SHELF" => row.updated_at.clone(),
+          None => local_carted_at,
+        };
         tx.execute(
           "UPDATE tasks SET task_title = ?1, task_status = ?2, task_is_daily = ?3, updated_at = ?4, due_date = ?5,
               done_at = ?6, project_id = ?7, created_by = ?8, sync_clock = ?9,
               repeat_every_days = CASE WHEN ?10 THEN ?11 ELSE repeat_every_days END,
-              repeat_anchor = CASE WHEN ?12 THEN ?13 ELSE repeat_anchor END
+              repeat_anchor = CASE WHEN ?12 THEN ?13 ELSE repeat_anchor END, carted_at = ?15
             WHERE task_id = ?14",
           params![row.title, row.status, row.daily, row.updated_at, row.due_date, row.done_at, project_id,
-            row.created_by, row.sync_clock, set_repeat_days, repeat_days, set_repeat_anchor, repeat_anchor, id],
+            row.created_by, row.sync_clock, set_repeat_days, repeat_days, set_repeat_anchor, repeat_anchor, id, carted_at],
         )?;
+        // O outro aparelho já entende o campo e está sem a data que temos: um relógio novo a manda de volta.
+        if row.carted_at == Some(None) && carted_at.is_some() {
+          db.observe_clock(&row.sync_clock);
+          tx.execute("UPDATE tasks SET sync_clock = arca_clock() WHERE task_id = ?1", params![id])?;
+        }
         true
       }
       None if deleted_after(&tx, "task", &row.uuid, &row.sync_clock)? => false,
       None => {
+        let carted_at = match (sent_carted_at, &row.carted_at) {
+          (Some(sent), _) => Some(sent),
+          (None, None) if !shelved => row.updated_at.as_deref(),
+          _ => None,
+        };
         tx.execute(
           "INSERT INTO tasks (task_title, task_status, task_is_daily, created_at, updated_at, due_date, done_at,
-              project_id, created_by, uuid, sync_clock, repeat_every_days, repeat_anchor)
+              project_id, created_by, uuid, sync_clock, repeat_every_days, repeat_anchor, carted_at)
             VALUES (?1, ?2, ?3, COALESCE(?4, DATETIME('now', 'localtime')), COALESCE(?5, DATETIME('now', 'localtime')),
-              ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+              ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
           params![row.title, row.status, row.daily, row.created_at, row.updated_at, row.due_date, row.done_at,
-            project_id, row.created_by, row.uuid, row.sync_clock, repeat_days, repeat_anchor],
+            project_id, row.created_by, row.uuid, row.sync_clock, repeat_days, repeat_anchor, carted_at],
         )?;
         true
       }
@@ -1817,6 +1859,109 @@ mod tests {
     let (on_pc, _) = sync(&phone, &pc, &mut cursors);
     assert_eq!((on_pc.applied, on_pc.skipped), (0, 1));
     assert_eq!((pc.cart_limit().unwrap(), phone.cart_limit().unwrap()), (Some(9), Some(9)));
+  }
+
+  fn carted(db: &Database, uuid: &str) -> Option<String> {
+    db.conn().query_row("SELECT carted_at FROM tasks WHERE uuid = ?1", params![uuid], |r| r.get(0)).unwrap()
+  }
+
+  fn row_of(db: &Database, uuid: &str) -> TaskRow {
+    changes_since(db, "", None, false).unwrap().tasks.into_iter().find(|t| t.uuid == uuid).unwrap()
+  }
+
+  #[test]
+  fn carted_at_and_lifetime_sync_both_ways() {
+    let (pc, phone) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
+    let mut cursors = Cursors::default();
+    let id = add(&pc, "t", None);
+    let uuid = uuid_of(&pc, id);
+    pc.change_task_status(id, Status::Cart).unwrap();
+    pc.conn().execute("UPDATE tasks SET carted_at = '2020-01-01 10:00:00'", []).unwrap();
+    pc.set_cart_lifetime(Some(5)).unwrap();
+    pc.set_cart_auto_return(true).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    assert_eq!(carted(&phone, &uuid).as_deref(), Some("2020-01-01 10:00:00"));
+    assert_eq!(phone.cart_lifetime().unwrap().unwrap().days, 5);
+    assert!(phone.cart_auto_return().unwrap());
+
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let on_phone = phone.get_tasks(Default::default()).unwrap()[0].id;
+    phone.keep_in_cart(on_phone).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    assert_eq!(carted(&pc, &uuid), carted(&phone, &uuid));
+    assert_ne!(carted(&pc, &uuid).as_deref(), Some("2020-01-01 10:00:00"));
+
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    phone.change_task_status(on_phone, Status::Shelf).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    assert_eq!(carted(&pc, &uuid), None);
+  }
+
+  #[test]
+  fn carted_at_from_an_old_peer_uses_its_updated_at() {
+    let pc = Database::open_in_memory().unwrap();
+    let id = add(&pc, "t", None);
+    let uuid = uuid_of(&pc, id);
+    let mut row = serde_json::to_value(row_of(&pc, &uuid)).unwrap();
+    row.as_object_mut().unwrap().remove("carted_at");
+    let mut minute = 0;
+    let mut push = |uuid: &str, status: &str| {
+      minute += 1;
+      row["uuid"] = uuid.into();
+      row["status"] = status.into();
+      row["updated_at"] = format!("2026-12-01 10:{minute:02}:00").into();
+      row["sync_clock"] = format!("9999999999999:{minute:05}:old").into();
+      let task: TaskRow = serde_json::from_value(row.clone()).unwrap();
+      assert_eq!(task.carted_at, None);
+      let clock = task.sync_clock.clone();
+      apply(&pc, &ChangeSet { cursor: clock.clone(), tasks: vec![task], ..Default::default() }, false).unwrap();
+      assert_eq!(row_of(&pc, uuid).sync_clock, clock, "nada volta para um par antigo");
+      carted(&pc, uuid)
+    };
+    assert_eq!(push(&uuid, "CART").as_deref(), Some("2026-12-01 10:01:00"));
+    assert_eq!(push(&uuid, "CART").as_deref(), Some("2026-12-01 10:01:00"), "editar não recomeça");
+    assert_eq!(push(&uuid, "SHELF"), None);
+    assert_eq!(push("nova", "CART").as_deref(), Some("2026-12-01 10:04:00"));
+    assert_eq!(push("outra", "SHELF"), None);
+  }
+
+  #[test]
+  fn carted_at_is_completed_after_upgrade_without_echo() {
+    let (pc, phone) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
+    let id = add(&pc, "t", None);
+    let uuid = uuid_of(&pc, id);
+    pc.change_task_status(id, Status::Cart).unwrap();
+    sync(&phone, &pc, &mut Cursors::default());
+    let entered = carted(&pc, &uuid);
+    let forget = || {
+      // Estado de quem recebeu a tarefa numa versão anterior: mesmo relógio, sem a data.
+      let clock = row_of(&phone, &uuid).sync_clock;
+      phone.conn().execute("UPDATE tasks SET carted_at = NULL, sync_clock = NULL", []).unwrap();
+      phone.conn().execute("UPDATE tasks SET sync_clock = ?1", params![clock]).unwrap();
+    };
+
+    // Relógio igual: a data chega e a linha não muda de versão.
+    forget();
+    let mut cursors = Cursors::default();
+    let (_, on_phone) = sync(&phone, &pc, &mut cursors);
+    assert_eq!(on_phone.applied, 1);
+    assert_eq!(carted(&phone, &uuid), entered);
+    assert_eq!(row_of(&phone, &uuid).sync_clock, row_of(&pc, &uuid).sync_clock);
+    let (a, b) = sync(&phone, &pc, &mut cursors);
+    assert_eq!((a.applied, b.applied), (0, 0));
+
+    // Editada no celular antes de receber a data: o PC mantém a dele e a manda de volta.
+    forget();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let on_phone = phone.get_tasks(Default::default()).unwrap()[0].id;
+    phone.edit_task(on_phone, TaskEdit { title: Some("editada"), ..Default::default() }).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    for db in [&pc, &phone] {
+      assert_eq!(carted(db, &uuid), entered);
+      assert_eq!(titles(db)[0].0, "editada");
+    }
+    let (a, b) = sync(&phone, &pc, &mut cursors);
+    assert_eq!((a.applied, b.applied), (0, 0));
   }
 
   #[test]

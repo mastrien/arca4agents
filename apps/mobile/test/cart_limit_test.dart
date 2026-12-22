@@ -82,8 +82,9 @@ void main() {
   testWidgets('a tela Mais liga, ajusta e desliga o limite', (tester) async {
     final store = _FakeStore();
     await _pump(tester, store, () => MoreScreen(store: store));
-    await tester.ensureVisible(find.text('Desligado'));
-    final row = find.ancestor(of: find.text('Desligado'), matching: find.byType(Row)).first;
+    final off = find.text('Desligado').first; // o limite vem antes do tempo de vida
+    await tester.ensureVisible(off);
+    final row = find.ancestor(of: off, matching: find.byType(Row)).first;
     await tester.tap(find.descendant(of: row, matching: find.byType(Switch)));
     await tester.pump();
     expect(find.text('7 tarefas'), findsOneWidget);

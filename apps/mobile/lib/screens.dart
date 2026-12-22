@@ -523,6 +523,60 @@ class _TaskMeta extends StatelessWidget {
   }
 }
 
+/// Marca de que a tarefa passou do tempo de vida no carrinho. Tocar mostra o que fazer com ela.
+class _ExpiredMark extends StatelessWidget {
+  final ArcaStore store;
+  final TaskView task;
+  const _ExpiredMark({required this.store, required this.task});
+
+  void _choose(BuildContext context) => showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (sheet) {
+          ListTile option(IconData icon, String label, VoidCallback action, {String? detail}) => ListTile(
+                leading: Icon(icon),
+                title: Text(label),
+                subtitle: detail == null ? null : Text(detail),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  action();
+                },
+              );
+          return SafeArea(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text('“${task.title}” está ${task.expiredLabel}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
+              option(Icons.check, 'Concluir', () => moveWithUndo(context, store, task, 'DONE')),
+              option(Icons.arrow_back, 'Devolver à estante', () => moveWithUndo(context, store, task, 'SHELF')),
+              option(Icons.more_time, 'Mais dias', () => store.keepTask(task.id), detail: 'Recomeça a contagem'),
+            ]),
+          );
+        },
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final error = Theme.of(context).colorScheme.error;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => _choose(context),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.schedule, size: 14, color: error),
+            const SizedBox(width: 4),
+            Flexible(child: Text(task.expiredLabel!, style: TextStyle(fontSize: 13, color: error, fontWeight: FontWeight.w600))),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
 /// Deslizar para a direita avança (estante → carrinho → feita); para a esquerda, volta.
 class TaskCard extends StatelessWidget {
   final ArcaStore store;
@@ -589,6 +643,7 @@ class TaskCard extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(task.title, style: TextStyle(fontSize: 16, fontWeight: shelf ? FontWeight.w400 : FontWeight.w500, color: shelf ? c.text2 : c.text)),
+                if (task.expiredLabel != null) _ExpiredMark(store: store, task: task),
                 _TaskMeta(task: task, showProject: showProject),
                 if (working)
                   Padding(
@@ -695,7 +750,7 @@ Future<void> moveWithUndo(BuildContext context, ArcaStore store, TaskView task, 
       duration: Duration(seconds: overflow == null ? 4 : 10),
       // Com ação, o Flutter mantém o aviso até ele ser fechado; aqui ele some sozinho.
       persist: false,
-      action: SnackBarAction(label: 'Desfazer', onPressed: () => store.moveTask(task.id, from)),
+      action: SnackBarAction(label: 'Desfazer', onPressed: () => store.restoreTask(task)),
     ));
 }
 
@@ -1499,7 +1554,40 @@ class MoreScreen extends StatelessWidget {
           ),
           const SizedBox(height: 22),
           const SectionTitle('Limite do carrinho'),
-          _CartLimit(store: store),
+          _NumberSetting(
+            value: store.board?.cartLimit,
+            max: 99,
+            name: 'limite',
+            unit: ('tarefa', 'tarefas'),
+            onChanged: store.setCartLimit,
+            hint:
+                'Acima dele, a contagem fica vermelha e o app sugere devolver a tarefa mais antiga à estante. Conta só as suas tarefas, sem diárias nem periódicas. Vale também no PC.',
+          ),
+          const SizedBox(height: 22),
+          const SectionTitle('Tempo de vida no carrinho'),
+          _NumberSetting(
+            value: store.board?.cartLifetime,
+            max: 365,
+            name: 'prazo',
+            unit: ('dia', 'dias'),
+            onChanged: store.setCartLifetime,
+            hint: 'Depois desse prazo no carrinho, a tarefa ganha uma marca vermelha. Diárias e periódicas nunca vencem. Vale também no PC.',
+          ),
+          if (store.board?.cartLifetime != null)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Devolver sozinha à estante'),
+              subtitle: Text(
+                store.peers.isEmpty ? 'Acontece na virada do dia.' : 'Acontece na virada do dia, no PC.',
+                style: TextStyle(fontSize: 13, color: c.muted),
+              ),
+              value: store.board!.cartAutoReturn,
+              onChanged: (on) async {
+                final messenger = ScaffoldMessenger.of(context);
+                final notice = await store.setCartAutoReturn(on);
+                if (notice != null) messenger.showSnackBar(SnackBar(content: Text(notice)));
+              },
+            ),
           const SizedBox(height: 22),
           const SectionTitle('Aparência'),
           SegmentedButton<ThemeMode>(
@@ -3091,41 +3179,50 @@ Future<void> showTrackedDateSheet(BuildContext context, ArcaStore store, {Upcomi
   );
 }
 
-/// Interruptor e botões de mais e menos para o limite do carrinho (1 a 99).
-class _CartLimit extends StatelessWidget {
-  final ArcaStore store;
-  const _CartLimit({required this.store});
+/// Interruptor e botões de mais e menos para um número de 1 a [max], ou desligado.
+class _NumberSetting extends StatelessWidget {
+  final int? value;
+  final int max;
+  final String name;
+  final (String, String) unit;
+  final String hint;
+  final ValueChanged<int?> onChanged;
+  const _NumberSetting({
+    required this.value,
+    required this.max,
+    required this.name,
+    required this.unit,
+    required this.hint,
+    required this.onChanged,
+  });
 
-  static const _default = 7;
+  static const _initial = 7;
 
   @override
   Widget build(BuildContext context) {
     final c = context.arca;
-    final limit = store.board?.cartLimit;
+    final value = this.value;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        Switch(value: limit != null, onChanged: (on) => store.setCartLimit(on ? _default : null)),
+        Switch(value: value != null, onChanged: (on) => onChanged(on ? _initial : null)),
         const SizedBox(width: 8),
-        if (limit == null)
+        if (value == null)
           const Text('Desligado')
         else ...[
           IconButton(
-            tooltip: 'Diminuir o limite',
+            tooltip: 'Diminuir o $name',
             icon: const Icon(Icons.remove),
-            onPressed: limit > 1 ? () => store.setCartLimit(limit - 1) : null,
+            onPressed: value > 1 ? () => onChanged(value - 1) : null,
           ),
-          Text(limit == 1 ? '1 tarefa' : '$limit tarefas'),
+          Text('$value ${value == 1 ? unit.$1 : unit.$2}'),
           IconButton(
-            tooltip: 'Aumentar o limite',
+            tooltip: 'Aumentar o $name',
             icon: const Icon(Icons.add),
-            onPressed: limit < 99 ? () => store.setCartLimit(limit + 1) : null,
+            onPressed: value < max ? () => onChanged(value + 1) : null,
           ),
         ],
       ]),
-      Text(
-        'Acima dele, a contagem fica vermelha e o app sugere devolver a tarefa mais antiga à estante. Conta só as suas tarefas, sem diárias nem periódicas. Vale também no PC.',
-        style: TextStyle(fontSize: 13, color: c.muted),
-      ),
+      Text(hint, style: TextStyle(fontSize: 13, color: c.muted)),
     ]);
   }
 }

@@ -10,8 +10,8 @@ use crate::agents::{self, Activity, ActiveWindow};
 use crate::dates;
 use crate::decisions::{self, Decision, DecisionAttachment, DecisionOption, DecisionResolution, DecisionState};
 use crate::persistence::{
-  Authors, Birthday, BirthdayEdit, Database, HistoryEntry, NewBirthday, NewTask, NewTrackedDate, Policy, Project,
-  Session, Status, Suggestion, Task, TaskEdit, TaskFilter, TaskSort, TrackedDateEdit, AGENT_PREFIX, DEFAULT_BIRTHDAY_GROUP,
+  Authors, Birthday, BirthdayEdit, CartLifetime, Database, HistoryEntry, NewBirthday, NewTask, NewTrackedDate, Policy,
+  Project, Session, Status, Suggestion, Task, TaskEdit, TaskFilter, TaskSort, TrackedDateEdit, AGENT_PREFIX, DEFAULT_BIRTHDAY_GROUP,
   USER,
 };
 use crate::suggestions;
@@ -63,6 +63,10 @@ pub struct TaskView {
   pub repeat_label: Option<String>,
   /// Há quanto tempo a tarefa foi criada ("há 10 dias"). Ausente nas concluídas, diárias e periódicas.
   pub age_label: Option<String>,
+  /// "há 6 dias no carrinho", só nas que passaram do tempo de vida.
+  pub expired_label: Option<String>,
+  /// Entrada no carrinho, para o "Desfazer" devolver a tarefa como estava (ver `restore_task`).
+  pub carted_at: Option<String>,
   /// Posição no carrinho do `arca list`, só na visão do usuário (nas outras a CLI usa ids).
   pub position: Option<usize>,
   /// Data exata da criação ("22/12/2026 14:30"), presente quando há `age_label`.
@@ -243,6 +247,10 @@ pub struct Board {
   pub cart_count: i64,
   /// Limite do carrinho; `None` quando está desligado.
   pub cart_limit: Option<i64>,
+  /// Dias que uma tarefa pode ficar no carrinho; `None` quando está desligado.
+  pub cart_lifetime: Option<i64>,
+  /// Se as vencidas voltam sozinhas à estante na virada do dia.
+  pub cart_auto_return: bool,
 }
 
 /// Aviso de carrinho acima do limite, com a tarefa sugerida para voltar à estante.
@@ -282,7 +290,7 @@ fn format_short_date(date: NaiveDate, today: NaiveDate) -> String {
   }
 }
 
-fn task_view(task: &Task, today: NaiveDate, sessions: &[Session], streak: u32) -> TaskView {
+fn task_view(task: &Task, today: NaiveDate, sessions: &[Session], streak: u32, lifetime: Option<CartLifetime>) -> TaskView {
   let due_state = task.due_date.map(|d| due_state_of(d, today));
   let repeat_label = task.repeat_every_days.map(dates::humanize_repeat);
   let next_repeat_date = if task.status == Status::Done
@@ -325,6 +333,8 @@ fn task_view(task: &Task, today: NaiveDate, sessions: &[Session], streak: u32) -
     repeat_label,
     age_label,
     created_label,
+    expired_label: lifetime.and_then(|l| l.expired_label(task, today)),
+    carted_at: task.carted_at.clone(),
     position: None,
     next_repeat_date,
   }
@@ -410,12 +420,14 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
   let tasks = db.get_tasks_sorted(TaskFilter { project_id: project, authors })?;
   let streaks = db.daily_streaks(&tasks, today)?;
 
+  let lifetime = db.cart_lifetime()?;
+
   let (mut shelf, mut cart, mut done) = (Vec::new(), Vec::new(), Vec::new());
   // O carrinho do `arca list` conta também as concluídas.
   let mut position = 0;
   for task in tasks {
     let streak = streaks.get(&task.id).copied().unwrap_or(0);
-    let mut view = task_view(&task, today, &all_sessions, streak);
+    let mut view = task_view(&task, today, &all_sessions, streak, lifetime);
     if task.status != Status::Shelf {
       view.position = (authors == Authors::User && task.status == Status::Cart).then_some(position);
       position += 1;
@@ -451,6 +463,8 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
     task_sort: db.task_sort()?.as_str().to_string(),
     cart_count: cart_usage.count,
     cart_limit: cart_usage.limit,
+    cart_lifetime: lifetime.map(|l| l.days),
+    cart_auto_return: db.cart_auto_return()?,
   })
 }
 
@@ -1149,6 +1163,34 @@ pub fn set_cart_limit(db: &Database, limit: Option<i64>) -> Result<()> {
   db.set_cart_limit(limit)
 }
 
+/// Liga (1 a 365 dias) ou desliga (`None`) o tempo de vida no carrinho, em todos os aparelhos.
+pub fn set_cart_lifetime(db: &Database, days: Option<i64>) -> Result<()> {
+  db.set_cart_lifetime(days)
+}
+
+/// Liga ou desliga a devolução automática. Ao ligar, devolve o aviso de quantas já passaram do prazo.
+pub fn set_cart_auto_return(db: &Database, enabled: bool) -> Result<Option<String>> {
+  db.set_cart_auto_return(enabled)?;
+  if !enabled {
+    return Ok(None);
+  }
+  Ok(Some(match db.expired_tasks(dates::today())?.len() {
+    0 => "Nenhuma tarefa passou do prazo por enquanto.".to_string(),
+    1 => "1 tarefa já passou do prazo e volta à estante na próxima virada do dia.".to_string(),
+    n => format!("{n} tarefas já passaram do prazo e voltam à estante na próxima virada do dia."),
+  }))
+}
+
+/// "Mais dias": recomeça a contagem do tempo de vida.
+pub fn keep_task(db: &Database, id: i64) -> Result<()> {
+  db.keep_in_cart(id)
+}
+
+/// Desfaz um `move_task`, com o `carted_at` que a tarefa tinha antes.
+pub fn restore_task(db: &Database, id: i64, status: &str, carted_at: Option<&str>) -> Result<()> {
+  db.restore_task_status(id, parse_status(status)?, carted_at)
+}
+
 /// Aviso a mostrar depois que a tarefa `entered` entrou no carrinho; `None` se está dentro do limite.
 pub fn cart_overflow(db: &Database, entered: i64) -> Result<Option<CartOverflow>> {
   Ok(db.cart_overflow(entered)?.map(|(usage, task_id, task_title)| CartOverflow {
@@ -1244,6 +1286,25 @@ mod tests {
     assert_eq!(view("newest", None), [("c".to_string(), Some(0)), ("a".to_string(), Some(2))]);
     assert_eq!(view("newest", Some("all")), [("c".to_string(), None), ("a".to_string(), None)]);
     assert!(set_task_sort(&db, "urgência").is_err());
+  }
+
+  #[test]
+  fn board_marks_expired_tasks_and_auto_return_counts_them() {
+    let db = Database::open_in_memory().unwrap();
+    let id = db.add_task(NewTask { title: "t", status: Status::Cart, created_by: USER, ..Default::default() }).unwrap();
+    db.conn().execute("UPDATE tasks SET carted_at = DATETIME('now', 'localtime', '-6 days')", []).unwrap();
+    let marks = || {
+      let b = board(&db, &BoardFilter::default()).unwrap();
+      (b.cart[0].expired_label.clone(), b.cart_lifetime, b.cart_auto_return)
+    };
+    assert_eq!(marks(), (None, None, false));
+    set_cart_lifetime(&db, Some(5)).unwrap();
+    assert_eq!(set_cart_auto_return(&db, true).unwrap().unwrap(), "1 tarefa já passou do prazo e volta à estante na próxima virada do dia.");
+    assert_eq!(marks(), (Some("há 6 dias no carrinho".into()), Some(5), true));
+    keep_task(&db, id).unwrap();
+    assert_eq!(set_cart_auto_return(&db, true).unwrap().unwrap(), "Nenhuma tarefa passou do prazo por enquanto.");
+    assert_eq!(set_cart_auto_return(&db, false).unwrap(), None);
+    assert_eq!(marks(), (None, Some(5), false));
   }
 
   #[test]
