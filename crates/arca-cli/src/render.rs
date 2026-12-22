@@ -154,6 +154,24 @@ pub fn render_task(task: &Task, today: NaiveDate) {
   }
 }
 
+/// Uma tarefa da revisão da estante, com o que ajuda a decidir.
+pub fn render_review_task(task: &Task, today: NaiveDate) {
+  let mut tags = vec![arca_core::api::idle_label(task, today).dimmed()];
+  if let Some(project) = &task.project_name {
+    tags.push(format!("@{project}").magenta());
+  }
+  if let Some(due) = task.due_date {
+    tags.push(format!("prazo {due}").blue());
+  }
+  if task.created_by != crate::persistence::USER {
+    tags.push(agent_display(&task.created_by).yellow());
+  }
+  println!("{} {}  {}", format!("#{}", task.id).purple(), task.title, join_tags(tags));
+  if let Some(notes) = &task.notes {
+    print_indented(notes);
+  }
+}
+
 pub fn render_history(entries: &[HistoryEntry]) {
   println!("History");
   if entries.is_empty() {

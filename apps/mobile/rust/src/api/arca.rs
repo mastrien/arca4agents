@@ -169,6 +169,21 @@ pub fn set_cart_auto_return(enabled: bool) -> Result<Option<String>> {
   with_db(|db| api::set_cart_auto_return(db, enabled))
 }
 
+/// Prazo da revisão da estante em todos os aparelhos: 1 a 52 semanas.
+pub fn set_review_weeks(weeks: i64) -> Result<()> {
+  with_db(|db| api::set_review_weeks(db, weeks))
+}
+
+/// JSON de `[ReviewItem]`. Começa a revisão e esconde o aviso por uma semana.
+pub fn start_review() -> Result<String> {
+  with_db(|db| json(&api::start_review(db)?))
+}
+
+/// "Manter na estante": a tarefa sai da revisão por mais um prazo.
+pub fn keep_on_shelf(id: i64) -> Result<()> {
+  with_db(|db| api::keep_on_shelf(db, id))
+}
+
 /// "Mais dias": recomeça a contagem do tempo de vida.
 pub fn keep_task(id: i64) -> Result<()> {
   with_db(|db| api::keep_task(db, id))

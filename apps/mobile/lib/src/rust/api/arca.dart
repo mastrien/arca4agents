@@ -113,6 +113,17 @@ Future<void> setCartLifetime({PlatformInt64? days}) =>
 Future<String?> setCartAutoReturn({required bool enabled}) =>
     RustLib.instance.api.crateApiArcaSetCartAutoReturn(enabled: enabled);
 
+/// Prazo da revisão da estante em todos os aparelhos: 1 a 52 semanas.
+Future<void> setReviewWeeks({required PlatformInt64 weeks}) =>
+    RustLib.instance.api.crateApiArcaSetReviewWeeks(weeks: weeks);
+
+/// JSON de `[ReviewItem]`. Começa a revisão e esconde o aviso por uma semana.
+Future<String> startReview() => RustLib.instance.api.crateApiArcaStartReview();
+
+/// "Manter na estante": a tarefa sai da revisão por mais um prazo.
+Future<void> keepOnShelf({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaKeepOnShelf(id: id);
+
 /// "Mais dias": recomeça a contagem do tempo de vida.
 Future<void> keepTask({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiArcaKeepTask(id: id);

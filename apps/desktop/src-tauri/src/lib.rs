@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use arca_core::api::{
   self, BirthdayChanges, BirthdayInput, Board, BoardFilter, CartOverflow, DatesOverview, DecisionResolutionInput,
-  DecisionSummaryView, DecisionView, HistoryView, ProjectChanges, StatusSnapshotView, TaskChanges, TaskInput,
+  DecisionSummaryView, DecisionView, HistoryView, ProjectChanges, ReviewItem, StatusSnapshotView, TaskChanges, TaskInput,
   TrackedDateChanges, TrackedDateInput,
 };
 use arca_core::changelog::{self, ChangelogView};
@@ -281,6 +281,21 @@ fn set_cart_auto_return(state: State<AppState>, enabled: bool) -> CmdResult<Opti
 }
 
 #[tauri::command]
+fn set_review_weeks(state: State<AppState>, weeks: i64) -> CmdResult<()> {
+  state.with_db(|db| api::set_review_weeks(db, weeks))
+}
+
+#[tauri::command]
+fn start_review(state: State<AppState>) -> CmdResult<Vec<ReviewItem>> {
+  state.with_db(api::start_review)
+}
+
+#[tauri::command]
+fn keep_on_shelf(state: State<AppState>, id: i64) -> CmdResult<()> {
+  state.with_db(|db| api::keep_on_shelf(db, id))
+}
+
+#[tauri::command]
 fn keep_task(state: State<AppState>, id: i64) -> CmdResult<()> {
   state.with_db(|db| api::keep_task(db, id))
 }
@@ -503,7 +518,7 @@ pub fn run() {
       board, add_task, edit_task, move_task, delete_task, approve_suggestion, reject_suggestion, history,
       decisions, decision, resolve_decision, reopen_decision, delete_decision,
       changelog, mark_changelog_seen, theme_mode, set_theme_mode, set_task_sort, set_cart_limit, cart_overflow,
-      set_cart_lifetime, set_cart_auto_return, keep_task,
+      set_cart_lifetime, set_cart_auto_return, keep_task, set_review_weeks, start_review, keep_on_shelf,
       status_snapshots, usage_samples, refresh_codex_usage, refresh_antigravity_usage, usage_hidden, set_usage_hidden,
       add_project, edit_project, delete_project, link_folder, unlink_folder, private_default, set_private_default,
       sync_status, set_sync_enabled, pairing, rotate_token,

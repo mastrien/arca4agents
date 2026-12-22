@@ -206,6 +206,15 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
   Future<bool> restoreTask(TaskView before) =>
       run(() => arca.restoreTask(id: before.id, status: before.status, cartedAt: before.cartedAt));
   Future<bool> keepTask(int id) => run(() => arca.keepTask(id: id));
+  Future<bool> setReviewWeeks(int weeks) => run(() => arca.setReviewWeeks(weeks: weeks));
+  Future<bool> keepOnShelf(int id) => run(() => arca.keepOnShelf(id: id));
+  /// Começa a revisão da estante, ou nulo se falhou (o erro fica em [error]).
+  Future<List<ReviewItem>?> startReview() async {
+    List<ReviewItem>? items;
+    await run(() async => items = (jsonDecode(await arca.startReview()) as List).map((e) => ReviewItem.fromJson(e)).toList());
+    return items;
+  }
+
   Future<bool> deleteTask(int id) => run(() => arca.deleteTask(id: id));
   Future<bool> approve(int id) => run(() => arca.approveSuggestion(id: id));
   Future<bool> reject(int id) => run(() => arca.rejectSuggestion(id: id));

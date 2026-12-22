@@ -255,6 +255,18 @@ pub struct Board {
   pub cart_lifetime: Option<i64>,
   /// Se as vencidas voltam sozinhas à estante na virada do dia.
   pub cart_auto_return: bool,
+  /// Tarefas do aviso de revisão da estante, no banco inteiro; zero esconde o aviso.
+  pub review_count: usize,
+  /// Semanas sem mudança para uma tarefa da estante entrar na revisão.
+  pub review_weeks: i64,
+}
+
+/// Uma tarefa da revisão da estante.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReviewItem {
+  pub task: TaskView,
+  /// "sem mudança há 6 semanas".
+  pub idle_label: String,
 }
 
 /// Aviso de carrinho acima do limite, com a tarefa sugerida para voltar à estante.
@@ -471,6 +483,8 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
     cart_limit: cart_usage.limit,
     cart_lifetime: lifetime.map(|l| l.days),
     cart_auto_return: db.cart_auto_return()?,
+    review_count: db.review_notice(today)?,
+    review_weeks: db.review_weeks()?,
   })
 }
 
@@ -1199,6 +1213,29 @@ pub fn set_cart_auto_return(db: &Database, enabled: bool) -> Result<Option<Strin
   }))
 }
 
+/// "sem mudança há 6 semanas".
+pub fn idle_label(task: &Task, today: NaiveDate) -> String {
+  format!("sem mudança {}", dates::humanize_age(today - chrono::Duration::days(task.idle_days(today)), today))
+}
+
+/// Começa a revisão da estante: esconde o aviso por uma semana e devolve o que rever.
+pub fn start_review(db: &Database) -> Result<Vec<ReviewItem>> {
+  let today = dates::today();
+  Ok(db.start_review(today)?.iter()
+    .map(|t| ReviewItem { task: task_view(t, today, &[], 0, None), idle_label: idle_label(t, today) })
+    .collect())
+}
+
+/// "Manter na estante": a tarefa sai da revisão por mais um prazo, em todos os aparelhos.
+pub fn keep_on_shelf(db: &Database, id: i64) -> Result<()> {
+  db.keep_on_shelf(id)
+}
+
+/// Prazo da revisão em todos os aparelhos: 1 a 52 semanas.
+pub fn set_review_weeks(db: &Database, weeks: i64) -> Result<()> {
+  db.set_review_weeks(weeks)
+}
+
 /// "Mais dias": recomeça a contagem do tempo de vida.
 pub fn keep_task(db: &Database, id: i64) -> Result<()> {
   db.keep_in_cart(id)
@@ -1701,5 +1738,21 @@ mod tests {
     db.change_task_status(id, Status::Done).unwrap();
     db.archive_done_before(dates::today() + chrono::Duration::days(1)).unwrap();
     assert_eq!(history(&db).unwrap()[0].notes.as_deref(), Some("c\nd"));
+  }
+
+  #[test]
+  fn review_shows_the_agent_and_hides_the_notice() {
+    let db = Database::open_in_memory().unwrap();
+    let id = db.add_task(NewTask { title: "t", status: Status::Shelf, created_by: "agent:claude", notes: Some("n"), ..Default::default() }).unwrap();
+    let old = dates::now() - chrono::Duration::days(42);
+    db.conn().execute("UPDATE tasks SET updated_at = ?1", [old.format("%Y-%m-%d %H:%M:%S").to_string()]).unwrap();
+    let notice = || { let b = board(&db, &BoardFilter::default()).unwrap(); (b.review_count, b.review_weeks) };
+    assert_eq!(notice(), (1, 4), "conta mesmo fora do filtro");
+    let items = start_review(&db).unwrap();
+    assert_eq!((items[0].task.id, items[0].task.agent.as_deref(), items[0].task.notes.as_deref()), (id, Some("claude"), Some("n")));
+    assert_eq!(items[0].idle_label, "sem mudança há 6 semanas");
+    assert_eq!(notice(), (0, 4));
+    keep_on_shelf(&db, id).unwrap();
+    assert!(start_review(&db).unwrap().is_empty());
   }
 }

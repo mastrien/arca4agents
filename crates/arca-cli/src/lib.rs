@@ -7,7 +7,7 @@ pub use arca_core::{agents, db_path_solver, dates, decisions, paths, persistence
 use anyhow::{bail, Context, Result};
 use chrono::Duration;
 use colored::Colorize;
-use std::io::{IsTerminal, Read};
+use std::io::{BufRead, IsTerminal, Read, Write};
 
 use crate::agents::ActiveWindow;
 use crate::persistence::{Authors, Database, NewTask, Policy, Status, Task, TaskEdit, TaskFilter, TaskSort, USER};
@@ -115,6 +115,73 @@ fn print_pending_hint(db: &Database) -> Result<()> {
     let text = if pending_decisions == 1 { "1 decisão pendente".to_string() } else { format!("{pending_decisions} decisões pendentes") };
     println!("\n{}", format!("{text}: arca decisions").yellow());
   }
+  let review = db.review_notice(dates::today())?;
+  if review > 0 {
+    let text = if review == 1 { "1 tarefa parada na estante".to_string() } else { format!("{review} tarefas paradas na estante") };
+    println!("\n{}", format!("{text}: arca review").dimmed());
+  }
+  Ok(())
+}
+
+/// Revisão da estante. Sem terminal interativo só lista, e isso não conta como revisão.
+pub fn review(db: &Database) -> Result<()> {
+  let stdin = std::io::stdin();
+  if stdin.is_terminal() && std::io::stdout().is_terminal() {
+    return review_with(db, &mut stdin.lock());
+  }
+  let today = dates::today();
+  let tasks = db.review_tasks(today)?;
+  if tasks.is_empty() {
+    println!("{NOTHING_TO_REVIEW}");
+  }
+  for task in &tasks {
+    render::render_review_task(task, today);
+  }
+  Ok(())
+}
+
+const NOTHING_TO_REVIEW: &str = "Nada para rever na estante.";
+
+/// Uma tarefa por vez, lendo as respostas de `input`. O fim da entrada para a revisão.
+fn review_with(db: &Database, input: &mut impl BufRead) -> Result<()> {
+  let today = dates::today();
+  let tasks = db.start_review(today)?;
+  if tasks.is_empty() {
+    println!("{NOTHING_TO_REVIEW}");
+    return Ok(());
+  }
+  let mut ask = |question: &str| -> Result<Option<String>> {
+    print!("{question} ");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    Ok((input.read_line(&mut line)? > 0).then(|| line.trim().to_lowercase()))
+  };
+  for (index, task) in tasks.iter().enumerate() {
+    println!("\n{}", format!("{} de {}", index + 1, tasks.len()).dimmed());
+    render::render_review_task(task, today);
+    loop {
+      let Some(answer) = ask("[m]anter, [c]arrinho, [a]pagar, [p]ular, [s]air:")? else { return Ok(()) };
+      match answer.as_str() {
+        "m" | "manter" => db.keep_on_shelf(task.id)?,
+        "c" | "carrinho" => {
+          db.change_task_status(task.id, Status::Cart)?;
+          warn_cart_overflow(db, task.id)?;
+        }
+        "a" | "apagar" => {
+          let Some(sure) = ask(&format!("Apagar '{}'? Não dá para desfazer. [s/N]", task.title))? else { return Ok(()) };
+          if !matches!(sure.as_str(), "s" | "sim") {
+            continue;
+          }
+          db.delete_task(task.id)?;
+        }
+        "p" | "pular" => {}
+        "s" | "sair" => return Ok(()),
+        _ => continue,
+      }
+      break;
+    }
+  }
+  println!("\nRevisão concluída.");
   Ok(())
 }
 
@@ -757,6 +824,14 @@ pub fn config_sort(db: &Database, sort: Option<TaskSort>) -> Result<()> {
   Ok(())
 }
 
+pub fn config_review_weeks(db: &Database, weeks: Option<i64>) -> Result<()> {
+  if let Some(weeks) = weeks {
+    db.set_review_weeks(weeks)?;
+  }
+  println!("review-weeks = {}", db.review_weeks()?);
+  Ok(())
+}
+
 pub fn config_cart_limit(db: &Database, limit: Option<Option<i64>>) -> Result<()> {
   if let Some(limit) = limit {
     db.set_cart_limit(limit)?;
@@ -1099,5 +1174,24 @@ mod tests {
       done(&db, Target::Position(1), None).unwrap();
       assert_eq!(status(&now[1]), Status::Done, "{sort:?}");
     }
+  }
+
+  #[test]
+  fn review_applies_each_answer_and_can_stop_halfway() {
+    let db = Database::open_in_memory().unwrap();
+    let ids: Vec<i64> = ["manter", "carrinho", "apagar", "desistir de apagar", "sair", "não vista"].into_iter()
+      .map(|title| db.add_task(NewTask { title, status: Status::Shelf, created_by: USER, ..Default::default() }).unwrap())
+      .collect();
+    db.conn().execute("UPDATE tasks SET updated_at = '2020-01-01 10:00:00'", []).unwrap();
+    // "x" não é resposta: pergunta de novo. Depois de "sair", o "m" do fim não vale para ninguém.
+    review_with(&db, &mut "x\nm\nc\na\ns\na\nn\np\ns\nm\n".as_bytes()).unwrap();
+    let left: Vec<i64> = db.review_tasks(dates::today()).unwrap().iter().map(|t| t.id).collect();
+    assert_eq!(left, [ids[3], ids[4], ids[5]]);
+    assert_eq!(db.get_task(ids[1]).unwrap().status, Status::Cart);
+    assert!(db.get_task(ids[2]).is_err());
+
+    // Entrada acaba no meio, inclusive na confirmação: nada é apagado.
+    review_with(&db, &mut "a\n".as_bytes()).unwrap();
+    assert!(db.get_task(ids[3]).is_ok());
   }
 }

@@ -243,6 +243,9 @@ class Board {
   /// Dias que uma tarefa pode ficar no carrinho.
   final int? cartLifetime;
   final bool cartAutoReturn;
+  /// Tarefas do aviso de revisão da estante; zero esconde o aviso.
+  final int reviewCount;
+  final int reviewWeeks;
 
   Board.fromJson(Map<String, dynamic> j)
       : today = j['today'],
@@ -262,11 +265,24 @@ class Board {
         cartCount = j['cart_count'] ?? 0,
         cartLimit = j['cart_limit'],
         cartLifetime = j['cart_lifetime'],
-        cartAutoReturn = j['cart_auto_return'] ?? false;
+        cartAutoReturn = j['cart_auto_return'] ?? false,
+        reviewCount = j['review_count'] ?? 0,
+        reviewWeeks = j['review_weeks'] ?? 4;
 
   bool get cartOverLimit => cartLimit != null && cartCount > cartLimit!;
 
   List<TaskView> tasks(String status) => switch (status) { 'SHELF' => shelf, 'CART' => cart, _ => done };
+}
+
+/// Uma tarefa da revisão da estante.
+class ReviewItem {
+  final TaskView task;
+  /// "sem mudança há 6 semanas".
+  final String idleLabel;
+
+  ReviewItem.fromJson(Map<String, dynamic> j)
+      : task = TaskView.fromJson(j['task']),
+        idleLabel = j['idle_label'];
 }
 
 /// Carrinho acima do limite, com a tarefa sugerida para voltar à estante.

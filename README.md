@@ -45,6 +45,7 @@ arca config cart-lifetime 5       # marca em vermelho quem está há 5 dias ou m
 arca config cart-auto-return on   # devolve as vencidas à estante na virada do dia; off só marca (padrão)
 arca edit 12 --notes "contexto"     # notas da tarefa, até 4000 caracteres (none apaga)
 arca show 12                        # a tarefa com as notas inteiras
+arca review                         # revê, uma por vez, as tarefas paradas na estante
 arca keep 2                       # mais dias: recomeça a contagem dessa tarefa
 ```
 

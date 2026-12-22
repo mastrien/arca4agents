@@ -253,6 +253,15 @@ export interface Board {
   /** Dias que uma tarefa pode ficar no carrinho. */
   cart_lifetime: number | null;
   cart_auto_return: boolean;
+  /** Tarefas do aviso de revisão da estante; zero esconde o aviso. */
+  review_count: number;
+  review_weeks: number;
+}
+
+export interface ReviewItem {
+  task: TaskView;
+  /** "sem mudança há 6 semanas". */
+  idle_label: string;
 }
 
 export interface HistoryView {
@@ -369,6 +378,10 @@ export const api = {
   setCartLifetime: (days: number | null) => invoke<void>("set_cart_lifetime", { days }),
   /** Ao ligar, devolve o aviso de quantas tarefas já passaram do prazo. */
   setCartAutoReturn: (enabled: boolean) => invoke<string | null>("set_cart_auto_return", { enabled }),
+  setReviewWeeks: (weeks: number) => invoke<void>("set_review_weeks", { weeks }),
+  /** Começa a revisão da estante e esconde o aviso por uma semana. */
+  startReview: () => invoke<ReviewItem[]>("start_review"),
+  keepOnShelf: (id: number) => invoke<void>("keep_on_shelf", { id }),
   keepTask: (id: number) => invoke<void>("keep_task", { id }),
   cartOverflow: (id: number) => invoke<CartOverflow | null>("cart_overflow", { id }),
   setTaskSort: (sort: TaskSort) => invoke<TaskSort>("set_task_sort", { sort }),

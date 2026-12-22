@@ -32,7 +32,7 @@ function Text({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
-/** Interruptor mais número. O número só é gravado ao sair do campo ou com Enter, e fora da faixa volta ao que era. */
+/** Interruptor (a não ser com `always`) mais número. O número só é gravado ao sair do campo ou com Enter, e fora da faixa volta ao que era. */
 function NumberSetting({
   title,
   children,
@@ -40,6 +40,7 @@ function NumberSetting({
   max,
   initial,
   unit,
+  always = false,
   onChange,
 }: {
   title: string;
@@ -48,6 +49,7 @@ function NumberSetting({
   max: number;
   initial: number;
   unit: string;
+  always?: boolean;
   onChange: (value: number | null) => void;
 }) {
   const [draft, setDraft] = useState(String(value ?? initial));
@@ -79,7 +81,9 @@ function NumberSetting({
           {unit}
         </label>
       )}
-      <input type="checkbox" className="switch" aria-label={title} checked={value !== null} onChange={(e) => onChange(e.target.checked ? initial : null)} />
+      {!always && (
+        <input type="checkbox" className="switch" aria-label={title} checked={value !== null} onChange={(e) => onChange(e.target.checked ? initial : null)} />
+      )}
     </div>
   );
 }
@@ -111,6 +115,8 @@ export default function Settings({
   privateDefault,
   taskSort,
   cartLimit,
+  reviewWeeks,
+  onReviewWeeks,
   cartLifetime,
   onCartLifetime,
   cartAutoReturn,
@@ -130,6 +136,8 @@ export default function Settings({
   privateDefault: boolean;
   taskSort: TaskSort;
   cartLimit: number | null;
+  reviewWeeks: number;
+  onReviewWeeks: (weeks: number) => void;
   cartLifetime: number | null;
   onCartLifetime: (days: number | null) => void;
   cartAutoReturn: boolean;
@@ -187,6 +195,9 @@ export default function Settings({
           Depois desse prazo no carrinho, a tarefa ganha uma marca vermelha. Diárias e periódicas nunca vencem. Vale também no celular.
         </NumberSetting>
         {cartLifetime !== null && <AutoReturn enabled={cartAutoReturn} onChange={onCartAutoReturn} />}
+        <NumberSetting title="Revisão da estante" value={reviewWeeks} max={52} initial={4} unit="semanas" always onChange={(weeks) => weeks !== null && onReviewWeeks(weeks)}>
+          Tarefas da estante sem mudança por esse tempo entram na revisão, que o quadro sugere no máximo uma vez por semana. Vale também no celular.
+        </NumberSetting>
       </Section>
 
       <Section title="Aparência">

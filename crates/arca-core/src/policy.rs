@@ -102,6 +102,7 @@ mod tests {
       repeat_anchor: None,
       carted_at: None,
       notes: None,
+      updated_at: String::new(),
     }
   }
 

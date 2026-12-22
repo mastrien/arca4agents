@@ -12,6 +12,7 @@ import {
   CartOverflow,
   ChangelogView,
   HistoryView,
+  ReviewItem,
   Policy,
   projectColor,
   ProjectView,
@@ -53,6 +54,7 @@ type Modal =
   | { kind: "projects" }
   | { kind: "sync" }
   | { kind: "history" }
+  | { kind: "review" }
   | { kind: "changelog"; seenBeforeOpen: string | null }
   | null;
 
@@ -372,6 +374,15 @@ export default function App() {
         run: () => setModal({ kind: "history" }),
       },
       {
+        id: "nav:review",
+        group: "Ir para",
+        label: "Rever a estante",
+        hint: "Tarefas sem mudança há semanas, uma por vez",
+        keywords: "revisao rever estante paradas antigas",
+        icon: "history",
+        run: () => setModal({ kind: "review" }),
+      },
+      {
         id: "nav:sync",
         group: "Ir para",
         label: "Abrir Sincronização",
@@ -577,6 +588,15 @@ export default function App() {
           </div>
         )}
 
+        {view === "board" && board.review_count > 0 && (
+          <div className="review-notice">
+            <span>{board.review_count === 1 ? "1 tarefa parada na estante" : `${board.review_count} tarefas paradas na estante`}</span>
+            <button type="button" className="btn-ghost" onClick={() => setModal({ kind: "review" })}>
+              Rever
+            </button>
+          </div>
+        )}
+
         {view === "stats" ? (
           <Stats onBack={() => setView("board")} />
         ) : view === "settings" ? (
@@ -593,6 +613,8 @@ export default function App() {
             onPrivateDefault={(enabled) => run(() => api.setPrivateDefault(enabled))}
             onTaskSort={(sort) => run(() => api.setTaskSort(sort))}
             cartLimit={board.cart_limit}
+            reviewWeeks={board.review_weeks}
+            onReviewWeeks={(weeks) => run(() => api.setReviewWeeks(weeks))}
             cartLifetime={board.cart_lifetime}
             onCartLifetime={(days) => run(() => api.setCartLifetime(days))}
             cartAutoReturn={board.cart_auto_return}
@@ -686,6 +708,7 @@ export default function App() {
       )}
       {modal?.kind === "sync" && <Sync onClose={() => setModal(null)} />}
       {modal?.kind === "history" && <History onClose={() => setModal(null)} />}
+      {modal?.kind === "review" && <Review onClose={() => setModal(null)} run={run} checkCart={checkCart} />}
       {modal?.kind === "changelog" && (
         <ChangelogModal
           data={changelog}
@@ -1983,6 +2006,83 @@ function Sync({ onClose }: { onClose: () => void }) {
 }
 
 const HISTORY_PAGE = 20;
+
+/** Uma tarefa parada por vez. A lista é a do começo da revisão; o que já foi decidido fica, mesmo parando no meio. */
+function Review({ onClose, run, checkCart }: { onClose: () => void; run: Run; checkCart: (id: number) => Promise<void> }) {
+  const [items, setItems] = useState<ReviewItem[] | null>(null);
+  const [index, setIndex] = useState(0);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void run(async () => setItems(await api.startReview()));
+  }, [run]);
+
+  const item = items?.[index];
+
+  function next() {
+    setConfirmDelete(false);
+    setIndex((i) => i + 1);
+  }
+
+  // Só avança se deu certo; o erro aparece no quadro e a tarefa continua aqui.
+  async function decide(action: () => Promise<unknown>) {
+    setBusy(true);
+    let ok = false;
+    await run(async () => {
+      await action();
+      ok = true;
+    });
+    setBusy(false);
+    if (ok) next();
+  }
+
+  return (
+    <Dialog title="Rever a estante" subtitle={item && items ? `${index + 1} de ${items.length}` : undefined} onClose={onClose}>
+      {items && !item && <p className="muted">{items.length === 0 ? "Nada para rever na estante." : "Revisão concluída."}</p>}
+      {item && (
+        <div className="review">
+          <strong className="review-title">{item.task.title}</strong>
+          <div className="meta">
+            <span>{item.idle_label}</span>
+            {item.task.project && <ProjectPill name={item.task.project} />}
+            {item.task.due_label && <span className={`due ${item.task.due_state ?? ""}`}>{item.task.due_label}</span>}
+            {item.task.agent && <AgentChip agent={item.task.agent} />}
+            <span className="mono id">#{item.task.id}</span>
+          </div>
+          {item.task.notes && <div className="task-notes">{item.task.notes}</div>}
+          <div className="dialog-actions">
+            {confirmDelete ? (
+              <button className="danger" disabled={busy} onClick={() => decide(() => api.deleteTask(item.task.id))}>
+                Apagar de vez?
+              </button>
+            ) : (
+              <button disabled={busy} onClick={() => setConfirmDelete(true)}>
+                Apagar
+              </button>
+            )}
+            <button disabled={busy} onClick={next}>
+              Pular
+            </button>
+            <button
+              disabled={busy}
+              onClick={() =>
+                decide(async () => {
+                  await api.moveTask(item.task.id, "CART");
+                  await checkCart(item.task.id);
+                })
+              }
+            >
+              Levar ao carrinho
+            </button>
+            <button className="primary" disabled={busy} onClick={() => decide(() => api.keepOnShelf(item.task.id))}>
+              Manter
+            </button>
+          </div>
+        </div>
+      )}
+    </Dialog>
+  );
+}
 
 function History({ onClose }: { onClose: () => void }) {
   const [entries, setEntries] = useState<HistoryView[] | null>(null);

@@ -2009,6 +2009,28 @@ mod tests {
   }
 
   #[test]
+  fn keeping_a_shelf_task_and_the_review_date_sync() {
+    let (pc, phone) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
+    let today = dates::today();
+    let mut cursors = Cursors::default();
+    let id = add(&pc, "t", None);
+    pc.change_task_status(id, Status::Shelf).unwrap();
+    pc.conn().execute("UPDATE tasks SET updated_at = '2020-01-01 10:00:00'", []).unwrap();
+    pc.set_review_weeks(2).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    assert_eq!((phone.review_notice(today).unwrap(), phone.review_weeks().unwrap()), (1, 2));
+
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let on_phone = phone.start_review(today).unwrap()[0].id;
+    sync(&phone, &pc, &mut cursors);
+    assert_eq!(pc.review_notice(today).unwrap(), 0, "a revisão começou no celular");
+    assert_eq!(pc.review_tasks(today).unwrap().len(), 1);
+    phone.keep_on_shelf(on_phone).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    assert!(pc.review_tasks(today).unwrap().is_empty());
+  }
+
+  #[test]
   fn notes_sync_edit_and_clear() {
     let (pc, phone) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
     let mut cursors = Cursors::default();
