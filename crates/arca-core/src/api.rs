@@ -61,6 +61,10 @@ pub struct TaskView {
   pub repeat_anchor: Option<String>,
   /// "a cada 15 dias".
   pub repeat_label: Option<String>,
+  /// Há quanto tempo a tarefa foi criada ("há 10 dias"). Ausente nas concluídas, diárias e periódicas.
+  pub age_label: Option<String>,
+  /// Data exata da criação ("22/12/2026 14:30"), presente quando há `age_label`.
+  pub created_label: Option<String>,
   /// Próxima ocorrência (`DD/MM` ou `DD/MM/AAAA`), preenchida quando `status == DONE` e periódica.
   pub next_repeat_date: Option<String>,
 }
@@ -278,6 +282,10 @@ fn task_view(task: &Task, today: NaiveDate, sessions: &[Session], streak: u32) -
   } else {
     None
   };
+  let age_label = task.age_label(today);
+  let created_label = age_label.as_ref()
+    .and_then(|_| dates::parse_datetime(&task.created_at))
+    .map(|t| t.format("%d/%m/%Y %H:%M").to_string());
   TaskView {
     id: task.id,
     title: task.title.clone(),
@@ -298,6 +306,8 @@ fn task_view(task: &Task, today: NaiveDate, sessions: &[Session], streak: u32) -
     repeat_every_days: task.repeat_every_days,
     repeat_anchor: task.repeat_anchor.map(|d| d.to_string()),
     repeat_label,
+    age_label,
+    created_label,
     next_repeat_date,
   }
 }
@@ -1132,6 +1142,30 @@ mod tests {
 
     let only_arca = super::board(&db, &BoardFilter { project: Some("arca".into()), authors: None }).unwrap();
     assert!(only_arca.done.is_empty());
+  }
+
+  #[test]
+  fn age_shows_only_where_it_helps_to_choose() {
+    let db = Database::open_in_memory().unwrap();
+    let add = |title: &str, input: TaskInput| add_task(&db, &TaskInput { title: title.into(), ..input }).unwrap();
+    let cart = add("carrinho", TaskInput::default());
+    let shelf = add("estante", TaskInput { status: Some("SHELF".into()), ..Default::default() });
+    let done = add("feita", TaskInput { status: Some("DONE".into()), ..Default::default() });
+    let daily = add("diária", TaskInput { daily: Some(true), ..Default::default() });
+    let periodic = add("periódica", TaskInput { repeat_every_days: Some(15), ..Default::default() });
+    let created = format!("{} 23:59:00", dates::today() - chrono::Duration::days(10));
+    db.conn().execute("UPDATE tasks SET created_at = ?1", [&created]).unwrap();
+
+    let board = board(&db, &BoardFilter::default()).unwrap();
+    let find = |id: i64| board.shelf.iter().chain(&board.cart).chain(&board.done).find(|t| t.id == id).unwrap();
+    for id in [cart, shelf] {
+      assert_eq!(find(id).age_label.as_deref(), Some("há 10 dias"));
+      let exact = find(id).created_label.as_deref().unwrap();
+      assert!(exact.ends_with("23:59") && exact.len() == 16, "{exact}");
+    }
+    for id in [done, daily, periodic] {
+      assert_eq!((&find(id).age_label, &find(id).created_label), (&None, &None), "#{id}");
+    }
   }
 
   #[test]

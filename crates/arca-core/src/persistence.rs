@@ -153,6 +153,15 @@ impl Task {
   pub fn is_from_agent(&self) -> bool {
     self.created_by != USER
   }
+
+  /// "há 10 dias" para tarefas na estante e no carrinho. `None` nas concluídas e nas diárias e
+  /// periódicas, que voltam sempre ao carrinho: a idade delas não ajuda a escolher.
+  pub fn age_label(&self, today: NaiveDate) -> Option<String> {
+    if self.status == Status::Done || self.daily || self.repeat_every_days.is_some() {
+      return None;
+    }
+    crate::dates::parse_datetime(&self.created_at).map(|t| crate::dates::humanize_age(t.date(), today))
+  }
 }
 
 #[derive(Clone, Debug)]

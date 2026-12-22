@@ -23,6 +23,10 @@ export interface TaskView {
   repeat_every_days: number | null;
   repeat_anchor: string | null;
   repeat_label: string | null;
+  /** "há 10 dias"; nulo nas concluídas, diárias e periódicas. */
+  age_label: string | null;
+  /** Data exata da criação ("22/12/2026 14:30"). */
+  created_label: string | null;
   next_repeat_date: string | null;
 }
 

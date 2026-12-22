@@ -496,6 +496,12 @@ class _TaskMeta extends StatelessWidget {
             _ => style,
           },
         ),
+      if (task.ageLabel != null)
+        Semantics(
+          label: 'Criada ${task.ageLabel}',
+          excludeSemantics: true,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.schedule, size: 13, color: c.muted), const SizedBox(width: 4), Text(task.ageLabel!, style: style)]),
+        ),
       if (task.agent != null) AgentChip(task.agent!),
     ];
     if (items.isEmpty) return const SizedBox.shrink();
