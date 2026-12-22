@@ -149,6 +149,11 @@ pub fn set_theme_mode(mode: String) -> Result<String> {
   with_db(|db| api::set_theme_mode(db, &mode))
 }
 
+/// Grava a ordem da estante e do carrinho neste aparelho (`oldest`, `newest` ou `due`).
+pub fn set_task_sort(sort: String) -> Result<String> {
+  with_db(|db| api::set_task_sort(db, &sort))
+}
+
 /// Fotos diárias de estante/carrinho (`[{date, shelf, cart}]`), para os gráficos.
 pub fn status_snapshots() -> Result<String> {
   with_db(|db| json(&api::status_snapshots(db)?))

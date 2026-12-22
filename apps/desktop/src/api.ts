@@ -6,6 +6,9 @@ export type Policy = "NONE" | "OWN" | "ALL";
 export type Authors = "user" | "all" | "agents";
 export type ThemeMode = "system" | "light" | "dark";
 
+/** Ordem da estante e do carrinho: criação (antigas ou novas primeiro) ou prazo. */
+export type TaskSort = "oldest" | "newest" | "due";
+
 export interface TaskView {
   id: number;
   title: string;
@@ -27,6 +30,8 @@ export interface TaskView {
   age_label: string | null;
   /** Data exata da criação ("22/12/2026 14:30"). */
   created_label: string | null;
+  /** Posição no carrinho do `arca list`; nula fora do filtro "Minhas". */
+  position: number | null;
   next_repeat_date: string | null;
 }
 
@@ -229,6 +234,7 @@ export interface Board {
   upcoming_soon: UpcomingItemView[];
   window_minutes: number;
   private_default: boolean;
+  task_sort: TaskSort;
 }
 
 export interface HistoryView {
@@ -337,6 +343,7 @@ export const api = {
   markChangelogSeen: (version?: string) => invoke<string>("mark_changelog_seen", { version: version ?? null }),
   themeMode: () => invoke<ThemeMode>("theme_mode"),
   setThemeMode: (mode: ThemeMode) => invoke<ThemeMode>("set_theme_mode", { mode }),
+  setTaskSort: (sort: TaskSort) => invoke<TaskSort>("set_task_sort", { sort }),
   statusSnapshots: () => invoke<StatusSnapshot[]>("status_snapshots"),
   usageSamples: (days: number) => invoke<UsageSample[]>("usage_samples", { days }),
   refreshCodexUsage: () => invoke<void>("refresh_codex_usage"),

@@ -1,10 +1,16 @@
 // Configurações do desktop. Só entram opções que já existem; cada uma continua valendo onde já valia.
-import { SyncStatus, ThemeMode } from "./api";
+import { SyncStatus, TaskSort, ThemeMode } from "./api";
 
 const THEMES: [ThemeMode, string][] = [
   ["light", "Claro"],
   ["dark", "Escuro"],
   ["system", "Sistema"],
+];
+
+const SORTS: [TaskSort, string][] = [
+  ["oldest", "Mais antigas"],
+  ["newest", "Mais novas"],
+  ["due", "Prazo"],
 ];
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -36,23 +42,27 @@ export default function Settings({
   sync,
   themeMode,
   privateDefault,
+  taskSort,
   version,
   onBack,
   onSyncEnabled,
   onOpenSync,
   onThemeMode,
   onPrivateDefault,
+  onTaskSort,
   onOpenChangelog,
 }: {
   sync: SyncStatus | null;
   themeMode: ThemeMode;
   privateDefault: boolean;
+  taskSort: TaskSort;
   version: string | undefined;
   onBack: () => void;
   onSyncEnabled: (enabled: boolean) => void;
   onOpenSync: () => void;
   onThemeMode: (mode: ThemeMode) => void;
   onPrivateDefault: (enabled: boolean) => void;
+  onTaskSort: (sort: TaskSort) => void;
   onOpenChangelog: () => void;
 }) {
   const device = sync && syncDevice(sync);
@@ -79,6 +89,19 @@ export default function Settings({
           </div>
         </Section>
       )}
+
+      <Section title="Tarefas">
+        <div className="settings-row">
+          <Text title="Ordem da estante e do carrinho">O que vem primeiro. As diárias ficam sempre no topo. Vale para este PC e para a CLI.</Text>
+          <div className="segmented" role="group" aria-label="Ordem da estante e do carrinho">
+            {SORTS.map(([value, label]) => (
+              <button key={value} type="button" className={taskSort === value ? "active" : ""} aria-pressed={taskSort === value} onClick={() => onTaskSort(value)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </Section>
 
       <Section title="Aparência">
         <div className="settings-row">

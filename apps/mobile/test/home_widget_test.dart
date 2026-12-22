@@ -274,6 +274,10 @@ void main() {
     );
     addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
 
+    // Alto o bastante para a lista inteira da tela Mais caber sem rolar.
+    tester.view.physicalSize = const Size(400 * 3, 1600 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
     final store = ArcaStore(widgetBridge: HomeWidgetBridge(channel: channel));
     await tester.pumpWidget(MaterialApp(
       theme: arcaTheme(Brightness.light),

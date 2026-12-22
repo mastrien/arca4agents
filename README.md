@@ -39,7 +39,11 @@ arca put-back 2
 arca edit 12 --due none -p none   # limpa prazo e projeto
 arca delete 12
 arca history
+arca config sort due              # ordem da estante e do carrinho: oldest (padrão) | newest | due
 ```
+
+A ordem vale para o aparelho (não sincroniza) e o app desktop usa a mesma. As diárias ficam sempre no
+topo, e as posições `[n]` seguem o que o `arca list` mostra.
 
 O prazo é **só referência**: passar dele não muda status nem apaga nada. O `list` mostra "em 3 dias", "hoje", "passou há 2 dias".
 

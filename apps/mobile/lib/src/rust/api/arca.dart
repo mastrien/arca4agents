@@ -97,6 +97,10 @@ Future<String> themeMode() => RustLib.instance.api.crateApiArcaThemeMode();
 Future<String> setThemeMode({required String mode}) =>
     RustLib.instance.api.crateApiArcaSetThemeMode(mode: mode);
 
+/// Grava a ordem da estante e do carrinho neste aparelho (`oldest`, `newest` ou `due`).
+Future<String> setTaskSort({required String sort}) =>
+    RustLib.instance.api.crateApiArcaSetTaskSort(sort: sort);
+
 /// Fotos diárias de estante/carrinho (`[{date, shelf, cart}]`), para os gráficos.
 Future<String> statusSnapshots() =>
     RustLib.instance.api.crateApiArcaStatusSnapshots();

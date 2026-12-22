@@ -224,6 +224,8 @@ class Board {
   final List<UpcomingItemView> upcomingSoon;
   final int windowMinutes;
   final bool privateDefault;
+  /// Ordem da estante e do carrinho neste aparelho: oldest, newest ou due.
+  final String taskSort;
 
   Board.fromJson(Map<String, dynamic> j)
       : today = j['today'],
@@ -238,7 +240,8 @@ class Board {
         projects = _list(j['projects'], ProjectView.fromJson),
         upcomingSoon = j['upcoming_soon'] == null ? const [] : _list(j['upcoming_soon'], UpcomingItemView.fromJson),
         windowMinutes = j['window_minutes'] ?? 10,
-        privateDefault = j['private_default'] ?? false;
+        privateDefault = j['private_default'] ?? false,
+        taskSort = j['task_sort'] ?? 'oldest';
 
   List<TaskView> tasks(String status) => switch (status) { 'SHELF' => shelf, 'CART' => cart, _ => done };
 }

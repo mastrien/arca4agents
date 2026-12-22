@@ -28,6 +28,8 @@ pub const META_LAST_ROLLOVER: &str = "last_rollover_date";
 pub const META_ACTIVE_WINDOW: &str = "active_window_minutes";
 pub const META_DEVICE_ID: &str = "device_id";
 pub const META_PRIVATE_DEFAULT: &str = "private_by_default";
+/// Ordem das tarefas neste aparelho (não sincroniza, como o tema).
+pub const META_TASK_SORT: &str = "task_sort";
 pub const META_PRIVATE_DEFAULT_CLOCK: &str = "private_by_default_clock";
 
 pub const USER: &str = "user";
@@ -302,6 +304,37 @@ pub struct TaskFilter {
 impl Default for TaskFilter {
   fn default() -> Self {
     Self { project_id: None, authors: Authors::User }
+  }
+}
+
+/// Ordem da estante e do carrinho. As diárias ficam no topo em todas, e o id desempata.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum TaskSort {
+  /// Criação, mais antigas primeiro.
+  #[default]
+  Oldest,
+  /// Criação, mais novas primeiro.
+  Newest,
+  /// Prazo mais próximo primeiro; sem prazo no fim.
+  Due,
+}
+
+impl TaskSort {
+  pub fn as_str(self) -> &'static str {
+    match self {
+      TaskSort::Oldest => "oldest",
+      TaskSort::Newest => "newest",
+      TaskSort::Due => "due",
+    }
+  }
+
+  pub fn parse(raw: &str) -> Option<Self> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+      "oldest" => Some(TaskSort::Oldest),
+      "newest" => Some(TaskSort::Newest),
+      "due" => Some(TaskSort::Due),
+      _ => None,
+    }
   }
 }
 
@@ -684,15 +717,39 @@ impl Database {
 
   // ---------- Tarefas ----------
 
-  /// Tarefas do filtro: diárias sempre no topo, mantendo a ordem por id dentro de cada grupo.
+  /// Tarefas do filtro na ordem fixa: diárias no topo e, dentro de cada grupo, por id. Para as
+  /// listas que o usuário vê, use `get_tasks_sorted`.
   pub fn get_tasks(&self, filter: TaskFilter) -> anyhow::Result<Vec<Task>> {
+    self.query_tasks(filter, "t.task_id ASC")
+  }
+
+  /// Tarefas do filtro na ordem escolhida neste aparelho. As posições da CLI (`arca done N`) contam
+  /// sobre este resultado, então toda lista numerada precisa vir daqui.
+  pub fn get_tasks_sorted(&self, filter: TaskFilter) -> anyhow::Result<Vec<Task>> {
+    self.query_tasks(filter, match self.task_sort()? {
+      TaskSort::Oldest => "t.created_at ASC, t.task_id ASC",
+      TaskSort::Newest => "t.created_at DESC, t.task_id ASC",
+      TaskSort::Due => "t.due_date IS NULL, t.due_date ASC, t.task_id ASC",
+    })
+  }
+
+  /// Ordem escolhida neste aparelho; um valor inválido no banco vale o padrão.
+  pub fn task_sort(&self) -> anyhow::Result<TaskSort> {
+    Ok(self.get_meta(META_TASK_SORT)?.as_deref().and_then(TaskSort::parse).unwrap_or_default())
+  }
+
+  pub fn set_task_sort(&self, sort: TaskSort) -> anyhow::Result<()> {
+    self.set_meta(META_TASK_SORT, sort.as_str())
+  }
+
+  fn query_tasks(&self, filter: TaskFilter, order: &str) -> anyhow::Result<Vec<Task>> {
     let authors = match filter.authors {
       Authors::User => "t.created_by = 'user'",
       Authors::All => "1",
       Authors::Agents => "t.created_by <> 'user'",
     };
     let sql = format!(
-      "{TASK_SELECT} WHERE {authors} AND (?1 IS NULL OR t.project_id = ?1) ORDER BY t.task_is_daily DESC, t.task_id ASC"
+      "{TASK_SELECT} WHERE {authors} AND (?1 IS NULL OR t.project_id = ?1) ORDER BY t.task_is_daily DESC, {order}"
     );
     let mut stmt = self.conn.prepare(&sql).context("Fail while preparing SQL query")?;
     let tasks = stmt.query_map(params![filter.project_id], task_from_row)?
@@ -1808,6 +1865,39 @@ mod tests {
 
     let ids: Vec<i64> = db.get_tasks(TaskFilter::default()).unwrap().into_iter().map(|t| t.id).collect();
     assert_eq!(ids, vec![daily_a, daily_b, first, second]);
+  }
+
+  #[test]
+  fn sorted_tasks_follow_the_device_choice() {
+    let db = Database::open_in_memory().unwrap();
+    // (título, criação, prazo, diária), na ordem dos ids: como chegariam pela sincronização.
+    for (title, created, due, daily) in [
+      ("nova", "2026-12-20", None, false),
+      ("antiga", "2026-12-01", Some("2026-12-30"), false),
+      ("meio-a", "2026-12-10", Some("2026-12-24"), false),
+      ("meio-b", "2026-12-10", Some("2026-12-24"), false),
+      ("diária", "2026-12-15", None, true),
+    ] {
+      let id = add(&db, title, daily);
+      db.conn().execute(
+        "UPDATE tasks SET created_at = ?1 || ' 09:00:00', due_date = ?2 WHERE task_id = ?3", params![created, due, id],
+      ).unwrap();
+    }
+    let titles = |tasks: Vec<Task>| tasks.into_iter().map(|t| t.title).collect::<Vec<_>>();
+    let sorted = || titles(db.get_tasks_sorted(TaskFilter::default()).unwrap());
+
+    assert_eq!(db.task_sort().unwrap(), TaskSort::Oldest);
+    let oldest = ["diária", "antiga", "meio-a", "meio-b", "nova"];
+    assert_eq!(sorted(), oldest);
+    db.set_task_sort(TaskSort::Newest).unwrap();
+    assert_eq!(sorted(), ["diária", "nova", "meio-a", "meio-b", "antiga"]);
+    db.set_task_sort(TaskSort::Due).unwrap();
+    assert_eq!(sorted(), ["diária", "meio-a", "meio-b", "antiga", "nova"]);
+
+    // A ordem fixa (MCP) ignora a escolha, e um valor inválido volta ao padrão.
+    assert_eq!(titles(db.get_tasks(TaskFilter::default()).unwrap()), ["diária", "nova", "antiga", "meio-a", "meio-b"]);
+    db.set_meta(META_TASK_SORT, "urgência").unwrap();
+    assert_eq!(sorted(), oldest);
   }
 
   #[test]
