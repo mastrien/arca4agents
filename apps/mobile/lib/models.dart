@@ -24,6 +24,10 @@ class TaskView {
   final String? cartedAt;
   final String? nextRepeatDate;
   final String? notes;
+  /// Tarefas que bloqueiam esta, inclusive as já concluídas.
+  final List<Blocker> blockers;
+  /// "bloqueada por #12", só nas não concluídas com algum bloqueio aberto.
+  final String? blockedLabel;
 
   TaskView.fromJson(Map<String, dynamic> j)
       : id = j['id'],
@@ -45,7 +49,23 @@ class TaskView {
         expiredLabel = j['expired_label'],
         cartedAt = j['carted_at'],
         nextRepeatDate = j['next_repeat_date'],
-        notes = j['notes'];
+        notes = j['notes'],
+        blockers = [for (final b in j['blockers'] as List? ?? const []) Blocker.fromJson(b)],
+        blockedLabel = j['blocked_label'];
+}
+
+/// Uma tarefa que bloqueia, ou pode bloquear, outra.
+class Blocker {
+  final int id;
+  final String title;
+  final bool done;
+  final String? project;
+
+  Blocker.fromJson(Map<String, dynamic> j)
+      : id = j['id'],
+        title = j['title'],
+        done = j['done'] ?? false,
+        project = j['project'];
 }
 
 /// Mensagem para colar num agente com as tarefas escolhidas: uma linha por tarefa, com o id do

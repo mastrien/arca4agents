@@ -242,6 +242,8 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     int? repeatEveryDays,
     String? repeatAnchor,
     String? notes,
+    List<int> addBlockers = const [],
+    List<int> removeBlockers = const [],
   }) =>
       run(() => arca.editTask(
             id: id,
@@ -253,8 +255,14 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
               'repeat_every_days': ?repeatEveryDays,
               if (repeatAnchor != null && repeatAnchor.isNotEmpty) 'repeat_anchor': repeatAnchor,
               'notes': ?notes,
+              'add_blockers': addBlockers,
+              'remove_blockers': removeBlockers,
             }),
           ));
+
+  /// Tarefas que podem bloquear `id`.
+  Future<List<Blocker>> blockerOptions(int id) async =>
+      [for (final b in jsonDecode(await arca.blockerOptions(id: id)) as List) Blocker.fromJson(b)];
 
   Future<bool> moveTask(int id, String status) => run(() => arca.moveTask(id: id, status: status));
   /// Desfaz um [moveTask]: a tarefa volta com a data de entrada no carrinho que tinha antes.
@@ -502,6 +510,11 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
       await loadPeers();
       await reload();
     }
+  }
+
+  void reportError(String message) {
+    error = message;
+    notifyListeners();
   }
 
   void clearError() {

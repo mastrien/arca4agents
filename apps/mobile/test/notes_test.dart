@@ -19,7 +19,7 @@ class _FakeStore extends ArcaStore {
 
   @override
   Future<bool> editTask(int id,
-      {String? title, String? due, String? project, bool? daily, int? repeatEveryDays, String? repeatAnchor, String? notes}) async {
+      {String? title, String? due, String? project, bool? daily, int? repeatEveryDays, String? repeatAnchor, String? notes, List<int> addBlockers = const [], List<int> removeBlockers = const []}) async {
     sent = notes;
     return true;
   }

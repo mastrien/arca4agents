@@ -8,6 +8,7 @@ import { check, Update } from "@tauri-apps/plugin-updater";
 import {
   api,
   Authors,
+  BlockerOption,
   Board,
   CartOverflow,
   ChangelogView,
@@ -1371,6 +1372,12 @@ function Card({ task, run, moveTask, onEdit, showProject }: { task: TaskView; ru
             {task.repeat_label}
           </span>
         )}
+        {task.blocked_label && (
+          <span className="meta-age" title={task.blockers.filter((b) => !b.done).map((b) => `#${b.id} ${b.title}`).join("\n")}>
+            <Icon name="lock" size={12} />
+            {task.blocked_label}
+          </span>
+        )}
         {task.due_label && <span className={`due ${task.due_state ?? ""}`}>{task.due_label}</span>}
         {task.age_label && (
           <span className="meta-age" title={`Criada em ${task.created_label}`}>
@@ -1642,11 +1649,26 @@ function EditTask({ task, projects, onClose, run }: { task: TaskView; projects: 
   );
   const [repeatDays, setRepeatDays] = useState(task.repeat_every_days ?? 15);
   const [repeatAnchor, setRepeatAnchor] = useState(task.repeat_anchor ?? task.due_date ?? toIsoDate(localToday()));
+  const [blockers, setBlockers] = useState<{ id: number; title: string; done?: boolean }[]>(task.blockers);
+  const [options, setOptions] = useState<BlockerOption[]>([]);
+
+  useEffect(() => {
+    api.blockerOptions(task.id).then(setOptions, () => {});
+  }, [task.id]);
+
+  // As que acabaram de sair da lista podem voltar.
+  const available = [...task.blockers.map((b) => ({ ...b, project: null })), ...options].filter(
+    (o) => !blockers.some((b) => b.id === o.id),
+  );
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     // Só vão se mudaram, para não desfazer uma edição feita em outro aparelho.
     const changedNotes = notes === (task.notes ?? "") ? undefined : notes;
+    const links = {
+      add_blockers: blockers.filter((b) => !task.blockers.some((t) => t.id === b.id)).map((b) => b.id),
+      remove_blockers: task.blockers.filter((t) => !blockers.some((b) => b.id === t.id)).map((b) => b.id),
+    };
     if (recurrence === "periodic") {
       await run(() =>
         api.editTask(task.id, {
@@ -1656,6 +1678,7 @@ function EditTask({ task, projects, onClose, run }: { task: TaskView; projects: 
           repeat_every_days: clampRepeatDays(repeatDays),
           repeat_anchor: repeatAnchor,
           notes: changedNotes,
+          ...links,
         }),
       );
     } else {
@@ -1667,6 +1690,7 @@ function EditTask({ task, projects, onClose, run }: { task: TaskView; projects: 
           daily: recurrence === "daily",
           repeat_every_days: 0,
           notes: changedNotes,
+          ...links,
         }),
       );
     }
@@ -1711,6 +1735,40 @@ function EditTask({ task, projects, onClose, run }: { task: TaskView; projects: 
           onIntervalChange={setRepeatDays}
           onAnchorChange={setRepeatAnchor}
         />
+        {(blockers.length > 0 || available.length > 0) && (
+          <div className="blockers">
+            <label>
+              Bloqueada por <span className="muted">· tarefas que precisam ser concluídas antes</span>
+              {available.length > 0 && (
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const chosen = available.find((o) => o.id === Number(e.target.value));
+                    if (chosen) setBlockers([...blockers, chosen]);
+                  }}
+                >
+                  <option value="">Escolher uma tarefa…</option>
+                  {available.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      #{o.id} {o.title}
+                      {o.project ? ` · ${o.project}` : ""}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </label>
+            {blockers.map((b) => (
+              <div key={b.id} className="blocker">
+                <span className="mono muted">#{b.id}</span>
+                <span className="blocker-title">{b.title}</span>
+                {b.done && <span className="muted">concluída</span>}
+                <button type="button" onClick={() => setBlockers(blockers.filter((x) => x.id !== b.id))} aria-label={`Remover #${b.id}`}>
+                  Remover
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="dialog-actions">
           <button type="button" onClick={onClose}>
             Cancelar

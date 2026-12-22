@@ -92,6 +92,7 @@ pub fn list(db: &Database, options: ListOptions) -> Result<()> {
     today,
     streaks,
     lifetime: db.cart_lifetime()?,
+    blockers: db.blockers()?,
   };
 
   // Sem flags (ou com as duas) mostra tudo, como no Arca original.
@@ -344,7 +345,20 @@ pub fn check(db: &Database) -> Result<()> {
 }
 
 pub fn show(db: &Database, id: i64) -> Result<()> {
-  render::render_task(&db.get_task(id)?, dates::today());
+  let task = db.get_task(id)?;
+  render::render_task(&task, &db.blockers()?.remove(&id).unwrap_or_default(), dates::today());
+  Ok(())
+}
+
+pub fn block(db: &Database, id: i64, by: i64) -> Result<()> {
+  db.link_tasks(id, by, USER)?;
+  println!("Tarefa #{id} bloqueada por #{by}");
+  Ok(())
+}
+
+pub fn unblock(db: &Database, id: i64, by: i64) -> Result<()> {
+  db.unlink_tasks(id, by)?;
+  println!("Tarefa #{id} não está mais bloqueada por #{by}");
   Ok(())
 }
 
@@ -653,6 +667,7 @@ pub fn board(db: &Database, options: BoardOptions) -> Result<()> {
     today,
     streaks,
     lifetime: db.cart_lifetime()?,
+    blockers: db.blockers()?,
   };
   render::render_board(&shelf, &cart, &done, db.cart_usage()?, &style, terminal_width(options.width));
 

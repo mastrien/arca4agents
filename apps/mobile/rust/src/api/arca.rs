@@ -175,6 +175,11 @@ pub fn set_review_weeks(weeks: i64) -> Result<()> {
   with_db(|db| api::set_review_weeks(db, weeks))
 }
 
+/// JSON de `[BlockerOption]`: as tarefas que podem bloquear esta.
+pub fn blocker_options(id: i64) -> Result<String> {
+  with_db(|db| json(&api::blocker_options(db, id)?))
+}
+
 /// JSON de `[ReviewItem]`. Começa a revisão e esconde o aviso por uma semana.
 pub fn start_review() -> Result<String> {
   with_db(|db| json(&api::start_review(db)?))

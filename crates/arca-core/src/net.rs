@@ -230,6 +230,7 @@ pub mod server {
           + set.tracked_dates.len()
           + set.decisions.len()
           + set.decision_attachments.len()
+          + set.task_links.len()
           + set.tombstones.len()
           + usize::from(set.private_default.is_some())
           + set.settings.len();
@@ -355,6 +356,7 @@ pub mod client {
       + outgoing.tracked_dates.len()
       + outgoing.decisions.len()
       + outgoing.decision_attachments.len()
+      + outgoing.task_links.len()
       + usize::from(outgoing.private_default.is_some())
       + outgoing.settings.len();
     let new_pushed = if pushed.applied + pushed.skipped < expected_rows {
@@ -542,16 +544,27 @@ mod tests {
 
   #[test]
   fn client_keeps_last_pushed_when_legacy_server_drops_settings() {
-    assert_cursor_kept_when_server_drops(|phone| phone.set_cart_limit(Some(7)).unwrap());
+    assert_cursor_kept_when_server_drops(0, |phone| phone.set_cart_limit(Some(7)).unwrap());
   }
 
   #[test]
   fn client_keeps_last_pushed_when_legacy_server_drops_private_default() {
-    assert_cursor_kept_when_server_drops(|phone| phone.set_private_by_default(true).unwrap());
+    assert_cursor_kept_when_server_drops(0, |phone| phone.set_private_by_default(true).unwrap());
   }
 
-  /// O servidor falso responde que não tratou nenhuma linha, como faz uma versão que não conhece o campo.
-  fn assert_cursor_kept_when_server_drops(change: impl Fn(&Database)) {
+  #[test]
+  fn client_keeps_last_pushed_when_legacy_server_drops_task_links() {
+    // Ele aplica as duas tarefas e ignora a ligação.
+    assert_cursor_kept_when_server_drops(2, |phone| {
+      let ids = ["a", "b"].map(|title| {
+        phone.add_task(crate::persistence::NewTask { title, created_by: crate::persistence::USER, ..Default::default() }).unwrap()
+      });
+      phone.link_tasks(ids[0], ids[1], crate::persistence::USER).unwrap();
+    });
+  }
+
+  /// O servidor falso responde que tratou só `applied` linhas, como faz uma versão que não conhece o campo.
+  fn assert_cursor_kept_when_server_drops(applied: usize, change: impl Fn(&Database)) {
     let device = "legacy-srv-priv".to_string();
     let token = "tok".to_string();
 
@@ -562,7 +575,7 @@ mod tests {
     let handle = std::thread::spawn(move || {
       for req in server.incoming_requests().take(2) {
         let body = if req.url() == "/sync/push" {
-          r#"{"applied":0,"skipped":0,"deleted":0,"archived":0}"#.to_string()
+          format!(r#"{{"applied":{applied},"skipped":0,"deleted":0,"archived":0}}"#)
         } else {
           format!(r#"{{"device":"{srv_device}","cursor":"","projects":[],"tasks":[],"history":[],"suggestions":[],"tombstones":[],"sessions":[]}}"#)
         };

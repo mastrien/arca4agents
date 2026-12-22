@@ -511,6 +511,12 @@ class _TaskMeta extends StatelessWidget {
       ],
       if (!task.daily && task.repeatLabel != null)
         Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.event_repeat, size: 13, color: c.muted), const SizedBox(width: 4), Text(task.repeatLabel!, style: style)]),
+      if (task.blockedLabel != null)
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.lock_outline, size: 13, color: c.muted),
+          const SizedBox(width: 4),
+          Flexible(child: Text(task.blockedLabel!, style: style)),
+        ]),
       if (task.dueLabel != null)
         Text(
           task.dueLabel!,
@@ -883,6 +889,54 @@ DateTime _nextPeriodicOnOrAfter(DateTime anchor, int intervalDays, DateTime from
 int _clampRepeatDays(int raw) => raw.clamp(2, 3650);
 
 /// Formulário de tarefa: cria (sem `task`) ou edita.
+/// Escolhe uma tarefa para bloquear `id`. As que acabaram de sair da lista (`before`) podem voltar.
+Future<Blocker?> _chooseBlocker(BuildContext context, ArcaStore store, int id, List<Blocker> before, List<Blocker> chosen) async {
+  final List<Blocker> options;
+  try {
+    options = [...before, ...await store.blockerOptions(id)].where((o) => !chosen.any((b) => b.id == o.id)).toList();
+  } catch (e) {
+    store.reportError('$e');
+    return null;
+  }
+  if (!context.mounted) return null;
+  var query = '';
+  return showModalBottomSheet<Blocker>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (context) => StatefulBuilder(builder: (context, setState) {
+      final shown = options.where((o) => '#${o.id} ${o.title}'.toLowerCase().contains(query)).toList();
+      return Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        child: SizedBox(
+          height: MediaQuery.of(context).size.height * 0.6,
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: TextField(
+                decoration: const InputDecoration(hintText: 'Buscar tarefa', prefixIcon: Icon(Icons.search)),
+                onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
+              ),
+            ),
+            Expanded(
+              child: shown.isEmpty
+                  ? const Center(child: Text('Nenhuma tarefa pode bloquear esta.'))
+                  : ListView.builder(
+                      itemCount: shown.length,
+                      itemBuilder: (_, i) => ListTile(
+                        title: Text(shown[i].title),
+                        subtitle: Text(['#${shown[i].id}', ?shown[i].project].join(' · ')),
+                        onTap: () => Navigator.pop(context, shown[i]),
+                      ),
+                    ),
+            ),
+          ]),
+        ),
+      );
+    }),
+  );
+}
+
 Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? task}) {
   final today = DateUtils.dateOnly(DateTime.now());
   final title = TextEditingController(text: task?.title ?? '');
@@ -905,6 +959,8 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
     return (offset >= 0 && offset < repeatDays) ? aligned : DateUtils.dateOnly(parsed);
   }();
   final projects = store.board?.projects ?? [];
+  final before = task?.blockers ?? const <Blocker>[];
+  final blockers = [...before];
 
   Future<void> save(BuildContext context, String? status, void Function(void Function()) setState) async {
     if (title.text.trim().isEmpty) return;
@@ -945,6 +1001,8 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
             repeatAnchor: isPeriodic ? _iso(repeatStart) : null,
             // Só vão se mudaram, para não desfazer uma edição feita em outro aparelho.
             notes: notes.text == (task.notes ?? '') ? null : notes.text,
+            addBlockers: [for (final b in blockers) if (!before.any((o) => o.id == b.id)) b.id],
+            removeBlockers: [for (final b in before) if (!blockers.any((o) => o.id == b.id)) b.id],
           );
     if (ok && context.mounted) Navigator.pop(context);
     if (added != null && entersCart) await _warnCartOverflow(messenger, store, added);
@@ -1121,6 +1179,39 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
               Text(
                 'Começa em ${_dayMonth(repeatStart)} · Próximas: $preview',
                 style: TextStyle(fontSize: 12, color: c.muted),
+              ),
+            ],
+            if (task != null) ...[
+              const SizedBox(height: 18),
+              Text.rich(TextSpan(children: [
+                const TextSpan(text: 'Bloqueada por'),
+                TextSpan(text: ' · precisam ser concluídas antes', style: TextStyle(fontWeight: FontWeight.w400, color: c.muted)),
+              ]), style: label),
+              for (final b in blockers)
+                Row(children: [
+                  Expanded(
+                    child: Text(
+                      '#${b.id} ${b.title}${b.done ? ' · concluída' : ''}',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 15, color: b.done ? c.muted : null),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => setState(() => blockers.remove(b)),
+                    icon: const Icon(Icons.close, size: 18),
+                    tooltip: 'Remover #${b.id}',
+                  ),
+                ]),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () async {
+                    final chosen = await _chooseBlocker(context, store, task.id, before, blockers);
+                    if (chosen != null) setState(() => blockers.add(chosen));
+                  },
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Escolher uma tarefa'),
+                ),
               ),
             ],
             const SizedBox(height: 18),

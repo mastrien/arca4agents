@@ -2,6 +2,7 @@ use crate::agents::{self, Activity, ActiveWindow};
 use crate::dates::{self, humanize_ago, humanize_due};
 use crate::persistence::{CartLifetime, CartUsage, HistoryEntry, Policy, Project, Session, Status, Suggestion, Task, AGENT_PREFIX};
 use crate::suggestions;
+use arca_core::links::{self, Blocker, Blockers};
 use arca_core::api::{BirthdayView, DueState, UpcomingItemView, UpcomingKind};
 use chrono::{NaiveDate, NaiveDateTime};
 use colored::{ColoredString, Colorize};
@@ -21,6 +22,7 @@ pub struct ListStyle {
   pub lifetime: Option<CartLifetime>,
   /// Sequência de dias consecutivos concluídos por id de tarefa diária.
   pub streaks: HashMap<i64, u32>,
+  pub blockers: Blockers,
 }
 
 fn separator() -> ColoredString {
@@ -59,6 +61,11 @@ fn task_tags(task: &Task, style: &ListStyle, show_done: bool) -> Vec<ColoredStri
   }
   if show_done && task.status == Status::Done {
     tags.push("done".green());
+  }
+  if task.status != Status::Done
+    && let Some(blocked) = style.blockers.get(&task.id).and_then(|b| links::blocked_label(b))
+  {
+    tags.push(blocked.yellow());
   }
   if let Some(due) = task.due_date {
     tags.push(due_tag(due, style.today));
@@ -122,8 +129,8 @@ fn print_indented(text: &str) {
   }
 }
 
-/// Uma tarefa com as notas inteiras (`arca show`).
-pub fn render_task(task: &Task, today: NaiveDate) {
+/// Uma tarefa com as notas inteiras e o que a bloqueia (`arca show`).
+pub fn render_task(task: &Task, blockers: &[Blocker], today: NaiveDate) {
   let place = match task.status {
     Status::Shelf => "estante",
     Status::Cart => "carrinho",
@@ -144,6 +151,10 @@ pub fn render_task(task: &Task, today: NaiveDate) {
   }
   if task.created_by != crate::persistence::USER {
     println!("  {} {}", "criada por:".dimmed(), agent_display(&task.created_by));
+  }
+  for blocker in blockers {
+    let done = if blocker.done { " (concluída)" } else { "" };
+    println!("  {} #{} {}{}", "bloqueada por:".dimmed(), blocker.id, blocker.title, done.dimmed());
   }
   match &task.notes {
     Some(notes) => {
@@ -635,7 +646,7 @@ mod tests {
     let today = dates::today();
     let created = format!("{} 08:00:00", today - chrono::Duration::days(21));
     db.conn().execute("UPDATE tasks SET created_at = ?1", [&created]).unwrap();
-    let style = ListStyle { show_id: true, show_project: true, show_author: false, today, lifetime: db.cart_lifetime().unwrap(), streaks: HashMap::new() };
+    let style = ListStyle { show_id: true, show_project: true, show_author: false, today, lifetime: db.cart_lifetime().unwrap(), streaks: HashMap::new(), blockers: Blockers::new() };
     let tags = |show_done| join_tags(task_tags(&db.get_task(id).unwrap(), &style, show_done));
     assert!(tags(true).contains("criada há 3 semanas"));
     assert!(!tags(true).contains("no carrinho"));

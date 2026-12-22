@@ -121,6 +121,17 @@ pub struct SuggestionRow {
   pub sync_clock: String,
 }
 
+/// Uma tarefa que bloqueia outra (ver `links.rs`). Nunca muda depois de criada.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskLinkRow {
+  pub uuid: String,
+  pub task_uuid: String,
+  pub blocker_uuid: String,
+  pub created_by: String,
+  pub created_at: Option<String>,
+  pub sync_clock: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tombstone {
   pub entity: String,
@@ -231,6 +242,9 @@ pub struct ChangeSet {
   pub decisions: Vec<DecisionRow>,
   #[serde(default)]
   pub decision_attachments: Vec<DecisionAttachmentRow>,
+  /// `default`: versões anteriores não mandam nem leem o campo.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub task_links: Vec<TaskLinkRow>,
   /// Padrão global de privacidade sincronizado via LWW.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub private_default: Option<SyncedBoolSetting>,
@@ -244,7 +258,7 @@ impl ChangeSet {
     self.projects.is_empty() && self.tasks.is_empty() && self.history.is_empty()
       && self.suggestions.is_empty() && self.tombstones.is_empty() && self.sessions.is_empty()
       && self.usage.is_empty() && self.agent_periods.is_empty() && self.birthdays.is_empty() && self.tracked_dates.is_empty()
-      && self.decisions.is_empty() && self.decision_attachments.is_empty()
+      && self.decisions.is_empty() && self.decision_attachments.is_empty() && self.task_links.is_empty()
       && self.private_default.is_none() && self.settings.is_empty()
   }
 }
@@ -331,6 +345,19 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
   }))? {
     let row = row?;
     if keep(&row.sync_clock) { set.suggestions.push(row); }
+  }
+
+  let mut stmt = conn.prepare(
+    "SELECT l.uuid, t.uuid, b.uuid, l.created_by, l.created_at, l.sync_clock
+      FROM task_links l JOIN tasks t ON t.task_id = l.task_id JOIN tasks b ON b.task_id = l.blocker_id
+      WHERE l.sync_clock > ?1 ORDER BY l.sync_clock",
+  )?;
+  for row in stmt.query_map(params![since], |r| Ok(TaskLinkRow {
+    uuid: r.get(0)?, task_uuid: r.get(1)?, blocker_uuid: r.get(2)?, created_by: r.get(3)?, created_at: r.get(4)?,
+    sync_clock: r.get(5)?,
+  }))? {
+    let row = row?;
+    if keep(&row.sync_clock) { set.task_links.push(row); }
   }
 
   let mut stmt = conn.prepare(
@@ -463,6 +490,7 @@ fn local_clock(conn: &Connection, table: &str, uuid: &str) -> Result<Option<(i64
     "tasks" => "task_id",
     "task_history" => "task_history_id",
     "suggestions" => "suggestion_id",
+    "task_links" => "link_id",
     "birthdays" => "birthday_id",
     "tracked_dates" => "date_id",
     "decisions" => "decision_id",
@@ -730,6 +758,28 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
     count(applied);
   }
 
+  // Depois das tarefas: a ligação precisa das duas. Os ciclos saem no fim, com as lápides aplicadas.
+  for row in &set.task_links {
+    let ids = (
+      local_id(&tx, "tasks", "task_id", Some(&row.task_uuid))?,
+      local_id(&tx, "tasks", "task_id", Some(&row.blocker_uuid))?,
+    );
+    let (Some(task_id), Some(blocker_id)) = ids else {
+      count(false);
+      continue;
+    };
+    let known = local_clock(&tx, "task_links", &row.uuid)?.is_some()
+      || deleted_after(&tx, "task_link", &row.uuid, &row.sync_clock)?;
+    // Aqui a tarefa que bloqueia virou diária ou periódica: o outro lado descarta a ligação ao receber a tarefa.
+    let applied = !known && task_id != blocker_id && tx.execute(
+      "INSERT INTO task_links (task_id, blocker_id, created_by, created_at, uuid, sync_clock)
+        SELECT ?1, ?2, ?3, COALESCE(?4, DATETIME('now', 'localtime')), ?5, ?6
+          FROM tasks WHERE task_id = ?2 AND task_is_daily = 0 AND repeat_every_days IS NULL",
+      params![task_id, blocker_id, row.created_by, row.created_at, row.uuid, row.sync_clock],
+    )? > 0;
+    count(applied);
+  }
+
   for row in &set.birthdays {
     let name = row.name.trim();
     if name.is_empty()
@@ -990,6 +1040,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       "task" => "tasks",
       "history" => "task_history",
       "suggestion" => "suggestions",
+      "task_link" => "task_links",
       "birthday" => "birthdays",
       "tracked_date" => "tracked_dates",
       "decision" => "decisions",
@@ -1003,6 +1054,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
           "projects" => "project_id",
           "tasks" => "task_id",
           "task_history" => "task_history_id",
+          "task_links" => "link_id",
           "birthdays" => "birthday_id",
           "tracked_dates" => "date_id",
           "decisions" => "decision_id",
@@ -1017,6 +1069,10 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
         ON CONFLICT(entity, uuid) DO UPDATE SET sync_clock = MAX(sync_clock, excluded.sync_clock)",
       params![tombstone.entity, tombstone.uuid, tombstone.sync_clock],
     )?;
+  }
+
+  if !set.task_links.is_empty() {
+    crate::links::settle(&tx)?;
   }
 
   if accept_sessions {

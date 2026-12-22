@@ -44,7 +44,8 @@ arca config cart-limit 7          # avisa quando o carrinho passar de 7 tarefas 
 arca config cart-lifetime 5       # marca em vermelho quem está há 5 dias ou mais no carrinho; none desliga (padrão)
 arca config cart-auto-return on   # devolve as vencidas à estante na virada do dia; off só marca (padrão)
 arca edit 12 --notes "contexto"     # notas da tarefa, até 4000 caracteres (none apaga)
-arca show 12                        # a tarefa com as notas inteiras
+arca show 12                        # a tarefa com as notas inteiras e o que a bloqueia
+arca block 12 --by 9                # a 12 só deve ser feita depois da 9; arca unblock 12 --by 9 desfaz
 arca review                         # revê, uma por vez, as tarefas paradas na estante
 arca keep 2                       # mais dias: recomeça a contagem dessa tarefa
 ```
@@ -54,6 +55,11 @@ topo, e as posições `[n]` seguem o que o `arca list` mostra.
 
 O limite do carrinho (1 a 99) nunca bloqueia: a tarefa entra e o `arca` sugere devolver a mais antiga. Ele conta
 só as suas tarefas, sem diárias nem periódicas, e sincroniza com os outros aparelhos.
+
+Uma tarefa bloqueada mostra `bloqueada por #9` até a 9 ser concluída, e volta a mostrar se ela for reaberta. É só
+informação: dá para mover e concluir a bloqueada. Apagar uma das duas, ou concluí-la e virar o dia, remove a ligação.
+Diárias e periódicas não bloqueiam, porque sempre voltam. As ligações sincronizam; se dois aparelhos sem conexão
+fecharem um ciclo, a ligação mais nova sai.
 
 O tempo de vida (1 a 365 dias) conta dias de calendário desde que a tarefa saiu da estante, inclusive nas tarefas
 de agentes: com 5 dias, quem entrou na segunda vence no sábado. Editar, concluir e reabrir não mudam a contagem.
@@ -332,7 +338,7 @@ arca board --width 50             # abaixo de 72 colunas (ex.: Termux) as coluna
 ## Servidor MCP
 
 `arca mcp` é um servidor MCP (stdio) com as ferramentas `project_for_cwd`, `list_projects`,
-`list_tasks`, `get_task` (com as notas), `add_task`, `edit_task`, `move_task`, `done_task`, `delete_task`, `suggest_change`,
+`list_tasks`, `get_task` (com as notas), `add_task`, `edit_task`, `move_task`, `done_task`, `link_tasks`, `unlink_tasks`, `delete_task`, `suggest_change`,
 `list_suggestions`, `set_working_task` e `report_activity`.
 Todas operam por **id** e passam pela política do projeto, aplicada no servidor:
 
@@ -348,6 +354,10 @@ com `suggest_change` (ação `DELETE`).
 Uma violação devolve um erro de ferramenta com o motivo (ex.: "Tarefa #12 criada pelo usuário;
 política OWN ..."). `list_tasks` informa em `can_modify` o que o agente pode alterar. Tarefas criadas
 por agentes vão para a estante por padrão e ficam com `created_by = agent:<nome>`.
+
+`list_tasks` com `ready: true` devolve só as tarefas não concluídas e sem bloqueio aberto, e `blocked_by` traz os
+ids do que bloqueia cada uma. `link_tasks` exige poder alterar as duas tarefas. Uma tarefa que só depende de outra
+de projeto privado aparece como pronta, porque o agente não pode saber que a outra existe.
 
 Registro em cada agente:
 
