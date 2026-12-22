@@ -1,4 +1,5 @@
 pub mod render;
+mod ask;
 pub mod mcp;
 
 // O núcleo mora em `arca-core`; reexportado para manter os caminhos `crate::persistence` etc.

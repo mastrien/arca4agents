@@ -154,6 +154,18 @@ Ele só funciona nos eventos cuja saída chega ao agente: `SessionStart` e `User
 Code e Codex) e `SessionStart` e `PreInvocation` (Antigravity, com `--format antigravity`). Nos outros
 ele não faz nada. O `arca ping` continua silencioso, e os dois ficam lado a lado nos exemplos abaixo.
 
+#### Decisão respondida na conversa
+
+Com `wait: true`, `request_decision` mostra a pergunta na própria conversa, com um campo de anotações,
+nos agentes que aceitam perguntas do servidor (*elicitation*, no MCP). Vale para uma escolha, várias ou
+aprovar/rejeitar.
+
+- A decisão é gravada antes da pergunta. A resposta aparece nos apps, sincroniza e pode ser editada.
+- Recusar, fechar ou passar de 4 minutos não cancela: a decisão continua na fila, e o agente é avisado.
+  O mesmo vale para agentes sem suporte.
+- Se você responder no app enquanto a pergunta está aberta, vale a resposta do app.
+- Anexos aparecem só no app; a pergunta avisa que eles existem.
+
 #### Hooks do Claude Code
 
 Adicione em `~/.claude/settings.json` (ou no `.claude/settings.json` de um projeto). No Windows, o Claude Code executa hooks no Git Bash quando ele está instalado.
