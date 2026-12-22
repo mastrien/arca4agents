@@ -24,8 +24,10 @@ import {
 import Stats from "./Stats";
 import Dates, { DatesFocusRequest, PARTY_HAT_PATHS } from "./Dates";
 import Decisions from "./Decisions";
+import Header, { View } from "./Header";
+import Settings from "./Settings";
 import { ChangelogModal } from "./Changelog";
-import { CommandPalette, PaletteButton, PaletteCommand, useCommandPaletteShortcut } from "./CommandPalette";
+import { CommandPalette, PaletteButton, PaletteCommand, SETTINGS_PATHS, useCommandPaletteShortcut } from "./CommandPalette";
 import { clampRepeatDays, localToday, RecurrenceMode, RecurrencePicker, toIsoDate } from "./RecurrencePicker";
 import { UpcomingItemView } from "./api";
 import "./App.css";
@@ -34,18 +36,6 @@ import "./App.css";
 const REFRESH_MS = 3000;
 const AUTHORS_KEY = "arca.authors";
 const THEME_KEY = "arca.theme";
-
-const THEME_CYCLE: ThemeMode[] = ["system", "light", "dark"];
-const THEME_LABEL: Record<ThemeMode, string> = {
-  system: "Sistema",
-  light: "Claro",
-  dark: "Escuro",
-};
-const THEME_ICON: Record<ThemeMode, "monitor" | "sun" | "moon"> = {
-  system: "monitor",
-  light: "sun",
-  dark: "moon",
-};
 
 function normalizeThemeMode(raw: string | null | undefined): ThemeMode {
   return raw === "light" || raw === "dark" || raw === "system" ? raw : "system";
@@ -75,7 +65,7 @@ export default function App() {
   const [project, setProject] = useState("");
   const [authors, setAuthors] = useState<Authors>(() => (localStorage.getItem(AUTHORS_KEY) as Authors) || "all");
   const [modal, setModal] = useState<Modal>(null);
-  const [view, setView] = useState<"board" | "stats" | "dates" | "decisions">("board");
+  const [view, setView] = useState<View>("board");
   const [selectedDecisionId, setSelectedDecisionId] = useState<number | null>(null);
   const [datesInitialTab, setDatesInitialTab] = useState<"upcoming" | "birthdays">("upcoming");
   const [datesRequest, setDatesRequest] = useState<DatesFocusRequest>({ seq: 0, target: "upcoming" });
@@ -217,11 +207,6 @@ export default function App() {
     },
     [themeMode],
   );
-
-  const cycleThemeMode = useCallback(() => {
-    const next = THEME_CYCLE[(THEME_CYCLE.indexOf(themeMode) + 1) % THEME_CYCLE.length];
-    void changeThemeMode(next);
-  }, [changeThemeMode, themeMode]);
 
   const openChangelog = useCallback(async () => {
     let data = changelog;
@@ -381,6 +366,18 @@ export default function App() {
         run: () => setModal({ kind: "sync" }),
       },
       {
+        id: "nav:settings",
+        group: "Ir para",
+        label: "Abrir Configurações",
+        hint: "Tema, sincronização e privacidade",
+        keywords: "configuracoes ajustes preferencias opcoes tema sincronizacao privado",
+        icon: "settings",
+        run: () => {
+          setModal(null);
+          setView("settings");
+        },
+      },
+      {
         id: "nav:changelog",
         group: "Ir para",
         label: "Abrir Novidades (patch notes)",
@@ -511,126 +508,31 @@ export default function App() {
   }
 
   const edit = (task: TaskView) => setModal({ kind: "edit", task });
+  const shownVersion = version ?? changelog?.current_version;
+  const toggleView = (next: View) => {
+    if (next === "decisions") setSelectedDecisionId(null);
+    setView(view === next ? "board" : next);
+  };
 
   return (
     <div className={`app ${view === "board" ? "board-view" : ""}`}>
       <WindowTitleBar onOpenPalette={togglePalette} />
-      <header className="topbar">
-        <div className="brand">
-          <ArcaMark />
-          <span className="wordmark">
-            Arca<span>4agents</span>
-          </span>
-          {(version ?? changelog?.current_version) && (
-            <button
-              type="button"
-              className="version-btn"
-              onClick={() => void openChangelog()}
-              title={changelog?.has_unread ? "Novidades desta versão (não lido)" : "Ver novidades (patch notes)"}
-              aria-label={changelog?.has_unread ? "Ver novidades desta versão" : "Ver novidades"}
-            >
-              <span className="version">v{version ?? changelog?.current_version}</span>
-              {changelog?.has_unread && <span className="version-dot" aria-hidden="true" />}
-            </button>
-          )}
-        </div>
-
-        {view === "board" && (
-          <>
-            <nav className="chips" aria-label="Filtrar por projeto">
-              <button className={project === "" ? "active" : ""} onClick={() => setProject("")}>
-                Todos
-              </button>
-              {selectableProjects(board.projects, project).map((p) => (
-                <button key={p.id} className={project === p.name ? "active" : ""} onClick={() => setProject(p.name)}>
-                  <ProjectDot name={p.name} />
-                  {p.name}
-                </button>
-              ))}
-            </nav>
-
-            <div className="segmented" role="group" aria-label="Autores">
-              {(
-                [
-                  ["user", "Minhas"],
-                  ["all", "+ agentes"],
-                  ["agents", "Só agentes"],
-                ] as [Authors, string][]
-              ).map(([value, label]) => (
-                <button key={value} className={authors === value ? "active" : ""} onClick={() => setAuthors(value)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-
-        <div className="spacer" />
-
-        <SyncPill status={sync} onClick={() => setModal({ kind: "sync" })} />
-
-        <div className="icon-buttons">
-          <button className="icon" aria-label="Projetos" title="Projetos" onClick={() => setModal({ kind: "projects" })}>
-            <Icon name="folder" />
-          </button>
-          <button className="icon" aria-label="Histórico" title="Histórico" onClick={() => setModal({ kind: "history" })}>
-            <Icon name="history" />
-          </button>
-          <button
-            className={`icon ${view === "dates" ? "active" : ""}`}
-            aria-label="Datas e aniversários"
-            title="Datas e aniversários"
-            aria-pressed={view === "dates"}
-            onClick={() => setView(view === "dates" ? "board" : "dates")}
-          >
-            <Icon name="calendar" />
-            {board.upcoming_soon.some((i) => i.due_state === "overdue" || i.due_state === "today") && (
-              <span className="icon-badge" aria-hidden="true" />
-            )}
-          </button>
-          <button
-            className={`icon ${view === "decisions" ? "active" : ""}`}
-            aria-label="Decisões"
-            title="Decisões"
-            aria-pressed={view === "decisions"}
-            onClick={() => {
-              setSelectedDecisionId(null);
-              setView(view === "decisions" ? "board" : "decisions");
-            }}
-          >
-            <Icon name="decision" />
-            {board.pending_decisions.length > 0 && (
-              <span className="icon-count-badge" aria-label={`${board.pending_decisions.length} pendentes`}>
-                {board.pending_decisions.length > 9 ? "9+" : board.pending_decisions.length}
-              </span>
-            )}
-          </button>
-          <button
-            className={`icon ${view === "stats" ? "active" : ""}`}
-            aria-label="Gráficos"
-            title="Gráficos"
-            aria-pressed={view === "stats"}
-            onClick={() => setView(view === "stats" ? "board" : "stats")}
-          >
-            <Icon name="chart" />
-          </button>
-          {(() => {
-            const next = THEME_CYCLE[(THEME_CYCLE.indexOf(themeMode) + 1) % THEME_CYCLE.length];
-            const label = `Tema: ${THEME_LABEL[themeMode]} (clique para ${THEME_LABEL[next]})`;
-            return (
-              <button
-                type="button"
-                className="icon"
-                aria-label={label}
-                title={label}
-                onClick={cycleThemeMode}
-              >
-                <Icon name={THEME_ICON[themeMode]} />
-              </button>
-            );
-          })()}
-        </div>
-      </header>
+      <Header
+        board={board}
+        sync={sync}
+        view={view}
+        onView={toggleView}
+        project={project}
+        onProject={setProject}
+        authors={authors}
+        onAuthors={setAuthors}
+        version={shownVersion}
+        unreadChangelog={!!changelog?.has_unread}
+        onOpenChangelog={() => void openChangelog()}
+        onOpenProjects={() => setModal({ kind: "projects" })}
+        onOpenHistory={() => setModal({ kind: "history" })}
+        onOpenSync={() => setModal({ kind: "sync" })}
+      />
 
       <UpdateBanner
         update={update}
@@ -648,6 +550,19 @@ export default function App() {
 
         {view === "stats" ? (
           <Stats onBack={() => setView("board")} />
+        ) : view === "settings" ? (
+          <Settings
+            sync={sync}
+            themeMode={themeMode}
+            privateDefault={board.private_default}
+            version={shownVersion}
+            onBack={() => setView("board")}
+            onSyncEnabled={(enabled) => run(() => api.setSyncEnabled(enabled))}
+            onOpenSync={() => setModal({ kind: "sync" })}
+            onThemeMode={(mode) => void changeThemeMode(mode)}
+            onPrivateDefault={(enabled) => run(() => api.setPrivateDefault(enabled))}
+            onOpenChangelog={() => void openChangelog()}
+          />
         ) : view === "decisions" ? (
           <Decisions
             projects={board.projects}
@@ -837,7 +752,7 @@ function WindowTitleBar({ onOpenPalette }: { onOpenPalette: () => void }) {
   );
 }
 
-function ArcaMark({ size = 28 }: { size?: number }) {
+export function ArcaMark({ size = 28 }: { size?: number }) {
   return (
     <svg className="mark" width={size} height={size} viewBox="0 0 12.7 12.7" aria-hidden="true">
       <circle
@@ -866,7 +781,7 @@ function ArcaMark({ size = 28 }: { size?: number }) {
   );
 }
 
-const ICONS: Record<string, React.ReactNode> = {
+const ICONS = {
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   history: (
     <>
@@ -933,6 +848,9 @@ const ICONS: Record<string, React.ReactNode> = {
       <path d="M16 15l3-8 3 8a3.5 3.5 0 0 1-6 0Z" />
     </>
   ),
+  menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+  chevron: <path d="M6 9l6 6 6-6" />,
+  settings: SETTINGS_PATHS,
   lock: (
     <>
       <rect x="5" y="11" width="14" height="10" rx="2" />
@@ -945,9 +863,11 @@ const ICONS: Record<string, React.ReactNode> = {
       <path d="M8 11V7a4 4 0 0 1 7.6-1.7" />
     </>
   ),
-};
+} satisfies Record<string, React.ReactNode>;
 
-export function Icon({ name, size = 18 }: { name: keyof typeof ICONS; size?: number }) {
+export type IconName = keyof typeof ICONS;
+
+export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {ICONS[name]}
@@ -1040,7 +960,7 @@ function UpcomingStrip({ items, onOpen }: { items: UpcomingItemView[]; onOpen: (
   );
 }
 
-function ProjectDot({ name }: { name: string }) {
+export function ProjectDot({ name }: { name: string }) {
   return <span className="project-dot" style={{ background: projectColor(name) }} />;
 }
 
@@ -1069,32 +989,6 @@ function AgentChip({ agent }: { agent: string }) {
       <Icon name="bot" size={11} />
       {agent}
     </span>
-  );
-}
-
-function SyncPill({ status, onClick }: { status: SyncStatus | null; onClick: () => void }) {
-  if (!status) return null;
-  const last = status.clients[0];
-  let tone = "ok";
-  let label = "Sincronizado";
-  let detail = last ? `${last.name} · ${last.last_seen_label}` : "aguardando o celular";
-  if (status.error) {
-    tone = "warn";
-    label = "Sincronização parou";
-    detail = "abrir detalhes";
-  } else if (!status.running) {
-    tone = "off";
-    label = "Sincronização desligada";
-    detail = "";
-  } else if (!last) {
-    label = "Sincronização ligada";
-  }
-  return (
-    <button className={`sync-pill ${tone}`} onClick={onClick}>
-      <span className="dot" />
-      <strong>{label}</strong>
-      {detail && <span className="muted">{detail}</span>}
-    </button>
   );
 }
 
