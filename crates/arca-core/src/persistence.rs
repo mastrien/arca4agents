@@ -2697,6 +2697,7 @@ mod tests {
     assert_eq!(db.review_notice(day("2026-12-29")).unwrap(), 0);
     assert_eq!(db.review_notice(day("2026-12-30")).unwrap(), 1);
     assert_eq!(db.review_notice(day("2026-12-21")).unwrap(), 1, "data no futuro não esconde");
+    assert!(is_valid_setting(META_LAST_REVIEW, "2026-12-22") && !is_valid_setting(META_LAST_REVIEW, "ontem"));
     db.keep_on_shelf(id).unwrap();
     assert_eq!(db.review_notice(day("2026-12-30")).unwrap(), 0, "nada para rever");
   }
