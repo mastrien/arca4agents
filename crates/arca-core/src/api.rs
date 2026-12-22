@@ -1678,4 +1678,28 @@ mod tests {
     edit_project(&db, p_inherited, &ProjectChanges { private: Some(false), ..Default::default() }).unwrap();
     assert!(!db.get_project(p_inherited).unwrap().private);
   }
+
+  #[test]
+  fn notes_reach_the_apps_through_board_suggestions_and_history() {
+    let db = Database::open_in_memory().unwrap();
+    // Um controle invisível colado pelo usuário sai do texto em vez de recusar tudo.
+    let id = add_task(&db, &TaskInput { title: "t".into(), notes: Some("a\r\n\u{0}b".into()), ..Default::default() }).unwrap();
+    let on_card = || board(&db, &BoardFilter::default()).unwrap().cart[0].notes.clone();
+    assert_eq!(on_card().as_deref(), Some("a\nb"));
+    edit_task(&db, id, &TaskChanges { title: Some("u".into()), ..Default::default() }).unwrap();
+    assert_eq!(on_card().as_deref(), Some("a\nb"), "campo ausente não muda");
+    edit_task(&db, id, &TaskChanges { notes: Some(String::new()), ..Default::default() }).unwrap();
+    assert_eq!(on_card(), None);
+    edit_task(&db, id, &TaskChanges { notes: Some("c\u{7}\nd".into()), ..Default::default() }).unwrap();
+    assert_eq!(on_card().as_deref(), Some("c\nd"));
+
+    let payload = serde_json::json!({ "notes": "proposta\ninteira" });
+    db.add_suggestion(id, "agent:claude", crate::persistence::SuggestionAction::Edit, &payload, None).unwrap();
+    let suggestion = board(&db, &BoardFilter::default()).unwrap().suggestions.remove(0);
+    assert_eq!((suggestion.summary.as_str(), suggestion.notes.as_deref()), ("editar (notas novas)", Some("proposta\ninteira")));
+
+    db.change_task_status(id, Status::Done).unwrap();
+    db.archive_done_before(dates::today() + chrono::Duration::days(1)).unwrap();
+    assert_eq!(history(&db).unwrap()[0].notes.as_deref(), Some("c\nd"));
+  }
 }
