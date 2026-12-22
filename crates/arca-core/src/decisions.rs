@@ -645,6 +645,18 @@ impl Database {
     self.get_decision(id)
   }
 
+  /// Responde só se a decisão ainda estiver pendente: a resposta (ou o cancelamento) que chegou antes,
+  /// por exemplo do app em outro processo, fica valendo. Devolve se esta resposta foi a gravada.
+  pub fn resolve_pending_decision(&self, id: i64, resolution: &DecisionResolution) -> Result<bool> {
+    let tx = Transaction::new_unchecked(self.conn(), TransactionBehavior::Immediate)?;
+    if self.get_decision(id)?.state != DecisionState::Pending {
+      return Ok(false);
+    }
+    self.resolve_decision(id, resolution)?;
+    tx.commit()?;
+    Ok(true)
+  }
+
   pub fn reopen_decision(&self, id: i64) -> Result<Decision> {
     let decision = self.get_decision(id)?;
     if decision.state == DecisionState::Cancelled {
@@ -930,5 +942,28 @@ mod tests {
       DecisionOption { id: "dup".into(), label: "A".into(), description: None, recommended: false },
       DecisionOption { id: "dup".into(), label: "B".into(), description: None, recommended: false },
     ])).is_err());
+  }
+
+  #[test]
+  fn a_late_answer_does_not_replace_the_first_one() {
+    let db = Database::open_in_memory().unwrap();
+    let approval = |title| db.create_decision(&NewDecision {
+      title, context: None, kind: DecisionKind::Approval, allow_multiple: false, options: vec![],
+      project_id: None, task_id: None, created_by: "agent:teste", attachments: vec![],
+    }).unwrap();
+    let answer = |approved| DecisionResolution { selected_options: vec![], approved: Some(approved), notes: None };
+
+    let id = approval("Publica?");
+    // Resposta inválida não grava nada e a decisão segue pendente.
+    assert!(db.resolve_pending_decision(id, &DecisionResolution { approved: None, ..answer(true) }).is_err());
+    assert_eq!(db.get_decision(id).unwrap().state, DecisionState::Pending);
+    assert!(db.resolve_pending_decision(id, &answer(true)).unwrap());
+    assert!(!db.resolve_pending_decision(id, &answer(false)).unwrap());
+    assert_eq!(db.get_decision(id).unwrap().approved, Some(true));
+
+    let cancelled = approval("Cancelada");
+    db.cancel_decision(cancelled, None).unwrap();
+    assert!(!db.resolve_pending_decision(cancelled, &answer(true)).unwrap());
+    assert_eq!(db.get_decision(cancelled).unwrap().state, DecisionState::Cancelled);
   }
 }

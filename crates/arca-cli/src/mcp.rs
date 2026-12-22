@@ -3,9 +3,18 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
-use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
+use rmcp::handler::server::{
+  router::tool::ToolRouter,
+  tool::{InputResponses, RequestState},
+  wrapper::Parameters,
+};
+use rmcp::model::{
+  CallToolResponse, CallToolResult, ClientResult, ContentBlock, ElicitRequest, Implementation, InputRequest, InputRequests,
+  InputRequiredResult, ProtocolVersion, ServerCapabilities, ServerConfig, ServerRequest,
+};
+use rmcp::service::{PeerRequestOptions, RequestContext, RoleServer};
 use rmcp::{schemars, tool, tool_handler, tool_router, ServerHandler, ServiceExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -18,7 +27,7 @@ use crate::persistence::{
   clean_notes, Authors, Database, NewTask, Policy, Project, SessionState, Status, SuggestionAction, Task,
   TaskEdit, TaskFilter,
 };
-use crate::{dates, paths, policy};
+use crate::{ask, dates, paths, policy};
 
 const INSTRUCTIONS: &str = "\
 Arca é o gerenciador de tarefas do usuário. Estante (SHELF) é o backlog que ele decidiu não priorizar agora; \
@@ -38,7 +47,9 @@ Notas (notes) guardam o contexto de uma tarefa, em até 4000 caracteres, com que
 Apagar (delete_task) só vale para tarefas que você mesmo criou, em qualquer política; para as demais, use suggest_change.
 Quando precisar de uma decisão assíncrona do usuário (escolher entre alternativas ou aprovar/rejeitar), use request_decision \
 (pode anexar diagramas Mermaid e caminhos de imagens locais PNG/JPEG/WebP até 5 MB), siga trabalhando ou encerre, e consulte \
-o resultado depois com list_decisions ou get_decision. Em projetos com política NONE, não é permitido criar nem cancelar decisões.
+o resultado depois com list_decisions ou get_decision. Se o usuário estiver na conversa e você precisar da resposta para \
+continuar, passe wait = true: a pergunta aparece aqui mesmo. Se ela voltar PENDING, a decisão já está na fila do usuário; \
+não repita o pedido. Em projetos com política NONE, não é permitido criar nem cancelar decisões.
 Projetos marcados como privados pelo usuário (e tarefas/decisões sem projeto quando o padrão global do app está como privado) \
 são completamente invisíveis e inacessíveis via MCP.";
 
@@ -49,6 +60,13 @@ const MAX_REASON: usize = 500;
 const DEFAULT_MAX_TASKS_PER_HOUR: i64 = 30;
 const DEFAULT_MAX_PENDING_SUGGESTIONS: i64 = 20;
 const DEFAULT_MAX_PENDING_DECISIONS: i64 = 20;
+/// Quanto a ferramenta espera pela resposta na conversa.
+const ASK_TIMEOUT: Duration = Duration::from_secs(4 * 60);
+/// De quanto em quanto tempo ela olha se a resposta veio por um app.
+const ASK_POLL: Duration = Duration::from_secs(1);
+/// Nome da pergunta e prefixo do `request_state` no protocolo 2026-07-28.
+const ASK_KEY: &str = "decisao";
+const ASK_STATE: &str = "decisao:";
 /// Tamanho padrão e máximo da lista de tarefas.
 const DEFAULT_LIST_LIMIT: usize = 200;
 const MAX_LIST_LIMIT: usize = 1000;
@@ -347,6 +365,8 @@ pub struct RequestDecisionParams {
   pub task_id: Option<i64>,
   #[schemars(description = "Anexos opcionais (até 6): diagramas Mermaid e/ou imagens locais")]
   pub attachments: Option<Vec<DecisionAttachmentParam>>,
+  #[schemars(description = "true: pergunta na própria conversa e espera até 4 minutos. Sem resposta, ou se o cliente não aceitar perguntas, a decisão fica na fila do usuário (padrão: false)")]
+  pub wait: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -381,6 +401,10 @@ pub struct ArcaServer {
   cwd: Arc<Mutex<String>>,
   #[expect(dead_code, reason = "lido pelo código gerado por #[tool_handler]")]
   tool_router: ToolRouter<Self>,
+}
+
+fn to_response(text: String) -> CallToolResponse {
+  CallToolResult::success(vec![ContentBlock::text(text)]).into()
 }
 
 fn to_text(value: Value) -> ToolResult {
@@ -962,8 +986,125 @@ impl ArcaServer {
     to_text(Value::Array(mine))
   }
 
-  #[tool(description = "Registra um pedido assíncrono de decisão para o usuário (alternativas ou aprovar/rejeitar), opcionalmente com diagramas Mermaid e imagens locais (PNG/JPEG/WebP até 5 MB).")]
-  fn request_decision(&self, Parameters(p): Parameters<RequestDecisionParams>) -> ToolResult {
+  #[tool(description = "Registra um pedido assíncrono de decisão para o usuário (alternativas ou aprovar/rejeitar), opcionalmente com diagramas Mermaid e imagens locais (PNG/JPEG/WebP até 5 MB). Com wait = true, pergunta na própria conversa.")]
+  async fn request_decision(
+    &self,
+    Parameters(p): Parameters<RequestDecisionParams>,
+    RequestState(state): RequestState,
+    InputResponses(responses): InputResponses,
+    context: RequestContext<RoleServer>,
+  ) -> CallToolResponse {
+    let response = match state {
+      Some(state) => self.finish_question(&state, responses.unwrap_or_default().get(ASK_KEY)),
+      None if p.wait == Some(true) => self.ask_decision(p, &context).await,
+      None => self.register_decision(Parameters(p)).map(to_response),
+    };
+    response.unwrap_or_else(|error| CallToolResult::error(vec![ContentBlock::text(error)]).into())
+  }
+
+  /// Registra a decisão e mostra a pergunta na conversa, do jeito que a versão do protocolo permite.
+  async fn ask_decision(&self, p: RequestDecisionParams, context: &RequestContext<RoleServer>) -> Result<CallToolResponse, String> {
+    let created: Value = serde_json::from_str(&self.register_decision(Parameters(p))?).map_err(|e| e.to_string())?;
+    let id = created["id"].as_i64().ok_or("A decisão foi registrada sem id.")?;
+    if !ask::is_supported(context.client_capabilities().as_ref()) {
+      return self.question_result(id, "Este cliente não aceita perguntas na conversa.");
+    }
+    // Daqui em diante a decisão já existe: uma falha ao perguntar a deixa na fila, sem virar erro.
+    let version = context.protocol_version().unwrap_or_default();
+    let form = match self.with_db(|db| ask::form(&Self::visible_decision(db, id)?, &version)) {
+      Ok(form) => form,
+      Err(error) => return self.question_result(id, &error),
+    };
+    if version >= ProtocolVersion::V_2026_07_28 {
+      let questions = InputRequests::from([(ASK_KEY.to_string(), InputRequest::Elicitation(ElicitRequest::new(form)))]);
+      return Ok(InputRequiredResult::new(Some(questions), Some(format!("{ASK_STATE}{id}"))).into());
+    }
+    let request = ServerRequest::ElicitRequest(ElicitRequest::new(form));
+    let mut question = match context.peer.send_cancellable_request(request, PeerRequestOptions::no_options()).await {
+      Ok(question) => question,
+      Err(error) => return self.question_result(id, &format!("A pergunta não pôde ser mostrada ({error}).")),
+    };
+    let reason = tokio::select! {
+      answer = &mut question.rx => return match answer {
+        Ok(Ok(ClientResult::ElicitResult(answer))) => match serde_json::to_value(answer) {
+          Ok(answer) => self.record_answer(id, &answer),
+          Err(error) => self.question_result(id, &format!("A resposta não pôde ser lida ({error}).")),
+        },
+        Ok(Err(error)) => self.question_result(id, &format!("O cliente não mostrou a pergunta ({error}).")),
+        _ => self.question_result(id, "A pergunta ficou sem resposta."),
+      },
+      () = self.answered_elsewhere(id) => "",
+      () = tokio::time::sleep(ASK_TIMEOUT) => "O tempo da pergunta acabou.",
+      () = context.ct.cancelled() => "A chamada foi cancelada.",
+    };
+    // Fecha a pergunta no cliente; sem isto ela ficaria aberta depois de respondida no app.
+    let _ = question.cancel(Some("a decisão não espera mais resposta na conversa".into())).await;
+    self.question_result(id, reason)
+  }
+
+  /// Segunda chamada do protocolo 2026-07-28, com a resposta do usuário.
+  fn finish_question(&self, state: &str, answer: Option<&Value>) -> Result<CallToolResponse, String> {
+    let id = state.strip_prefix(ASK_STATE).and_then(|id| id.parse().ok()).ok_or("request_state inválido.")?;
+    // O cliente devolve o estado como quiser: só vale para uma decisão visível e deste agente.
+    self.with_db(|db| {
+      if Self::visible_decision(db, id)?.created_by != self.author {
+        anyhow::bail!("Decisão #{id} não encontrada.");
+      }
+      Ok(())
+    })?;
+    match answer {
+      Some(answer) => self.record_answer(id, answer),
+      None => self.question_result(id, "A pergunta ficou sem resposta."),
+    }
+  }
+
+  /// Grava a resposta dada na conversa, a não ser que a decisão já tenha sido respondida em outro lugar.
+  fn record_answer(&self, id: i64, answer: &Value) -> Result<CallToolResponse, String> {
+    let outcome = self.with_db(|db| {
+      let decision = Self::visible_decision(db, id)?;
+      let Some(resolution) = ask::resolution(&decision, answer) else {
+        return Ok(Err("O usuário não respondeu na conversa.".to_string()));
+      };
+      Ok(db.resolve_pending_decision(id, &resolution).map(|recorded| (recorded, decision)).map_err(|e| format!("{e:#}")))
+    })?;
+    match outcome {
+      Ok((recorded, decision)) => {
+        if recorded {
+          let _ = self.with_db(|db| {
+            db.log_agent_action(&self.author, "request_decision", decision.task_id, &format!("decisão #{id} respondida na conversa"), true)
+          });
+        }
+        self.question_result(id, "")
+      }
+      Err(reason) => self.question_result(id, &reason),
+    }
+  }
+
+  /// A decisão como está agora. Se continua pendente, diz por que e que ela está na fila.
+  fn question_result(&self, id: i64, reason: &str) -> Result<CallToolResponse, String> {
+    let value = self.with_db(|db| {
+      let decision = Self::visible_decision(db, id)?;
+      let mut value = decision_mcp_json(&decision, Some(&db.get_decision_attachments(id)?));
+      if decision.state == DecisionState::Pending {
+        let note = format!("{reason} A decisão #{id} está na fila do usuário; consulte com get_decision e não repita o pedido.");
+        value["message"] = json!(note.trim());
+      }
+      Ok(value)
+    })?;
+    to_text(value).map(to_response)
+  }
+
+  /// Termina quando a decisão deixa de estar pendente (respondida ou cancelada por um app).
+  async fn answered_elsewhere(&self, id: i64) {
+    loop {
+      tokio::time::sleep(ASK_POLL).await;
+      if self.with_db(|db| Ok(db.get_decision(id)?.state != DecisionState::Pending)).unwrap_or(true) {
+        return;
+      }
+    }
+  }
+
+  fn register_decision(&self, Parameters(p): Parameters<RequestDecisionParams>) -> ToolResult {
     let value = self.audited("request_decision", p.task_id, |db| {
       let task = p.task_id.map(|tid| Self::visible_task(db, tid)).transpose()?;
       let project_id = match p.project.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -1178,6 +1319,9 @@ impl ArcaServer {
     }
   }
 }
+
+#[cfg(test)]
+mod ask_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1518,9 +1662,9 @@ mod tests {
     });
 
     // NONE blocks request_decision
-    let err = server.request_decision(Parameters(RequestDecisionParams {
+    let err = server.register_decision(Parameters(RequestDecisionParams {
       title: "Bloqueada".into(), context: None, kind: Some(DecisionKindParam::Approval),
-      allow_multiple: None, options: None, project: Some("leitura".into()), task_id: None, attachments: None,
+      allow_multiple: None, options: None, project: Some("leitura".into()), task_id: None, attachments: None, wait: None,
     })).unwrap_err();
     assert!(err.contains("NONE"), "{err}");
 
@@ -1534,7 +1678,7 @@ mod tests {
     let img_path = std::env::temp_dir().join(format!("arca-mcp-dec-{}.png", crate::persistence::new_uuid()));
     std::fs::write(&img_path, png).unwrap();
 
-    let created: Value = serde_json::from_str(&server.request_decision(Parameters(RequestDecisionParams {
+    let created: Value = serde_json::from_str(&server.register_decision(Parameters(RequestDecisionParams {
       title: "Escolha layout".into(),
       context: Some("Duas opções".into()),
       kind: Some(DecisionKindParam::Alternatives),
@@ -1549,6 +1693,7 @@ mod tests {
         DecisionAttachmentParam { kind: AttachmentKindParam::Mermaid, label: Some("Fluxo".into()), mermaid: Some("graph TD; A-->B".into()), image_path: None },
         DecisionAttachmentParam { kind: AttachmentKindParam::Image, label: Some("Mock".into()), mermaid: None, image_path: Some(img_path.to_string_lossy().into()) },
       ]),
+      wait: None,
     })).unwrap()).unwrap();
     let _ = std::fs::remove_file(&img_path);
 
@@ -1582,9 +1727,9 @@ mod tests {
     assert!(server.cancel_decision(Parameters(DecisionIdParams { id })).is_err());
 
     // Create another and cancel it
-    let pending: Value = serde_json::from_str(&server.request_decision(Parameters(RequestDecisionParams {
+    let pending: Value = serde_json::from_str(&server.register_decision(Parameters(RequestDecisionParams {
       title: "Cancelar depois".into(), context: None, kind: Some(DecisionKindParam::Approval),
-      allow_multiple: None, options: None, project: Some("arca".into()), task_id: None, attachments: None,
+      allow_multiple: None, options: None, project: Some("arca".into()), task_id: None, attachments: None, wait: None,
     })).unwrap()).unwrap();
     let pid2 = pending["id"].as_i64().unwrap();
     let cancelled: Value = serde_json::from_str(&server.cancel_decision(Parameters(DecisionIdParams { id: pid2 })).unwrap()).unwrap();
@@ -1726,15 +1871,15 @@ mod tests {
     // request_decision com projeto privado falha como inexistente; com cwd privado sem projeto explícito
     // não anexa ao projeto privado (cria sem projeto quando private_default = false).
     assert_eq!(
-      server.request_decision(Parameters(RequestDecisionParams {
+      server.register_decision(Parameters(RequestDecisionParams {
         title: "x".into(), context: None, kind: Some(DecisionKindParam::Approval), allow_multiple: None,
-        options: None, project: Some("sigilo".into()), task_id: None, attachments: None,
+        options: None, project: Some("sigilo".into()), task_id: None, attachments: None, wait: None,
       })).unwrap_err().replace("sigilo", "X"),
       missing_proj_err.replace("naoexiste", "X"),
     );
-    let inferred: Value = serde_json::from_str(&server.request_decision(Parameters(RequestDecisionParams {
+    let inferred: Value = serde_json::from_str(&server.register_decision(Parameters(RequestDecisionParams {
       title: "Sem vazar sigilo".into(), context: None, kind: Some(DecisionKindParam::Approval), allow_multiple: None,
-      options: None, project: None, task_id: None, attachments: None,
+      options: None, project: None, task_id: None, attachments: None, wait: None,
     })).unwrap()).unwrap();
     assert!(inferred["project"].is_null());
 
@@ -1743,9 +1888,9 @@ mod tests {
       id: pub_task_id, action: SuggestActionParam::Done, to: None, title: None, due: None, daily: None,
       project: None, repeat_every_days: None, repeat_anchor: None, notes: None, reason: None,
     })).unwrap();
-    let pub_dec: Value = serde_json::from_str(&server.request_decision(Parameters(RequestDecisionParams {
+    let pub_dec: Value = serde_json::from_str(&server.register_decision(Parameters(RequestDecisionParams {
       title: "Vai virar privada".into(), context: None, kind: Some(DecisionKindParam::Approval), allow_multiple: None,
-      options: None, project: Some("publico".into()), task_id: None, attachments: None,
+      options: None, project: Some("publico".into()), task_id: None, attachments: None, wait: None,
     })).unwrap()).unwrap();
     let pub_dec_id = pub_dec["id"].as_i64().unwrap();
     {
@@ -1836,15 +1981,15 @@ mod tests {
       project: None, only_pending: None, include_all_agents: Some(true),
     })).unwrap()).unwrap();
     assert!(decs.as_array().unwrap().is_empty());
-    assert!(server.request_decision(Parameters(RequestDecisionParams {
+    assert!(server.register_decision(Parameters(RequestDecisionParams {
       title: "Sem proj".into(), context: None, kind: Some(DecisionKindParam::Approval), allow_multiple: None,
-      options: None, project: None, task_id: None, attachments: None,
+      options: None, project: None, task_id: None, attachments: None, wait: None,
     })).unwrap_err().contains("privadas"));
 
     // Em projeto público, request_decision funciona.
-    assert!(server.request_decision(Parameters(RequestDecisionParams {
+    assert!(server.register_decision(Parameters(RequestDecisionParams {
       title: "No aberto".into(), context: None, kind: Some(DecisionKindParam::Approval), allow_multiple: None,
-      options: None, project: Some("aberto".into()), task_id: None, attachments: None,
+      options: None, project: Some("aberto".into()), task_id: None, attachments: None, wait: None,
     })).is_ok());
   }
 
