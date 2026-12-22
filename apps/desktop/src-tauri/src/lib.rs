@@ -310,6 +310,12 @@ fn status_snapshots(state: State<AppState>) -> CmdResult<Vec<StatusSnapshotView>
   state.with_db(api::status_snapshots)
 }
 
+/// Horas de trabalho e de espera dos agentes, por projeto e semana.
+#[tauri::command]
+fn agent_time(state: State<AppState>) -> CmdResult<arca_core::periods::AgentTime> {
+  state.with_db(|db| arca_core::periods::agent_time(db, arca_core::dates::now()))
+}
+
 /// Leituras de cota dos últimos `days` dias.
 #[tauri::command]
 fn usage_samples(state: State<AppState>, days: i64) -> CmdResult<Vec<UsageSample>> {
@@ -519,7 +525,7 @@ pub fn run() {
       decisions, decision, resolve_decision, reopen_decision, delete_decision,
       changelog, mark_changelog_seen, theme_mode, set_theme_mode, set_task_sort, set_cart_limit, cart_overflow,
       set_cart_lifetime, set_cart_auto_return, keep_task, set_review_weeks, start_review, keep_on_shelf,
-      status_snapshots, usage_samples, refresh_codex_usage, refresh_antigravity_usage, usage_hidden, set_usage_hidden,
+      status_snapshots, agent_time, usage_samples, refresh_codex_usage, refresh_antigravity_usage, usage_hidden, set_usage_hidden,
       add_project, edit_project, delete_project, link_folder, unlink_folder, private_default, set_private_default,
       sync_status, set_sync_enabled, pairing, rotate_token,
       dates_overview, add_birthday, edit_birthday, delete_birthday,

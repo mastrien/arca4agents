@@ -241,7 +241,7 @@ List<_Ranked> _groupCount(Iterable<String?> keys, {String none = 'sem projeto'})
 }
 
 // Escala do eixo: passos de 1, 2 ou 5 × 10^k, uns 4 intervalos.
-({int top, List<int> ticks}) _niceScale(int max) {
+({int top, List<int> ticks}) _niceScale(num max) {
   if (max <= 0) return (top: 4, ticks: [0, 2, 4]);
   final raw = max / 4;
   var pow = 1;
@@ -389,6 +389,8 @@ class _StatsScreenState extends State<StatsScreen> {
                   _tiles(data),
                   const SizedBox(height: 14),
                   UsagePanel(store: widget.store),
+                  const SizedBox(height: 14),
+                  AgentTimePanel(store: widget.store),
                   const SizedBox(height: 14),
                   _timelinePanel(context, data),
                   const SizedBox(height: 12),
@@ -708,9 +710,98 @@ class _SeriesToggle extends StatelessWidget {
   }
 }
 
+/// Horas de trabalho e de espera dos agentes por semana, vindas do PC pela sincronização.
+class AgentTimePanel extends StatefulWidget {
+  final ArcaStore store;
+  const AgentTimePanel({super.key, required this.store});
+
+  @override
+  State<AgentTimePanel> createState() => _AgentTimePanelState();
+}
+
+class _AgentTimePanelState extends State<AgentTimePanel> {
+  late final Future<AgentTime> _load = widget.store.agentTime();
+  String? _project; // null: todos
+  int? _week;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.arca;
+    return Panel(
+      child: FutureBuilder(
+        future: _load,
+        builder: (context, snap) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('Tempo dos agentes', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 10),
+          if (snap.hasError)
+            Text('${snap.error}', style: TextStyle(fontSize: 13, color: c.attention))
+          else if (!snap.hasData)
+            Text('Carregando…', style: TextStyle(fontSize: 13, color: c.muted))
+          else if (snap.data!.since == null)
+            Text('Nenhum período recebido ainda. O PC registra quando os agentes trabalham e manda na sincronização.',
+                style: TextStyle(fontSize: 13, color: c.muted, height: 1.35))
+          else
+            ..._content(context, snap.data!),
+        ]),
+      ),
+    );
+  }
+
+  List<Widget> _content(BuildContext context, AgentTime time) {
+    final c = context.arca;
+    final worked = _seriesColor(context, _Series.done), waited = _seriesColor(context, _Series.cart);
+    final series = time.projects.where((p) => p.label == _project).firstOrNull ?? time.all;
+    final cell = _week == null ? series.total : series.weeks[_week!];
+    final monday = _week == null ? null : _parseDay(time.weeks[_week!]);
+    Widget fact(String label, String value, [Color? color]) => Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Row(children: [
+            if (color != null) ...[_Swatch(color), const SizedBox(width: 6)],
+            Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
+            Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
+          ]),
+        );
+    return [
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final p in [time.all, ...time.projects])
+          ChoiceChip(
+            label: Text(p.label, overflow: TextOverflow.ellipsis),
+            selected: p == series,
+            showCheckmark: false,
+            visualDensity: VisualDensity.compact,
+            onSelected: (_) => setState(() => _project = p == time.all ? null : p.label),
+          ),
+      ]),
+      const SizedBox(height: 10),
+      Text(
+        monday == null ? 'Últimas ${time.weeks.length} semanas. Toque numa coluna para ver só ela.' : 'Semana de ${_ddmm(monday)} a ${_ddmm(_addDays(monday, 6))}',
+        style: TextStyle(fontSize: 12, color: c.muted),
+      ),
+      fact('Trabalhando', cell.workedLabel, worked),
+      fact('Esperando você', cell.waitedLabel, waited),
+      fact('Resposta (mediana)', cell.medianWaitLabel ?? '—'),
+      fact('Decisões respondidas', '${cell.decisions}'),
+      const SizedBox(height: 12),
+      _BarChart(
+        stacks: [for (final w in series.weeks) [(worked, w.workedHours), (waited, w.waitedHours)]],
+        labels: [for (final w in time.weeks) _ddmm(_parseDay(w))],
+        labelEvery: _labelEvery(_Granularity.week),
+        selected: _week,
+        onTap: (i) => setState(() => _week = _week == i ? null : i),
+      ),
+      const SizedBox(height: 10),
+      Text(
+        'Em horas, registrado no PC desde ${time.since!.split('-').reversed.join('/')}. São horas de agente: dois agentes ao mesmo tempo '
+        'somam. Cada espera conta no máximo 2 horas no total; a mediana usa o tempo inteiro.',
+        style: TextStyle(fontSize: 12, color: c.muted, height: 1.35),
+      ),
+    ];
+  }
+}
+
 /// Barras verticais; cada coluna é uma pilha de (cor, valor), de baixo para cima.
 class _BarChart extends StatelessWidget {
-  final List<List<(Color, int)>> stacks;
+  final List<List<(Color, num)>> stacks;
   final List<String> labels;
   final int labelEvery;
   final double height;
@@ -722,11 +813,11 @@ class _BarChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.arca;
-    final totals = [for (final s in stacks) s.fold<int>(0, (sum, p) => sum + p.$2)];
+    final totals = [for (final s in stacks) s.fold<num>(0, (sum, p) => sum + p.$2)];
     // Respiro entre as fatias. Ele sai da altura disponível da coluna: sem isso, uma coluna no
     // topo da escala com k fatias passaria da altura do gráfico em 1,5 px × (k − 1).
     const gap = 1.5;
-    final scale = _niceScale(totals.fold(0, (a, b) => a > b ? a : b));
+    final scale = _niceScale(totals.fold<num>(0, (a, b) => a > b ? a : b));
     final n = stacks.length;
     // Rótulos contados a partir do fim: a coluna mais recente sempre tem o seu.
     bool showLabel(int i) => (n - 1 - i) % labelEvery == 0;

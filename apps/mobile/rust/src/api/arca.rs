@@ -204,6 +204,11 @@ pub fn status_snapshots() -> Result<String> {
   with_db(|db| json(&api::status_snapshots(db)?))
 }
 
+/// Horas de trabalho e de espera dos agentes por projeto e semana (`AgentTime`), recebidas do PC.
+pub fn agent_time() -> Result<String> {
+  with_db(|db| json(&arca_core::periods::agent_time(db, arca_core::dates::now())?))
+}
+
 /// Leituras de cota dos agentes dos últimos `days` dias (`[UsageSample]`), recebidas do PC.
 pub fn usage_samples(days: i64) -> Result<String> {
   let since = arca_core::dates::now() - chrono::Duration::days(days.max(1));

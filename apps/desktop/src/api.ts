@@ -303,6 +303,29 @@ export interface StatusSnapshot {
   cart: number;
 }
 
+// Tempo dos agentes num projeto, por semana ou no total. Os rótulos já vêm prontos do núcleo.
+export interface AgentTimeCell {
+  worked_hours: number;
+  waited_hours: number;
+  worked_label: string;
+  waited_label: string;
+  median_wait_label: string | null;
+  decisions: number;
+}
+
+export interface AgentTimeSeries {
+  label: string;
+  weeks: AgentTimeCell[];
+  total: AgentTimeCell;
+}
+
+export interface AgentTime {
+  since: string | null; // primeiro dia com registro
+  weeks: string[]; // segundas-feiras, da mais antiga para a atual
+  all: AgentTimeSeries;
+  projects: AgentTimeSeries[];
+}
+
 // Uma leitura de cota de um agente (Claude Code pela statusline, Codex pelo app-server).
 // Horários locais no formato AAAA-MM-DD HH:MM:SS.
 export interface UsageSample {
@@ -386,6 +409,7 @@ export const api = {
   cartOverflow: (id: number) => invoke<CartOverflow | null>("cart_overflow", { id }),
   setTaskSort: (sort: TaskSort) => invoke<TaskSort>("set_task_sort", { sort }),
   statusSnapshots: () => invoke<StatusSnapshot[]>("status_snapshots"),
+  agentTime: () => invoke<AgentTime>("agent_time"),
   usageSamples: (days: number) => invoke<UsageSample[]>("usage_samples", { days }),
   refreshCodexUsage: () => invoke<void>("refresh_codex_usage"),
   refreshAntigravityUsage: () => invoke<void>("refresh_antigravity_usage"),
