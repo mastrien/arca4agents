@@ -23,6 +23,7 @@ class TaskView {
   /// Entrada no carrinho, para o "Desfazer" devolver a tarefa como estava.
   final String? cartedAt;
   final String? nextRepeatDate;
+  final String? notes;
 
   TaskView.fromJson(Map<String, dynamic> j)
       : id = j['id'],
@@ -43,7 +44,8 @@ class TaskView {
         ageLabel = j['age_label'],
         expiredLabel = j['expired_label'],
         cartedAt = j['carted_at'],
-        nextRepeatDate = j['next_repeat_date'];
+        nextRepeatDate = j['next_repeat_date'],
+        notes = j['notes'];
 }
 
 /// Mensagem para colar num agente com as tarefas escolhidas: uma linha por tarefa, com o id do
@@ -111,6 +113,8 @@ class SuggestionView {
   final String agent;
   final String summary;
   final String? reason;
+  /// Notas propostas, inteiras: precisam aparecer antes de aprovar.
+  final String? notes;
   final String createdLabel;
 
   SuggestionView.fromJson(Map<String, dynamic> j)
@@ -120,6 +124,7 @@ class SuggestionView {
         agent = j['agent'],
         summary = j['summary'],
         reason = j['reason'],
+        notes = j['notes'],
         createdLabel = j['created_label'];
 }
 
@@ -395,6 +400,7 @@ class HistoryView {
   final String? project;
   final String? agent;
   final int? repeatEveryDays;
+  final String? notes;
 
   HistoryView.fromJson(Map<String, dynamic> j)
       : title = j['title'],
@@ -402,7 +408,8 @@ class HistoryView {
         date = j['date'],
         project = j['project'],
         agent = j['agent'],
-        repeatEveryDays = (j['repeat_every_days'] as num?)?.toInt();
+        repeatEveryDays = (j['repeat_every_days'] as num?)?.toInt(),
+        notes = j['notes'];
 }
 
 class ChangelogItem {

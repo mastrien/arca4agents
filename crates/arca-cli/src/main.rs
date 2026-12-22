@@ -45,6 +45,10 @@ struct EditArgs {
     /// Start date for periodic tasks (AAAA-MM-DD, hoje, amanhã, +Nd)
     #[arg(long)]
     start: Option<String>,
+
+    /// Notes (up to 4000 characters) or "none" to clear
+    #[arg(long)]
+    notes: Option<String>,
 }
 
 /// Which task: by position (as shown by `list`) or by --id
@@ -167,6 +171,16 @@ enum Commands {
         /// Start date for periodic tasks (requires --every; AAAA-MM-DD, hoje, amanhã, +Nd)
         #[arg(long, requires = "every")]
         start: Option<String>,
+
+        /// Notes: free text, line breaks allowed (up to 4000 characters)
+        #[arg(long)]
+        notes: Option<String>,
+    },
+    /// Show one task with its notes
+    Show {
+        /// Task id
+        #[arg(required=true)]
+        id: i64,
     },
     /// Mark task as done
     Done {
@@ -722,10 +736,11 @@ fn run(action: Commands) -> anyhow::Result<()> {
         Commands::List {shelf, cart, id, project, agents, only_agents} => {
             arca::list(&db, ListOptions { shelf, cart, id, project: project.as_deref(), authors: authors(agents, only_agents) })
         }
-        Commands::Add {title, daily, shelf, due, project, every, start} => arca::add(&db, AddOptions {
+        Commands::Add {title, daily, shelf, due, project, every, start, notes} => arca::add(&db, AddOptions {
             title: &title, daily, shelf, due: due.as_deref(), project: project.as_deref(),
-            every, start: start.as_deref(),
+            every, start: start.as_deref(), notes: notes.as_deref(),
         }),
+        Commands::Show {id} => arca::show(&db, id),
         Commands::Done {target} => arca::done(&db, target.target(), target.project.as_deref()),
         Commands::Edit {id, fields} => arca::edit(&db, id, EditOptions {
             title: fields.title.as_deref(),
@@ -734,6 +749,7 @@ fn run(action: Commands) -> anyhow::Result<()> {
             project: fields.project.as_deref(),
             every: fields.every.as_deref(),
             start: fields.start.as_deref(),
+            notes: fields.notes.as_deref(),
         }),
         Commands::Delete {id} => arca::delete(&db, id),
         Commands::Take {target} => arca::take(&db, target.target(), target.project.as_deref()),

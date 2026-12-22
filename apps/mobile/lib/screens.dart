@@ -513,6 +513,7 @@ class _TaskMeta extends StatelessWidget {
           excludeSemantics: true,
           child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.schedule, size: 13, color: c.muted), const SizedBox(width: 4), Text(task.ageLabel!, style: style)]),
         ),
+      if (task.notes != null) Icon(Icons.notes, size: 14, color: c.muted, semanticLabel: 'Tem notas'),
       if (task.agent != null) AgentChip(task.agent!),
     ];
     if (items.isEmpty) return const SizedBox.shrink();
@@ -860,6 +861,7 @@ int _clampRepeatDays(int raw) => raw.clamp(2, 3650);
 Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? task}) {
   final today = DateUtils.dateOnly(DateTime.now());
   final title = TextEditingController(text: task?.title ?? '');
+  final notes = TextEditingController(text: task?.notes ?? '');
   String due = task?.dueDate ?? '';
   String? project = task?.project ?? store.project;
   String recurrence = (task?.daily ?? false)
@@ -904,6 +906,7 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
             status: status ?? 'CART',
             repeatEveryDays: isPeriodic ? parsedInterval : null,
             repeatAnchor: isPeriodic ? _iso(repeatStart) : null,
+            notes: notes.text.isEmpty ? null : notes.text,
           );
     final ok = task == null
         ? added != null
@@ -915,6 +918,8 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
             daily: isDaily,
             repeatEveryDays: isPeriodic ? parsedInterval : 0,
             repeatAnchor: isPeriodic ? _iso(repeatStart) : null,
+            // Só vão se mudaram, para não desfazer uma edição feita em outro aparelho.
+            notes: notes.text == (task.notes ?? '') ? null : notes.text,
           );
     if (ok && context.mounted) Navigator.pop(context);
     final overflow = added != null && entersCart ? await store.cartOverflow(added) : null;
@@ -969,6 +974,21 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
             Text('Título', style: label),
             const SizedBox(height: 6),
             TextField(controller: title, autofocus: task == null, textCapitalization: TextCapitalization.sentences, style: const TextStyle(fontSize: 16)),
+            const SizedBox(height: 18),
+            Text('Notas', style: label),
+            const SizedBox(height: 6),
+            TextField(
+              key: const Key('task-notes'),
+              controller: notes,
+              minLines: 2,
+              maxLines: 8,
+              maxLength: 4000,
+              // O contador só aparece perto do limite.
+              buildCounter: (_, {required currentLength, required isFocused, maxLength}) =>
+                  currentLength < 3500 ? null : Text('$currentLength/$maxLength', style: TextStyle(fontSize: 12, color: c.muted)),
+              textCapitalization: TextCapitalization.sentences,
+              style: const TextStyle(fontSize: 15),
+            ),
             if (recurrence != 'periodic') ...[
               const SizedBox(height: 18),
               Text.rich(TextSpan(children: [
@@ -1343,6 +1363,11 @@ class _AgentsScreenState extends State<AgentsScreen> {
                           padding: const EdgeInsets.only(top: 6),
                           child: Text('“${s.reason}”', style: TextStyle(fontSize: 14, fontStyle: FontStyle.italic, color: c.text2, height: 1.4)),
                         ),
+                      if (s.notes != null) ...[
+                        const SizedBox(height: 8),
+                        Text('Notas propostas', style: TextStyle(fontSize: 12, color: c.muted)),
+                        Text(s.notes!, style: const TextStyle(fontSize: 14, height: 1.4)),
+                      ],
                       Padding(padding: const EdgeInsets.only(top: 4), child: Text(s.createdLabel, style: TextStyle(fontSize: 12, color: c.muted))),
                       const SizedBox(height: 10),
                       Row(children: [
@@ -1961,6 +1986,25 @@ class ProjectPill extends StatelessWidget {
   }
 }
 
+/// Notas de uma tarefa arquivada, recolhidas até o toque.
+class _HistoryNotes extends StatefulWidget {
+  final String text;
+  const _HistoryNotes(this.text, {super.key});
+
+  @override
+  State<_HistoryNotes> createState() => _HistoryNotesState();
+}
+
+class _HistoryNotesState extends State<_HistoryNotes> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        TextButton(onPressed: () => setState(() => _open = !_open), child: Text(_open ? 'Esconder notas' : 'Ver notas')),
+        if (_open) Text(widget.text, style: const TextStyle(fontSize: 14, height: 1.4)),
+      ]);
+}
+
 class HistoryScreen extends StatefulWidget {
   final ArcaStore store;
   const HistoryScreen({super.key, required this.store});
@@ -2013,6 +2057,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                               if (h.daily) Text('diária', style: TextStyle(fontSize: 12, color: c.muted)),
                               if (h.agent != null) AgentChip(h.agent!),
                             ]),
+                            if (h.notes != null) _HistoryNotes(h.notes!, key: ValueKey(h.date + h.title)),
                           ]),
                         );
                       },

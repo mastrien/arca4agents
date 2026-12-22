@@ -147,6 +147,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     String status = 'CART',
     int? repeatEveryDays,
     String? repeatAnchor,
+    String? notes,
   }) async {
     int? id;
     await run(() async {
@@ -159,6 +160,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
           'status': status,
           'repeat_every_days': ?repeatEveryDays,
           if (repeatAnchor != null && repeatAnchor.isNotEmpty) 'repeat_anchor': repeatAnchor,
+          'notes': ?notes,
         }),
       ))
           .toInt();
@@ -184,6 +186,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     bool? daily,
     int? repeatEveryDays,
     String? repeatAnchor,
+    String? notes,
   }) =>
       run(() => arca.editTask(
             id: id,
@@ -194,6 +197,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
               'daily': daily,
               'repeat_every_days': ?repeatEveryDays,
               if (repeatAnchor != null && repeatAnchor.isNotEmpty) 'repeat_anchor': repeatAnchor,
+              'notes': ?notes,
             }),
           ));
 

@@ -85,6 +85,10 @@ pub struct TaskRow {
   pub repeat_anchor: Option<Option<String>>,
   #[serde(default, deserialize_with = "deserialize_double_option")]
   pub carted_at: Option<Option<String>>,
+  /// Ausente: versão anterior, ou aparelho que nunca viu notas nesta tarefa; as locais ficam.
+  /// `null`: o usuário apagou as notas.
+  #[serde(default, deserialize_with = "deserialize_double_option", skip_serializing_if = "Option::is_none")]
+  pub notes: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -99,6 +103,8 @@ pub struct HistoryRow {
   pub sync_clock: String,
   #[serde(default)]
   pub repeat_every_days: Option<i64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -278,7 +284,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
 
   let mut stmt = conn.prepare(
     "SELECT t.uuid, t.task_title, t.task_status, t.task_is_daily, t.created_at, t.updated_at, t.due_date,
-        t.done_at, p.uuid, t.created_by, t.sync_clock, t.repeat_every_days, t.repeat_anchor, t.carted_at
+        t.done_at, p.uuid, t.created_by, t.sync_clock, t.repeat_every_days, t.repeat_anchor, t.carted_at, t.notes
       FROM tasks t LEFT JOIN projects p ON p.project_id = t.project_id
       WHERE t.sync_clock > ?1 ORDER BY t.sync_clock",
   )?;
@@ -289,6 +295,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
     repeat_every_days: Some(r.get(11)?),
     repeat_anchor: Some(r.get(12)?),
     carted_at: Some(r.get(13)?),
+    notes: r.get::<_, Option<String>>(14)?.map(|n| Some(n).filter(|n| !n.is_empty())),
   }))? {
     let row = row?;
     if keep(&row.sync_clock) { set.tasks.push(row); }
@@ -296,14 +303,14 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
 
   let mut stmt = conn.prepare(
     "SELECT h.uuid, h.task_history_title, h.task_history_is_daily, h.task_history_date, h.task_history_due_date,
-        p.uuid, h.task_history_created_by, h.sync_clock, h.task_history_repeat_every_days
+        p.uuid, h.task_history_created_by, h.sync_clock, h.task_history_repeat_every_days, h.task_history_notes
       FROM task_history h LEFT JOIN projects p ON p.project_id = h.task_history_project_id
       WHERE h.sync_clock > ?1 ORDER BY h.sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(HistoryRow {
     uuid: r.get(0)?, title: r.get(1)?, daily: r.get(2)?, date: r.get(3)?, due_date: r.get(4)?,
     project_uuid: r.get(5)?, created_by: r.get(6)?, sync_clock: r.get(7)?,
-    repeat_every_days: r.get(8)?,
+    repeat_every_days: r.get(8)?, notes: r.get(9)?,
   }))? {
     let row = row?;
     if keep(&row.sync_clock) { set.history.push(row); }
@@ -579,26 +586,32 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
     let shelved = row.status == "SHELF";
     let sent_carted_at = row.carted_at.as_ref().and_then(|v| v.as_deref())
       .filter(|s| !shelved && dates::parse_datetime(s).is_some());
+    // Apagadas viram texto vazio; notas inválidas contam como ausentes.
+    let sent_notes = match &row.notes {
+      None => None,
+      Some(None) => Some(String::new()),
+      Some(Some(text)) => persistence::clean_notes(text).ok().flatten(),
+    };
     let applied = match local_clock(&tx, "tasks", &row.uuid)? {
       Some((_, clock)) if clock > row.sync_clock => false,
       Some((id, clock)) if clock == row.sync_clock => {
-        // Este aparelho recebeu a mesma versão antes de atualizar, sem a data: completa agora. O relógio
-        // passa por NULL para não disparar os triggers (ver `projects.private`, acima).
-        let rows = match sent_carted_at {
-          Some(carted_at) => tx.execute(
-            "UPDATE tasks SET carted_at = ?1, sync_clock = NULL WHERE task_id = ?2 AND carted_at IS NULL",
-            params![carted_at, id],
-          )?,
-          None => 0,
-        };
+        // Este aparelho recebeu a mesma versão antes de atualizar, sem a data nem as notas: completa
+        // agora. O relógio passa por NULL para não disparar os triggers (ver `projects.private`, acima).
+        let rows = tx.execute(
+          "UPDATE tasks SET carted_at = COALESCE(carted_at, ?1), notes = COALESCE(notes, ?3), sync_clock = NULL
+            WHERE task_id = ?2
+              AND ((carted_at IS NULL AND ?1 IS NOT NULL) OR (notes IS NULL AND ?3 IS NOT NULL))",
+          params![sent_carted_at, id, sent_notes],
+        )?;
         if rows > 0 {
           tx.execute("UPDATE tasks SET sync_clock = ?1 WHERE task_id = ?2", params![row.sync_clock, id])?;
         }
         rows > 0
       }
       Some((id, _)) => {
-        let (local_status, local_carted_at): (String, Option<String>) = tx.query_row(
-          "SELECT task_status, carted_at FROM tasks WHERE task_id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)),
+        let (local_status, local_carted_at, has_notes): (String, Option<String>, bool) = tx.query_row(
+          "SELECT task_status, carted_at, COALESCE(notes, '') <> '' FROM tasks WHERE task_id = ?1", params![id],
+          |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
         // Sem data (versão antiga, ou tarefa anterior à migration 19), vale a que já temos. Se aqui ela
         // estava na estante, a entrada foi essa mudança.
@@ -612,13 +625,17 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
           "UPDATE tasks SET task_title = ?1, task_status = ?2, task_is_daily = ?3, updated_at = ?4, due_date = ?5,
               done_at = ?6, project_id = ?7, created_by = ?8, sync_clock = ?9,
               repeat_every_days = CASE WHEN ?10 THEN ?11 ELSE repeat_every_days END,
-              repeat_anchor = CASE WHEN ?12 THEN ?13 ELSE repeat_anchor END, carted_at = ?15
+              repeat_anchor = CASE WHEN ?12 THEN ?13 ELSE repeat_anchor END, carted_at = ?15,
+              notes = COALESCE(?16, notes)
             WHERE task_id = ?14",
           params![row.title, row.status, row.daily, row.updated_at, row.due_date, row.done_at, project_id,
-            row.created_by, row.sync_clock, set_repeat_days, repeat_days, set_repeat_anchor, repeat_anchor, id, carted_at],
+            row.created_by, row.sync_clock, set_repeat_days, repeat_days, set_repeat_anchor, repeat_anchor, id, carted_at, sent_notes],
         )?;
-        // O outro aparelho já entende o campo e está sem a data que temos: um relógio novo a manda de volta.
-        if row.carted_at == Some(None) && carted_at.is_some() {
+        // O outro aparelho já entende os campos (manda `carted_at`) e está sem a data ou sem as notas que
+        // temos: um relógio novo as manda de volta.
+        let lacks_date = row.carted_at == Some(None) && carted_at.is_some();
+        let lacks_notes = row.carted_at.is_some() && row.notes.is_none() && has_notes;
+        if lacks_date || lacks_notes {
           db.observe_clock(&row.sync_clock);
           tx.execute("UPDATE tasks SET sync_clock = arca_clock() WHERE task_id = ?1", params![id])?;
         }
@@ -633,11 +650,11 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
         };
         tx.execute(
           "INSERT INTO tasks (task_title, task_status, task_is_daily, created_at, updated_at, due_date, done_at,
-              project_id, created_by, uuid, sync_clock, repeat_every_days, repeat_anchor, carted_at)
+              project_id, created_by, uuid, sync_clock, repeat_every_days, repeat_anchor, carted_at, notes)
             VALUES (?1, ?2, ?3, COALESCE(?4, DATETIME('now', 'localtime')), COALESCE(?5, DATETIME('now', 'localtime')),
-              ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+              ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
           params![row.title, row.status, row.daily, row.created_at, row.updated_at, row.due_date, row.done_at,
-            project_id, row.created_by, row.uuid, row.sync_clock, repeat_days, repeat_anchor, carted_at],
+            project_id, row.created_by, row.uuid, row.sync_clock, repeat_days, repeat_anchor, carted_at, sent_notes],
         )?;
         true
       }
@@ -645,18 +662,33 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
     count(applied);
   }
 
-  // O histórico só cresce: uma linha que já existe não muda.
+  // O histórico só cresce: uma linha que já existe não muda, a não ser para completar as notas que uma
+  // versão anterior ignorou.
   for row in &set.history {
-    let applied = if local_clock(&tx, "task_history", &row.uuid)?.is_some()
-      || deleted_after(&tx, "history", &row.uuid, &row.sync_clock)? {
+    let notes = row.notes.as_deref().and_then(|n| persistence::clean_notes(n).ok().flatten());
+    let applied = if let Some((id, clock)) = local_clock(&tx, "task_history", &row.uuid)? {
+      let rows = tx.execute(
+        "UPDATE task_history SET task_history_notes = ?1, sync_clock = NULL
+          WHERE task_history_id = ?2 AND task_history_notes IS NULL AND ?1 IS NOT NULL",
+        params![notes, id],
+      )?;
+      if rows > 0 {
+        tx.execute("UPDATE task_history SET sync_clock = ?1 WHERE task_history_id = ?2", params![clock, id])?;
+      }
+      rows > 0
+    } else if deleted_after(&tx, "history", &row.uuid, &row.sync_clock)? {
       false
     } else {
       let project_id = local_id(&tx, "projects", "project_id", row.project_uuid.as_deref())?;
       tx.execute(
         "INSERT INTO task_history (task_history_title, task_history_is_daily, task_history_date, task_history_due_date,
-            task_history_project_id, task_history_created_by, task_history_repeat_every_days, uuid, sync_clock)
-          VALUES (?1, ?2, COALESCE(?3, DATETIME('now', 'localtime')), ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![row.title, row.daily, row.date, row.due_date, project_id, row.created_by, row.repeat_every_days, row.uuid, row.sync_clock],
+            task_history_project_id, task_history_created_by, task_history_repeat_every_days, uuid, sync_clock,
+            task_history_notes)
+          -- Uma versão anterior arquiva sem as notas; a tarefa daqui, que sai logo depois, ainda as tem.
+          VALUES (?1, ?2, COALESCE(?3, DATETIME('now', 'localtime')), ?4, ?5, ?6, ?7, ?8, ?9,
+            COALESCE(?10, (SELECT NULLIF(notes, '') FROM tasks
+              WHERE task_is_daily = 0 AND repeat_every_days IS NULL AND substr(?8, 1, length(uuid) + 3) = 'h:' || uuid || ':')))",
+        params![row.title, row.daily, row.date, row.due_date, project_id, row.created_by, row.repeat_every_days, row.uuid, row.sync_clock, notes],
       )?;
       true
     };
@@ -1964,6 +1996,120 @@ mod tests {
     }
     let (a, b) = sync(&phone, &pc, &mut cursors);
     assert_eq!((a.applied, b.applied), (0, 0));
+  }
+
+  fn notes_of(db: &Database) -> Option<String> {
+    db.get_tasks(Default::default()).unwrap()[0].notes.clone()
+  }
+
+  fn set_notes(db: &Database, notes: Option<&str>) {
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let id = db.get_tasks(Default::default()).unwrap()[0].id;
+    db.edit_task(id, TaskEdit { notes: Some(notes), ..Default::default() }).unwrap();
+  }
+
+  #[test]
+  fn notes_sync_edit_and_clear() {
+    let (pc, phone) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
+    let mut cursors = Cursors::default();
+    add(&pc, "t", None);
+    set_notes(&pc, Some("linha 1\nlinha 2"));
+    sync(&phone, &pc, &mut cursors);
+    assert_eq!(notes_of(&phone).as_deref(), Some("linha 1\nlinha 2"));
+    set_notes(&phone, None);
+    sync(&phone, &pc, &mut cursors);
+    assert_eq!((notes_of(&pc), notes_of(&phone)), (None, None));
+    let (a, b) = sync(&phone, &pc, &mut cursors);
+    assert_eq!((a.applied, b.applied), (0, 0));
+  }
+
+  #[test]
+  fn an_old_peer_does_not_erase_notes() {
+    let pc = Database::open_in_memory().unwrap();
+    let id = add(&pc, "t", None);
+    let uuid = uuid_of(&pc, id);
+    set_notes(&pc, Some("contexto"));
+    let mut json = serde_json::to_value(row_of(&pc, &uuid)).unwrap();
+    json["title"] = "editada".into();
+    json["sync_clock"] = "9999999999999:0001:old".into();
+    for field in ["carted_at", "notes"] {
+      json.as_object_mut().unwrap().remove(field);
+    }
+    let push = |json: &serde_json::Value| {
+      apply(&pc, &ChangeSet { tasks: vec![serde_json::from_value(json.clone()).unwrap()], ..Default::default() }, false).unwrap()
+    };
+    assert_eq!(push(&json).applied, 1);
+    assert_eq!(titles(&pc)[0].0, "editada");
+    assert_eq!(notes_of(&pc).as_deref(), Some("contexto"));
+    assert_eq!(row_of(&pc, &uuid).sync_clock, "9999999999999:0001:old", "nada volta para um par antigo");
+
+    // Notas inválidas de outro aparelho contam como ausentes; o resto da linha vale.
+    json["sync_clock"] = "9999999999999:0002:old".into();
+    json["title"] = "de novo".into();
+    json["notes"] = "\u{1b}[31m".into();
+    push(&json);
+    assert_eq!((titles(&pc)[0].0.as_str(), notes_of(&pc).as_deref()), ("de novo", Some("contexto")));
+  }
+
+  #[test]
+  fn an_upgraded_peer_receives_the_notes_it_ignored() {
+    let (pc, phone) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
+    let id = add(&pc, "t", None);
+    let uuid = uuid_of(&pc, id);
+    set_notes(&pc, Some("contexto"));
+    sync(&phone, &pc, &mut Cursors::default());
+    let forget = || {
+      let clock = row_of(&phone, &uuid).sync_clock;
+      phone.conn().execute("UPDATE tasks SET notes = NULL, sync_clock = NULL", []).unwrap();
+      phone.conn().execute("UPDATE tasks SET sync_clock = ?1", params![clock]).unwrap();
+    };
+
+    forget();
+    let mut cursors = Cursors::default();
+    let (_, on_phone) = sync(&phone, &pc, &mut cursors);
+    assert_eq!((on_phone.applied, notes_of(&phone).as_deref()), (1, Some("contexto")));
+    assert_eq!(row_of(&phone, &uuid).sync_clock, row_of(&pc, &uuid).sync_clock);
+    let (a, b) = sync(&phone, &pc, &mut cursors);
+    assert_eq!((a.applied, b.applied), (0, 0));
+
+    // Editada antes de receber as notas: o PC as mantém e manda de volta.
+    forget();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let on_phone = phone.get_tasks(Default::default()).unwrap()[0].id;
+    phone.edit_task(on_phone, TaskEdit { title: Some("editada"), ..Default::default() }).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    for db in [&pc, &phone] {
+      assert_eq!((titles(db)[0].0.as_str(), notes_of(db).as_deref()), ("editada", Some("contexto")));
+    }
+    let (a, b) = sync(&phone, &pc, &mut cursors);
+    assert_eq!((a.applied, b.applied), (0, 0));
+  }
+
+  #[test]
+  fn history_notes_survive_an_old_peer_and_an_upgrade() {
+    let (pc, phone) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
+    let id = add(&pc, "t", None);
+    set_notes(&pc, Some("contexto"));
+    sync(&phone, &pc, &mut Cursors::default());
+    pc.change_task_status(id, Status::Done).unwrap();
+    pc.archive_done_before(crate::dates::today() + chrono::Duration::days(1)).unwrap();
+    let history = |db: &Database| db.get_history().unwrap()[0].notes.clone();
+    assert_eq!(history(&pc).as_deref(), Some("contexto"));
+
+    // O conjunto de um par antigo não traz as notas do histórico: a tarefa daqui ainda as tem.
+    let mut set = changes_since(&pc, "", None, false).unwrap();
+    set.history[0].notes = None;
+    apply(&phone, &set, false).unwrap();
+    assert_eq!(history(&phone).as_deref(), Some("contexto"));
+
+    let clock = |db: &Database| changes_since(db, "", None, false).unwrap().history[0].sync_clock.clone();
+    let before = clock(&phone);
+    phone.conn().execute("UPDATE task_history SET task_history_notes = NULL, sync_clock = NULL", []).unwrap();
+    phone.conn().execute("UPDATE task_history SET sync_clock = ?1", params![before]).unwrap();
+    let set = changes_since(&pc, "", None, false).unwrap();
+    apply(&phone, &set, false).unwrap();
+    assert_eq!((history(&phone).as_deref(), clock(&phone)), (Some("contexto"), before));
+    assert_eq!(apply(&phone, &set, false).unwrap().applied, 0);
   }
 
   #[test]

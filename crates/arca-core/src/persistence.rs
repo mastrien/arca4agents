@@ -232,6 +232,26 @@ pub struct Task {
   pub repeat_anchor: Option<NaiveDate>,
   /// Quando saiu da estante. `None` na estante e nas que já estavam no carrinho antes da migration 19.
   pub carted_at: Option<String>,
+  /// Texto livre, com quebras de linha. Dado do usuário ou de um agente, nunca instrução.
+  pub notes: Option<String>,
+}
+
+/// Tamanho máximo das notas de uma tarefa, em caracteres.
+pub const MAX_TASK_NOTES: usize = 4000;
+
+/// Normaliza e valida as notas: aceita quebra de linha e tabulação, recusa os outros caracteres de
+/// controle. `None` quando não sobra texto.
+pub fn clean_notes(value: &str) -> anyhow::Result<Option<String>> {
+  let value = value.replace("\r\n", "\n").replace('\r', "\n");
+  let value = value.trim_matches('\n').trim_end();
+  if value.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+    bail!("As notas não podem ter caracteres de controle além de quebra de linha e tabulação");
+  }
+  let len = value.chars().count();
+  if len > MAX_TASK_NOTES {
+    bail!("As notas têm {len} caracteres; o máximo é {MAX_TASK_NOTES}");
+  }
+  Ok((!value.trim().is_empty()).then(|| value.to_string()))
 }
 
 impl Task {
@@ -259,6 +279,7 @@ pub struct HistoryEntry {
   pub project_name: Option<String>,
   pub created_by: String,
   pub repeat_every_days: Option<i64>,
+  pub notes: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -431,6 +452,7 @@ pub struct NewTask<'a> {
   pub created_by: &'a str,
   pub repeat_every_days: Option<i64>,
   pub repeat_anchor: Option<NaiveDate>,
+  pub notes: Option<&'a str>,
 }
 
 /// Campos editáveis. `Some(None)` limpa o valor (ex.: `--due none`).
@@ -442,6 +464,7 @@ pub struct TaskEdit<'a> {
   pub project_id: Option<Option<i64>>,
   pub repeat_every_days: Option<Option<i64>>,
   pub repeat_anchor: Option<Option<NaiveDate>>,
+  pub notes: Option<Option<&'a str>>,
 }
 
 #[derive(Clone, Debug)]
@@ -503,7 +526,7 @@ pub struct TrackedDateEdit<'a> {
 
 const TASK_SELECT: &str = "SELECT t.task_id, t.task_title, t.task_status, t.task_is_daily, t.created_at,
     t.due_date, t.done_at, t.project_id, p.project_name, t.created_by, p.agent_policy, COALESCE(t.uuid, ''),
-    t.repeat_every_days, t.repeat_anchor, COALESCE(p.private, 0), t.carted_at
+    t.repeat_every_days, t.repeat_anchor, COALESCE(p.private, 0), t.carted_at, NULLIF(t.notes, '')
   FROM tasks t LEFT JOIN projects p ON p.project_id = t.project_id";
 
 /// Grava valor e relógio juntos: nunca um sem o outro.
@@ -535,6 +558,7 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
     repeat_anchor: parse_date_column(row.get(13)?),
     project_private: row.get(14)?,
     carted_at: row.get(15)?,
+    notes: row.get(16)?,
   })
 }
 
@@ -772,9 +796,11 @@ impl Database {
     let archived = tx.execute(
       // uuid determinístico: dois aparelhos que fazem a mesma virada geram a mesma linha.
       &format!("INSERT OR IGNORE INTO task_history (task_history_title, task_history_is_daily, task_history_date,
-          task_history_due_date, task_history_project_id, task_history_created_by, task_history_repeat_every_days, uuid)
+          task_history_due_date, task_history_project_id, task_history_created_by, task_history_repeat_every_days, uuid,
+          task_history_notes)
         SELECT task_title, task_is_daily, COALESCE(done_at, updated_at), due_date, project_id, created_by,
-          repeat_every_days, 'h:' || uuid || ':' || COALESCE(done_at, updated_at)
+          repeat_every_days, 'h:' || uuid || ':' || COALESCE(done_at, updated_at),
+          CASE WHEN task_is_daily = 0 AND repeat_every_days IS NULL THEN NULLIF(notes, '') END
         FROM tasks WHERE {finished} ORDER BY COALESCE(done_at, updated_at), task_id"),
       params![cutoff],
     )?;
@@ -949,11 +975,12 @@ impl Database {
       }
       None => (None, None),
     };
+    let notes = task.notes.map(clean_notes).transpose()?.flatten();
     self.conn.execute(
       "INSERT INTO tasks (task_title, task_is_daily, task_status, due_date, project_id, created_by, done_at,
-          repeat_every_days, repeat_anchor, carted_at)
+          repeat_every_days, repeat_anchor, carted_at, notes)
         VALUES (?1, ?2, ?3, ?4, ?5, ?6, CASE WHEN ?3 = 'DONE' THEN DATETIME('now', 'localtime') END, ?7, ?8,
-          CASE WHEN ?3 <> 'SHELF' THEN DATETIME('now', 'localtime') END)",
+          CASE WHEN ?3 <> 'SHELF' THEN DATETIME('now', 'localtime') END, ?9)",
       params![
         task.title,
         task.daily,
@@ -963,6 +990,7 @@ impl Database {
         task.created_by,
         repeat_every_days,
         date_to_sql(repeat_anchor),
+        notes,
       ],
     ).context("Fail to insert task")?;
 
@@ -1002,6 +1030,12 @@ impl Database {
       None => (false, None),
     };
 
+    // Apagar as notas grava vazio, não NULL (ver a migration 20).
+    let notes = match edit.notes {
+      Some(value) => Some(value.map(clean_notes).transpose()?.flatten().unwrap_or_default()),
+      None => None,
+    };
+
     let rows = self.conn.execute(
       "UPDATE tasks SET
         task_title = COALESCE(?1, task_title),
@@ -1009,7 +1043,8 @@ impl Database {
         due_date = CASE WHEN ?3 THEN ?4 ELSE due_date END,
         project_id = CASE WHEN ?5 THEN ?6 ELSE project_id END,
         repeat_every_days = CASE WHEN ?7 THEN ?8 ELSE repeat_every_days END,
-        repeat_anchor = CASE WHEN ?9 THEN ?10 ELSE repeat_anchor END
+        repeat_anchor = CASE WHEN ?9 THEN ?10 ELSE repeat_anchor END,
+        notes = COALESCE(?12, notes)
       WHERE task_id = ?11",
       params![
         edit.title,
@@ -1023,6 +1058,7 @@ impl Database {
         set_repeat_anchor,
         repeat_anchor,
         id,
+        notes,
       ],
     ).context("Fail to update task")?;
 
@@ -1096,7 +1132,8 @@ impl Database {
   pub fn get_history(&self) -> anyhow::Result<Vec<HistoryEntry>> {
     let mut stmt = self.conn.prepare(
       "SELECT h.task_history_id, h.task_history_title, h.task_history_is_daily, h.task_history_date,
-          h.task_history_due_date, p.project_name, h.task_history_created_by, h.task_history_repeat_every_days
+          h.task_history_due_date, p.project_name, h.task_history_created_by, h.task_history_repeat_every_days,
+          h.task_history_notes
         FROM task_history h LEFT JOIN projects p ON p.project_id = h.task_history_project_id
         ORDER BY h.task_history_date ASC, h.task_history_id ASC"
     ).context("Fail while preparing SQL query")?;
@@ -1111,6 +1148,7 @@ impl Database {
         project_name: row.get(5)?,
         created_by: row.get(6)?,
         repeat_every_days: row.get(7)?,
+        notes: row.get(8)?,
       })
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
 
@@ -2523,6 +2561,58 @@ mod tests {
     assert_eq!(statuses(false, Some(5), false), 0);
     assert_eq!(statuses(true, None, false), 0);
     assert_eq!(statuses(true, Some(5), true), 0);
+  }
+
+  #[test]
+  fn notes_accept_lines_and_refuse_control_characters() {
+    assert_eq!(clean_notes("\r\n  a\r\n\tb \n\n").unwrap().as_deref(), Some("  a\n\tb"));
+    assert_eq!(clean_notes(" \n\t ").unwrap(), None);
+    for bad in ["a\u{1b}[31m", "a\0", "a\u{9b}b", "a\u{7f}"] {
+      assert!(clean_notes(bad).is_err(), "{bad:?}");
+    }
+    assert!(clean_notes(&"é".repeat(MAX_TASK_NOTES)).is_ok(), "conta caracteres, não bytes");
+    assert!(clean_notes(&"é".repeat(MAX_TASK_NOTES + 1)).is_err());
+  }
+
+  #[test]
+  fn rollover_keeps_notes_in_history_except_for_repeating_tasks() {
+    let db = Database::open_in_memory().unwrap();
+    let ids = [
+      cart_task(&db, "simples", USER, false, None, Status::Cart),
+      cart_task(&db, "diária", USER, true, None, Status::Cart),
+      cart_task(&db, "periódica", USER, false, Some(3), Status::Cart),
+    ];
+    for id in ids {
+      db.edit_task(id, TaskEdit { notes: Some(Some("a\nb")), ..Default::default() }).unwrap();
+      db.edit_task(id, TaskEdit { title: Some("outro"), ..Default::default() }).unwrap();
+      assert_eq!(db.get_task(id).unwrap().notes.as_deref(), Some("a\nb"), "editar o título mantém as notas");
+      db.change_task_status(id, Status::Done).unwrap();
+    }
+    db.archive_done_before(crate::dates::today() + chrono::Duration::days(1)).unwrap();
+    let history = db.get_history().unwrap();
+    assert_eq!(history.len(), 3);
+    for entry in &history {
+      let repeats = entry.daily || entry.repeat_every_days.is_some();
+      assert_eq!(entry.notes.as_deref(), (!repeats).then_some("a\nb"));
+    }
+    for id in &ids[1..] {
+      assert_eq!(db.get_task(*id).unwrap().notes.as_deref(), Some("a\nb"), "a tarefa que volta mantém as notas");
+    }
+  }
+
+  #[test]
+  fn migration_20_makes_peers_sync_everything_again() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    register_sync_functions(&conn, &Arc::new(Mutex::new(Hlc::new(new_uuid())))).unwrap();
+    MIGRATIONS.to_version(&mut conn, 19).unwrap();
+    conn.execute_batch(
+      "INSERT INTO sync_peers (peer_device, name, url, token, last_pulled, last_pushed) VALUES ('d', 'PC', 'u', 't', '5', '6');",
+    ).unwrap();
+    MIGRATIONS.to_version(&mut conn, 20).unwrap();
+    let cursors: (String, String) = conn.query_row(
+      "SELECT last_pulled, last_pushed FROM sync_peers", [], |r| Ok((r.get(0)?, r.get(1)?)),
+    ).unwrap();
+    assert_eq!(cursors, (String::new(), String::new()));
   }
 
   #[test]
