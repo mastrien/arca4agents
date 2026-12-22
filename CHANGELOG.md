@@ -2,7 +2,9 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
-## Próxima versão
+## v0.15.0 — 2026-12-22
+
+Esta versão traz também tudo da v0.14.3, que não chegou a ser publicada: projetos privados, o novo cabeçalho e a tela Configurações do desktop.
 
 - **Idade das tarefas:** cada tarefa da estante e do carrinho mostra há quanto tempo foi criada ("há 10 dias", "há 2 semanas") no desktop, no celular, no `arca list` e no `arca board`. Diárias, periódicas e concluídas não mostram. No desktop, passar o mouse mostra a data exata.
 - **Ordem das tarefas:** escolha se a estante e o carrinho começam pelas mais antigas (padrão), pelas mais novas ou pelo prazo mais próximo, em Configurações (desktop), em Mais (celular) ou com `arca config sort oldest|newest|due`. Vale por aparelho, e as diárias continuam no topo. No desktop, o número do cartão agora é sempre a posição do `arca list`, então só aparece no filtro "Minhas".
