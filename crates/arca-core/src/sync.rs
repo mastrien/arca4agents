@@ -1949,6 +1949,8 @@ mod tests {
     assert_eq!(row_of(&phone, &uuid).sync_clock, row_of(&pc, &uuid).sync_clock);
     let (a, b) = sync(&phone, &pc, &mut cursors);
     assert_eq!((a.applied, b.applied), (0, 0));
+    // Reenvio da mesma versão: a data que já está aqui não é regravada.
+    assert_eq!(apply(&phone, &changes_since(&pc, "", None, false).unwrap(), false).unwrap().applied, 0);
 
     // Editada no celular antes de receber a data: o PC mantém a dele e a manda de volta.
     forget();
