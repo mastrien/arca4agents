@@ -49,12 +49,21 @@ pub struct Ping<'a> {
   pub task: Option<i64>,
 }
 
-/// Registra o sinal de vida. `hook_input` é o JSON do hook (`session_id`, `cwd`,
-/// `hook_event_name`), ou `Null`. Eventos que não mudam o estado são ignorados.
-/// O Antigravity manda os mesmos dados em camelCase (`conversationId`, `hookEventName`,
-/// `transcriptPath`); por isso cada campo também é procurado pelo nome dele.
-pub fn record_ping(db: &Database, ping: Ping, hook_input: &serde_json::Value) -> Result<()> {
-  let field = |name: &str| {
+/// JSON que o agente manda ao hook no stdin (ou `Null`). O Antigravity manda os mesmos dados em
+/// camelCase (`conversationId`, `hookEventName`, `transcriptPath`); por isso cada campo também é
+/// procurado pelo nome dele.
+#[derive(Clone, Copy)]
+pub struct HookInput<'a>(pub &'a serde_json::Value);
+
+/// De quem é o hook: agente, pasta (já normalizada) e sessão.
+pub struct HookSession {
+  pub agent: String,
+  pub cwd: String,
+  pub session_id: String,
+}
+
+impl HookInput<'_> {
+  pub fn field(&self, name: &str) -> Option<String> {
     let alias = match name {
       "session_id" => "conversationId",
       "hook_event_name" => "hookEventName",
@@ -62,10 +71,30 @@ pub fn record_ping(db: &Database, ping: Ping, hook_input: &serde_json::Value) ->
       other => other,
     };
     [name, alias].into_iter()
-      .find_map(|key| hook_input.get(key).and_then(|v| v.as_str()))
+      .find_map(|key| self.0.get(key).and_then(|v| v.as_str()))
       .filter(|v| !v.is_empty())
       .map(str::to_string)
-  };
+  }
+
+  /// Argumentos explícitos vencem o JSON do hook.
+  pub fn session(&self, agent: Option<&str>, session: Option<&str>, cwd: Option<&str>) -> Result<HookSession> {
+    let agent = agent_name(agent).unwrap_or_else(|| "unknown".to_string());
+    let cwd = match cwd.map(str::to_string).or_else(|| self.field("cwd")) {
+      Some(cwd) => paths::normalize(&cwd)?,
+      None => paths::normalize(&std::env::current_dir()?.to_string_lossy())?,
+    };
+    let session_id = session.map(str::to_string)
+      .or_else(|| self.field("session_id"))
+      .unwrap_or_else(|| format!("manual:{agent}:{cwd}"));
+    Ok(HookSession { agent, cwd, session_id })
+  }
+}
+
+/// Registra o sinal de vida. `hook_input` é o JSON do hook (`session_id`, `cwd`,
+/// `hook_event_name`), ou `Null`. Eventos que não mudam o estado são ignorados.
+pub fn record_ping(db: &Database, ping: Ping, hook_input: &serde_json::Value) -> Result<()> {
+  let hook = HookInput(hook_input);
+  let field = |name: &str| hook.field(name);
 
   let state = match ping.state {
     Some(state) => state,
@@ -78,14 +107,7 @@ pub fn record_ping(db: &Database, ping: Ping, hook_input: &serde_json::Value) ->
     },
   };
 
-  let agent = agent_name(ping.agent).unwrap_or_else(|| "unknown".to_string());
-  let cwd = match ping.cwd.map(str::to_string).or_else(|| field("cwd")) {
-    Some(cwd) => paths::normalize(&cwd)?,
-    None => paths::normalize(&std::env::current_dir()?.to_string_lossy())?,
-  };
-  let session_id = ping.session.map(str::to_string)
-    .or_else(|| field("session_id"))
-    .unwrap_or_else(|| format!("manual:{agent}:{cwd}"));
+  let HookSession { agent, cwd, session_id } = hook.session(ping.agent, ping.session, ping.cwd)?;
 
   let project_id = db.project_for_path(&cwd)?;
   db.upsert_session(&session_id, &agent, project_id, &cwd, state)?;

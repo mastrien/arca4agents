@@ -392,11 +392,26 @@ pub fn project_which(db: &Database, folder: Option<&str>) -> Result<()> {
 // ---------- Agentes ----------
 
 pub use arca_core::agents::{agent_author, agent_name, Ping};
+pub use arca_core::context::ContextFormat;
 
 /// Registra um sinal de vida de uma sessão de agente. Pensado para hooks:
 /// lê o JSON do hook no stdin (`session_id`, `cwd`, `hook_event_name`) e não escreve nada no stdout.
 pub fn ping(db: &Database, ping: Ping) -> Result<()> {
   agents::record_ping(db, ping, &read_hook_input()?)
+}
+
+/// Escreve no stdout as respostas de decisão que a sessão do hook ainda não viu (ou nada).
+pub fn context(db: &Database, agent: Option<&str>, format: ContextFormat) -> Result<()> {
+  use std::io::Write;
+  let input = read_hook_input()?;
+  if let Some(context) = arca_core::context::pending(db, agent, &input, format, dates::now())? {
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "{}", context.output)?;
+    stdout.flush()?;
+    // Só depois de escrever: se algo falhar antes, a resposta sai no próximo hook.
+    arca_core::context::mark_delivered(db, &context)?;
+  }
+  Ok(())
 }
 
 fn read_hook_input() -> Result<serde_json::Value> {

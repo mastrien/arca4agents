@@ -1,4 +1,5 @@
 use arca::persistence::{Authors, Database, Policy, SessionState, TaskSort};
+use arca::ContextFormat;
 use arca::{
     dates, AddOptions, BirthdayAddOptions, BirthdayEditOptions, BoardOptions, DatesListOptions, EditOptions,
     ListOptions, Ping, Target, TrackedDateAddOptions, TrackedDateEditOptions,
@@ -227,6 +228,16 @@ enum Commands {
         /// Link the session to the task it is working on
         #[arg(long)]
         task: Option<i64>,
+    },
+    /// Give the agent the decision answers its session has not seen yet (meant for hooks)
+    Context {
+        /// Agent name (default: $ARCA_AGENT)
+        #[arg(long)]
+        agent: Option<String>,
+
+        /// Output format: text (Claude Code, Codex) or antigravity (JSON with injectSteps)
+        #[arg(long, value_enum, default_value = "text")]
+        format: ContextFormatArg,
     },
     /// List changes proposed by agents
     Suggestions {
@@ -566,6 +577,21 @@ enum ProjectCommands {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum ContextFormatArg {
+    Text,
+    Antigravity,
+}
+
+impl From<ContextFormatArg> for ContextFormat {
+    fn from(value: ContextFormatArg) -> Self {
+        match value {
+            ContextFormatArg::Text => ContextFormat::Text,
+            ContextFormatArg::Antigravity => ContextFormat::Antigravity,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum ToggleArg {
     On,
     Off,
@@ -623,6 +649,12 @@ fn main() -> ExitCode {
             task: *task,
         };
         silent_ping(options);
+        return ExitCode::SUCCESS;
+    }
+
+    if let Commands::Context { agent, format } = &args.action {
+        // Também roda em hooks: uma falha vai para o log, nunca para o stdout nem para o código de saída.
+        silent_hook("context", || arca::context(&Database::init(get_db_path()?)?, agent.as_deref(), (*format).into()));
         return ExitCode::SUCCESS;
     }
 
@@ -773,7 +805,7 @@ fn run(action: Commands) -> anyhow::Result<()> {
             }
             DecisionCommands::Reopen {id} => arca::decision_reopen(&db, id),
         },
-        Commands::Ping {..} => unreachable!("handled in main"),
+        Commands::Ping {..} | Commands::Context {..} => unreachable!("handled in main"),
     }
 }
 
@@ -801,22 +833,24 @@ fn silent_statusline() -> String {
     }
 }
 
-/// Executa o ping engolindo erros e panics; falhas vão para `ping-errors.log` ao lado do banco.
 fn silent_ping(options: Ping) {
-    std::panic::set_hook(Box::new(|_| {}));
-    let result = std::panic::catch_unwind(|| -> anyhow::Result<()> {
+    silent_hook("ping", || {
         let db = Database::init(get_db_path()?)?;
         // A virada do dia não pode impedir o registro da sessão.
         let _ = db.rollover_if_needed(dates::today());
         arca::ping(&db, options)
     });
+}
 
-    let message = match result {
+/// Executa um comando de hook engolindo erros e panics; falhas vão para `ping-errors.log` ao lado do banco.
+fn silent_hook(name: &str, run: impl FnOnce() -> anyhow::Result<()>) {
+    std::panic::set_hook(Box::new(|_| {}));
+    let message = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
         Ok(Ok(())) => return,
         Ok(Err(error)) => format!("{error:#}"),
         Err(_) => "panic".to_string(),
     };
-    log_ping_error(&message);
+    log_ping_error(&format!("{name}: {message}"));
 }
 
 fn log_ping_error(message: &str) {

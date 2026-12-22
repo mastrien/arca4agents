@@ -123,6 +123,23 @@ Os três agentes chamam o mesmo `arca ping`; só muda o arquivo de configuraçã
 precisa estar no `PATH`. Use em `--agent` o mesmo nome do registro do MCP (`claude-code`,
 `codex`, `antigravity`): assim as chamadas de ferramenta do MCP caem na sessão dos hooks.
 
+#### Respostas de decisão no contexto
+
+`arca context` roda nos mesmos hooks e escreve no stdout as decisões que o usuário já respondeu e que
+aquela sessão ainda não viu, para o agente não precisar lembrar de chamar `get_decision`. Ele lê o
+mesmo JSON do `arca ping` e acha o projeto pelo `cwd`.
+
+- Só entram decisões pedidas por este agente (`--agent`) no projeto da pasta. Projetos privados e, com
+  o padrão privado ligado, itens sem projeto ficam de fora, como no MCP.
+- Cada resposta sai uma vez por sessão, e de novo se você a editar. Uma sessão nova recebe as dos
+  últimos 7 dias.
+- São no máximo 2.000 caracteres; o que não couber vira uma linha que manda usar `get_decision`.
+- Sem nada a entregar, ou em caso de falha, o stdout fica vazio (erros vão para `ping-errors.log`).
+
+Ele só funciona nos eventos cuja saída chega ao agente: `SessionStart` e `UserPromptSubmit` (Claude
+Code e Codex) e `SessionStart` e `PreInvocation` (Antigravity, com `--format antigravity`). Nos outros
+ele não faz nada. O `arca ping` continua silencioso, e os dois ficam lado a lado nos exemplos abaixo.
+
 #### Hooks do Claude Code
 
 Adicione em `~/.claude/settings.json` (ou no `.claude/settings.json` de um projeto). No Windows, o Claude Code executa hooks no Git Bash quando ele está instalado.
@@ -131,10 +148,20 @@ Adicione em `~/.claude/settings.json` (ou no `.claude/settings.json` de um proje
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "arca ping --agent claude-code", "timeout": 5 }] }
+      {
+        "hooks": [
+          { "type": "command", "command": "arca ping --agent claude-code", "timeout": 5 },
+          { "type": "command", "command": "arca context --agent claude-code", "timeout": 5 }
+        ]
+      }
     ],
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "arca ping --agent claude-code", "timeout": 5 }] }
+      {
+        "hooks": [
+          { "type": "command", "command": "arca ping --agent claude-code", "timeout": 5 },
+          { "type": "command", "command": "arca context --agent claude-code", "timeout": 5 }
+        ]
+      }
     ],
     "PostToolUse": [
       { "hooks": [{ "type": "command", "command": "arca ping --agent claude-code", "timeout": 5 }] }
@@ -171,8 +198,14 @@ ou alterado só roda depois de revisado: abra `/hooks` no Codex e marque-os como
 ```json
 {
   "hooks": {
-    "SessionStart": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
+    "SessionStart": [{ "hooks": [
+      { "type": "command", "command": "arca ping --agent codex", "timeout": 5 },
+      { "type": "command", "command": "arca context --agent codex", "timeout": 5 }
+    ] }],
+    "UserPromptSubmit": [{ "hooks": [
+      { "type": "command", "command": "arca ping --agent codex", "timeout": 5 },
+      { "type": "command", "command": "arca context --agent codex", "timeout": 5 }
+    ] }],
     "PostToolUse": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
     "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
     "Stop": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
@@ -198,8 +231,14 @@ lidos. O formato é diferente: cada entrada tem um nome, e só os eventos de fer
 ```json
 {
   "arca": {
-    "SessionStart": [{ "type": "command", "command": "arca ping --agent antigravity", "timeout": 5 }],
-    "PreInvocation": [{ "type": "command", "command": "arca ping --agent antigravity", "timeout": 5 }],
+    "SessionStart": [
+      { "type": "command", "command": "arca ping --agent antigravity", "timeout": 5 },
+      { "type": "command", "command": "arca context --agent antigravity --format antigravity", "timeout": 5 }
+    ],
+    "PreInvocation": [
+      { "type": "command", "command": "arca ping --agent antigravity", "timeout": 5 },
+      { "type": "command", "command": "arca context --agent antigravity --format antigravity", "timeout": 5 }
+    ],
     "PostToolUse": [
       { "matcher": "*", "hooks": [{ "type": "command", "command": "arca ping --agent antigravity", "timeout": 5 }] }
     ],
