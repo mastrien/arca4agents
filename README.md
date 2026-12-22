@@ -277,6 +277,19 @@ Os hooks aparecem em Customizations › Hooks no painel do agente (app e IDE) e 
 O Antigravity não tem evento de fim de sessão nem de "esperando você" no meio da resposta: a sessão
 fica "esperando" depois do `Stop` e vira "possivelmente parada" quando passa a janela de atividade.
 
+## Tempo dos agentes
+
+O `arca ping` também registra, no PC, os períodos em que cada sessão trabalhou ou esperou você. Os
+gráficos (desktop e celular) mostram, por projeto e por semana, as horas de cada um, o tempo mediano
+até a resposta e quantas decisões foram respondidas.
+
+- O trabalho termina no último sinal quando o silêncio passa da janela de "ativo agora"
+  (`arca config active-window`). Uma chamada de ferramenta mais longa que a janela não conta.
+- São horas de agente: dois agentes ao mesmo tempo somam. No total, cada espera conta no máximo 2
+  horas; a mediana usa o tempo inteiro.
+- O registro começa nesta versão e fica por 400 dias, mesmo que o projeto seja apagado. O celular
+  recebe pela sincronização. Nada disso aparece no MCP.
+
 ## Cota dos agentes
 
 O Arca guarda o percentual usado de cada janela de limite dos agentes e mostra a série na

@@ -13,5 +13,6 @@ pub mod sync;
 pub mod net;
 pub mod api;
 pub mod usage;
+pub mod periods;
 pub mod changelog;
 pub mod decisions;

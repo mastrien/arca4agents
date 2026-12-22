@@ -147,6 +147,9 @@ Future<String> cartOverflow({required PlatformInt64 id}) =>
 Future<String> statusSnapshots() =>
     RustLib.instance.api.crateApiArcaStatusSnapshots();
 
+/// Horas de trabalho e de espera dos agentes por projeto e semana (`AgentTime`), recebidas do PC.
+Future<String> agentTime() => RustLib.instance.api.crateApiArcaAgentTime();
+
 /// Leituras de cota dos agentes dos últimos `days` dias (`[UsageSample]`), recebidas do PC.
 Future<String> usageSamples({required PlatformInt64 days}) =>
     RustLib.instance.api.crateApiArcaUsageSamples(days: days);

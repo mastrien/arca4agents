@@ -1590,7 +1590,13 @@ impl Database {
           last_seen_at = DATETIME('now', 'localtime')",
       params![session_id, agent, project_id, cwd, state.as_str()],
     )?;
+    self.record_period(session_id);
     Ok(())
+  }
+
+  /// Tempo dos agentes nos gráficos. Uma falha aqui não impede o registro da sessão.
+  fn record_period(&self, session_id: &str) {
+    let _ = crate::periods::record(self, session_id, crate::dates::now());
   }
 
   pub fn end_session(&self, session_id: &str) -> anyhow::Result<()> {
@@ -1598,6 +1604,7 @@ impl Database {
       "UPDATE agent_sessions SET state = 'ENDED', last_seen_at = DATETIME('now', 'localtime') WHERE session_id = ?1",
       params![session_id],
     )?;
+    self.record_period(session_id);
     Ok(())
   }
 
@@ -1677,6 +1684,7 @@ impl Database {
       "UPDATE agent_sessions SET state = 'WORKING', last_seen_at = DATETIME('now', 'localtime') WHERE session_id = ?1",
       params![session_id],
     )?;
+    self.record_period(session_id);
     Ok(())
   }
 

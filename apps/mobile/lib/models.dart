@@ -493,6 +493,49 @@ class StatusSnapshot {
         cart = j['cart'];
 }
 
+/// Tempo dos agentes num projeto, por semana ou no total. Os rótulos já vêm prontos do núcleo.
+class AgentTimeCell {
+  final double workedHours, waitedHours;
+  final String workedLabel, waitedLabel;
+  final String? medianWaitLabel;
+  final int decisions;
+
+  AgentTimeCell.fromJson(Map<String, dynamic> j)
+      : workedHours = (j['worked_hours'] as num).toDouble(),
+        waitedHours = (j['waited_hours'] as num).toDouble(),
+        workedLabel = j['worked_label'],
+        waitedLabel = j['waited_label'],
+        medianWaitLabel = j['median_wait_label'],
+        decisions = j['decisions'];
+}
+
+class AgentTimeSeries {
+  final String label;
+  final List<AgentTimeCell> weeks;
+  final AgentTimeCell total;
+
+  AgentTimeSeries.fromJson(Map<String, dynamic> j)
+      : label = j['label'],
+        weeks = [for (final w in j['weeks'] as List) AgentTimeCell.fromJson(w)],
+        total = AgentTimeCell.fromJson(j['total']);
+}
+
+class AgentTime {
+  /// Primeiro dia com registro (AAAA-MM-DD).
+  final String? since;
+
+  /// Segundas-feiras (AAAA-MM-DD), da mais antiga para a atual.
+  final List<String> weeks;
+  final AgentTimeSeries all;
+  final List<AgentTimeSeries> projects;
+
+  AgentTime.fromJson(Map<String, dynamic> j)
+      : since = j['since'],
+        weeks = List<String>.from(j['weeks']),
+        all = AgentTimeSeries.fromJson(j['all']),
+        projects = [for (final p in j['projects'] as List) AgentTimeSeries.fromJson(p)];
+}
+
 /// Leitura de cota de um agente (horários locais AAAA-MM-DD HH:MM:SS), vinda do PC.
 class UsageSample {
   final String agent, windowKey, sampledAt;

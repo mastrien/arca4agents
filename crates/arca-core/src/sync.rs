@@ -219,6 +219,10 @@ pub struct ChangeSet {
   /// `default`: versões anteriores não mandam o campo.
   #[serde(default)]
   pub usage: Vec<crate::usage::UsageSample>,
+  /// Tempo dos agentes, só do PC para o celular (ver `periods::for_sync`).
+  /// `default`: versões anteriores não mandam nem leem o campo.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub agent_periods: Vec<crate::periods::Period>,
   #[serde(default)]
   pub birthdays: Vec<BirthdayRow>,
   #[serde(default)]
@@ -239,7 +243,7 @@ impl ChangeSet {
   pub fn is_empty(&self) -> bool {
     self.projects.is_empty() && self.tasks.is_empty() && self.history.is_empty()
       && self.suggestions.is_empty() && self.tombstones.is_empty() && self.sessions.is_empty()
-      && self.usage.is_empty() && self.birthdays.is_empty() && self.tracked_dates.is_empty()
+      && self.usage.is_empty() && self.agent_periods.is_empty() && self.birthdays.is_empty() && self.tracked_dates.is_empty()
       && self.decisions.is_empty() && self.decision_attachments.is_empty()
       && self.private_default.is_none() && self.settings.is_empty()
   }
@@ -1033,6 +1037,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
 
   if accept_sessions {
     crate::usage::import(&tx, &set.usage, dates::now())?;
+    crate::periods::import(&tx, &set.device, &set.agent_periods, dates::now())?;
   }
 
   tx.commit()?;

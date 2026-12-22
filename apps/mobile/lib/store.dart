@@ -376,6 +376,8 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
   Future<List<StatusSnapshot>> statusSnapshots() async =>
       (jsonDecode(await arca.statusSnapshots()) as List).map((e) => StatusSnapshot.fromJson(e)).toList();
 
+  Future<AgentTime> agentTime() async => AgentTime.fromJson(jsonDecode(await arca.agentTime()));
+
   /// Cotas que os gráficos deste aparelho não mostram (agente ou `agente|janela`).
   Future<List<String>> usageHidden() async => List<String>.from(jsonDecode(await arca.usageHidden()));
   Future<List<String>> setUsageHidden(List<String> keys) async =>

@@ -2125,6 +2125,51 @@ details textarea {
   margin: 0;
 }
 
+/* ---------- Tempo dos agentes ---------- */
+
+.agent-time {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-time th,
+.agent-time td {
+  padding: 6px 8px;
+  text-align: right;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.agent-time th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.agent-time th:first-child,
+.agent-time td:first-child {
+  text-align: left;
+}
+
+.agent-time tr.on td {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.agent-time td button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agent-time td button:hover {
+  text-decoration: underline;
+}
+
 /* ---------- Cota dos agentes ---------- */
 
 .usage-panel .panel-head .segmented {

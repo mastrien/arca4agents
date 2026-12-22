@@ -14,6 +14,9 @@ pub const HEADER_SINCE: &str = "X-Arca-Since";
 /// Leitura de cota mais recente que o celular já tem (`-` se nenhuma). Sem o cabeçalho (versões
 /// anteriores), o pull não leva leituras de cota.
 pub const HEADER_USAGE_SINCE: &str = "X-Arca-Usage-Since";
+/// Fim do último período de agente que o celular já tem deste PC (`-` se nenhum). Sem o cabeçalho
+/// (celular antigo), os períodos não vão.
+pub const HEADER_PERIODS_SINCE: &str = "X-Arca-Periods-Since";
 /// Nome amigável do cliente ("Pixel 8"), só para exibição no servidor.
 pub const HEADER_NAME: &str = "X-Arca-Name";
 
@@ -157,6 +160,7 @@ pub mod server {
     name: Option<String>,
     since: String,
     usage_since: Option<String>,
+    periods_since: Option<String>,
   }
 
   fn request_parts(request: Request) -> Parts {
@@ -165,7 +169,8 @@ pub mod server {
     let name = header(&request, HEADER_NAME).filter(|n| !n.trim().is_empty());
     let since = header(&request, HEADER_SINCE).unwrap_or_default();
     let usage_since = header(&request, HEADER_USAGE_SINCE);
-    Parts { request, auth, device, name, since, usage_since }
+    let periods_since = header(&request, HEADER_PERIODS_SINCE);
+    Parts { request, auth, device, name, since, usage_since, periods_since }
   }
 
   struct Reply {
@@ -186,7 +191,7 @@ pub mod server {
   }
 
   fn handle(db: &Database, token: &str, parts: Parts) -> (Reply, Option<Event>) {
-    let Parts { mut request, auth, device, name, since, usage_since } = parts;
+    let Parts { mut request, auth, device, name, since, usage_since, periods_since } = parts;
     if auth.as_deref() != Some(format!("Bearer {token}").as_str()) {
       let reply = Reply { request, status: 401, body: error_body("token inválido; pareie de novo") };
       return (reply, Some(Event::Rejected { reason: "token inválido".into() }));
@@ -213,6 +218,9 @@ pub mod server {
         if let Some(usage_since) = &usage_since {
           let usage_since = Some(usage_since.as_str()).filter(|s| *s != "-");
           set.usage = crate::usage::samples_for_sync(db, usage_since, crate::dates::now())?;
+        }
+        if let Some(periods_since) = &periods_since {
+          set.agent_periods = crate::periods::for_sync(db, Some(periods_since.as_str()).filter(|s| *s != "-"))?;
         }
         let rows = set.projects.len()
           + set.tasks.len()
@@ -332,6 +340,7 @@ pub mod client {
       .header(HEADER_NAME, &name)
       .header(HEADER_SINCE, &peer.last_pulled)
       .header(HEADER_USAGE_SINCE, crate::usage::latest_sampled_at(db)?.as_deref().unwrap_or("-"))
+      .header(HEADER_PERIODS_SINCE, crate::periods::latest_end(db, &peer.device)?.as_deref().unwrap_or("-"))
       .call()?)?;
     if incoming.device != peer.device {
       bail!("{url} agora é outro servidor; pareie de novo");
@@ -400,6 +409,7 @@ mod tests {
     pc.add_task(NewTask { title: "Do PC", daily: false, status: Status::Cart, due_date: None, project_id: None, created_by: USER, ..Default::default() }).unwrap();
     let reading = crate::usage::Reading { window_key: "five_hour".into(), used_percent: 42.0, window_minutes: Some(300), resets_at: None };
     crate::usage::record(&pc, crate::usage::CLAUDE_CODE, &[reading], crate::dates::now()).unwrap();
+    pc.upsert_session("s1", "codex", None, "/x", crate::persistence::SessionState::Working).unwrap();
     let mut pairing = server::pairing(&pc, port).unwrap();
     pairing.urls = vec![format!("http://127.0.0.1:{port}")];
 
@@ -453,6 +463,20 @@ mod tests {
     let usage = crate::usage::samples(&phone, None).unwrap();
     assert_eq!(usage.len(), 1);
     assert_eq!(usage[0].used_percent, 42.0);
+    // O tempo dos agentes também, mas só para quem sabe pedir.
+    assert!(crate::periods::latest_end(&phone, &peer.device).unwrap().is_some());
+    let pull = |periods_since: Option<&str>| -> crate::sync::ChangeSet {
+      let mut request = ureq::get(format!("{}/sync/pull", pairing.urls[0]))
+        .header("Authorization", format!("Bearer {}", peer.token))
+        .header(HEADER_DEVICE, phone.device_id());
+      if let Some(since) = periods_since {
+        request = request.header(HEADER_PERIODS_SINCE, since);
+      }
+      request.call().unwrap().body_mut().read_json().unwrap()
+    };
+    assert_eq!(pull(None).agent_periods.len(), 0);
+    assert_eq!(pull(Some("-")).agent_periods.len(), 1);
+    assert_eq!(pull(Some("2999-01-01 00:00:00")).agent_periods.len(), 0);
 
     // Push de decisão para o servidor conta na guarda de cursor e é aplicado.
     let phone_dec = phone.list_decisions(None, None).unwrap().remove(0);
