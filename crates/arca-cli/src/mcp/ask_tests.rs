@@ -308,6 +308,9 @@ async fn repeating_the_call_uses_the_same_decision_and_checks_the_state() {
   };
   // Sem resposta junto: continua na fila.
   assert_eq!(body(&once(repeat(&state, None)).await)["state"], "PENDING");
+  // Recusar vale mesmo que o cliente mande o formulário preenchido.
+  let declined = Some(json!({ "action": "decline", "content": { "escolha": "a" } }));
+  assert_eq!(body(&once(repeat(&state, declined)).await)["state"], "PENDING");
   let accept = |option: &str| Some(json!({ "action": "accept", "content": { "escolha": option } }));
   assert_eq!(body(&once(repeat(&state, accept("a"))).await)["selected_options"], json!(["a"]));
   // Repetir de novo não troca a resposta nem cria outra decisão.

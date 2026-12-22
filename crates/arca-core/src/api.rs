@@ -14,6 +14,7 @@ use crate::persistence::{
   Project, Session, Status, Suggestion, Task, TaskEdit, TaskFilter, TaskSort, TrackedDateEdit, AGENT_PREFIX, DEFAULT_BIRTHDAY_GROUP,
   USER,
 };
+use crate::links::{self, Blocker};
 use crate::suggestions;
 
 pub const UPCOMING_SOON_DAYS: i64 = 7;
@@ -74,6 +75,10 @@ pub struct TaskView {
   pub created_label: Option<String>,
   /// Próxima ocorrência (`DD/MM` ou `DD/MM/AAAA`), preenchida quando `status == DONE` e periódica.
   pub next_repeat_date: Option<String>,
+  /// Tarefas que bloqueiam esta, inclusive as já concluídas.
+  pub blockers: Vec<Blocker>,
+  /// "bloqueada por #12", só nas não concluídas com algum bloqueio aberto.
+  pub blocked_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -306,7 +311,7 @@ fn format_short_date(date: NaiveDate, today: NaiveDate) -> String {
   }
 }
 
-fn task_view(task: &Task, today: NaiveDate, sessions: &[Session], streak: u32, lifetime: Option<CartLifetime>) -> TaskView {
+fn task_view(task: &Task, today: NaiveDate, sessions: &[Session], streak: u32, lifetime: Option<CartLifetime>, blockers: &[Blocker]) -> TaskView {
   let due_state = task.due_date.map(|d| due_state_of(d, today));
   let repeat_label = task.repeat_every_days.map(dates::humanize_repeat);
   let next_repeat_date = if task.status == Status::Done
@@ -352,6 +357,8 @@ fn task_view(task: &Task, today: NaiveDate, sessions: &[Session], streak: u32, l
     expired_label: lifetime.and_then(|l| l.expired_label(task, today)),
     carted_at: task.carted_at.clone(),
     notes: task.notes.clone(),
+    blockers: blockers.to_vec(),
+    blocked_label: (task.status != Status::Done).then(|| links::blocked_label(blockers)).flatten(),
     position: None,
     next_repeat_date,
   }
@@ -439,13 +446,14 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
   let streaks = db.daily_streaks(&tasks, today)?;
 
   let lifetime = db.cart_lifetime()?;
+  let blockers = db.blockers()?;
 
   let (mut shelf, mut cart, mut done) = (Vec::new(), Vec::new(), Vec::new());
   // O carrinho do `arca list` conta também as concluídas.
   let mut position = 0;
   for task in tasks {
     let streak = streaks.get(&task.id).copied().unwrap_or(0);
-    let mut view = task_view(&task, today, &all_sessions, streak, lifetime);
+    let mut view = task_view(&task, today, &all_sessions, streak, lifetime, blockers.get(&task.id).map_or(&[], Vec::as_slice));
     if task.status != Status::Shelf {
       view.position = (authors == Authors::User && task.status == Status::Cart).then_some(position);
       position += 1;
@@ -573,6 +581,28 @@ pub struct TaskChanges {
   pub repeat_anchor: Option<String>,
   /// `""` apaga as notas.
   pub notes: Option<String>,
+  /// Ids das tarefas que passam a bloquear esta e das que deixam de bloquear. Só as diferenças, para
+  /// não desfazer uma ligação criada enquanto a edição estava aberta.
+  #[serde(default)]
+  pub add_blockers: Vec<i64>,
+  #[serde(default)]
+  pub remove_blockers: Vec<i64>,
+}
+
+/// Uma tarefa que pode bloquear outra, para escolher na edição.
+#[derive(Debug, Clone, Serialize)]
+pub struct BlockerOption {
+  pub id: i64,
+  pub title: String,
+  pub project: Option<String>,
+}
+
+/// Tarefas que podem bloquear `id`; as do mesmo projeto vêm antes.
+pub fn blocker_options(db: &Database, id: i64) -> Result<Vec<BlockerOption>> {
+  let project_id = db.get_task(id)?.project_id;
+  let mut tasks = db.blocker_candidates(id)?;
+  tasks.sort_by_key(|t| t.project_id != project_id);
+  Ok(tasks.into_iter().map(|t| BlockerOption { id: t.id, title: t.title, project: t.project_name }).collect())
 }
 
 fn parse_project_edit(db: &Database, value: Option<&str>) -> Result<Option<Option<i64>>> {
@@ -636,6 +666,13 @@ pub fn edit_task(db: &Database, id: i64, changes: &TaskChanges) -> Result<()> {
   }
 
   let project_id = parse_project_edit(db, changes.project.as_deref())?;
+  let linked: Vec<i64> = db.blockers()?.remove(&id).unwrap_or_default().iter().map(|b| b.id).collect();
+  for blocker in changes.remove_blockers.iter().filter(|b| linked.contains(b)) {
+    db.unlink_tasks(id, *blocker)?;
+  }
+  for blocker in changes.add_blockers.iter().filter(|b| !linked.contains(b)) {
+    db.link_tasks(id, *blocker, USER)?;
+  }
   db.edit_task(id, TaskEdit {
     title: changes.title.as_deref().map(str::trim).filter(|t| !t.is_empty()),
     daily,
@@ -1222,7 +1259,7 @@ pub fn idle_label(task: &Task, today: NaiveDate) -> String {
 pub fn start_review(db: &Database) -> Result<Vec<ReviewItem>> {
   let today = dates::today();
   Ok(db.start_review(today)?.iter()
-    .map(|t| ReviewItem { task: task_view(t, today, &[], 0, None), idle_label: idle_label(t, today) })
+    .map(|t| ReviewItem { task: task_view(t, today, &[], 0, None, &[]), idle_label: idle_label(t, today) })
     .collect())
 }
 
@@ -1754,5 +1791,35 @@ mod tests {
     assert_eq!(notice(), (0, 4));
     keep_on_shelf(&db, id).unwrap();
     assert!(start_review(&db).unwrap().is_empty());
+  }
+
+  #[test]
+  fn edits_change_only_the_listed_blockers() {
+    let db = Database::open_in_memory().unwrap();
+    let project = db.add_project("arca", Policy::Own).unwrap();
+    let add = |title: &str, project_id| db.add_task(NewTask { title, status: Status::Cart, created_by: USER, project_id, ..Default::default() }).unwrap();
+    let (a, b, c, d) = (add("a", Some(project)), add("b", None), add("c", Some(project)), add("d", None));
+    let ids: Vec<i64> = blocker_options(&db, a).unwrap().iter().map(|o| o.id).collect();
+    assert_eq!(ids, [c, b, d], "as do mesmo projeto vêm antes");
+
+    edit_task(&db, a, &TaskChanges { add_blockers: vec![b, c], ..Default::default() }).unwrap();
+    // Ligada por um agente enquanto a edição estava aberta: fica. Repetir ou tirar o que não há não é erro.
+    db.link_tasks(a, d, "agent:codex").unwrap();
+    edit_task(&db, a, &TaskChanges { add_blockers: vec![c], remove_blockers: vec![b], ..Default::default() }).unwrap();
+    edit_task(&db, a, &TaskChanges { remove_blockers: vec![b], ..Default::default() }).unwrap();
+    move_task(&db, c, "DONE").unwrap();
+
+    let board = board(&db, &BoardFilter { project: Some("arca".into()), ..Default::default() }).unwrap();
+    let view = &board.cart[0];
+    assert_eq!(view.blockers.iter().map(|b| (b.id, b.done)).collect::<Vec<_>>(), [(c, true), (d, false)]);
+    assert_eq!(view.blocked_label.as_deref(), Some(format!("bloqueada por #{d}").as_str()), "mesmo com {d} fora do filtro");
+
+    // Uma ligação recusada não deixa a edição pela metade.
+    let bad = TaskChanges { title: Some("novo".into()), add_blockers: vec![a], ..Default::default() };
+    assert!(edit_task(&db, d, &bad).is_err());
+    assert_eq!(db.get_task(d).unwrap().title, "d");
+    move_task(&db, a, "DONE").unwrap();
+    let done = super::board(&db, &BoardFilter::default()).unwrap().done;
+    assert!(done.iter().all(|t| t.blocked_label.is_none()));
   }
 }

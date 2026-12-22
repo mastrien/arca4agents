@@ -117,6 +117,10 @@ Future<String?> setCartAutoReturn({required bool enabled}) =>
 Future<void> setReviewWeeks({required PlatformInt64 weeks}) =>
     RustLib.instance.api.crateApiArcaSetReviewWeeks(weeks: weeks);
 
+/// JSON de `[BlockerOption]`: as tarefas que podem bloquear esta.
+Future<String> blockerOptions({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaBlockerOptions(id: id);
+
 /// JSON de `[ReviewItem]`. Começa a revisão e esconde o aviso por uma semana.
 Future<String> startReview() => RustLib.instance.api.crateApiArcaStartReview();
 

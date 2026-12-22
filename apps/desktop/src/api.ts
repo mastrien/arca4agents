@@ -36,6 +36,23 @@ export interface TaskView {
   expired_label: string | null;
   next_repeat_date: string | null;
   notes: string | null;
+  /** Tarefas que bloqueiam esta, inclusive as já concluídas. */
+  blockers: Blocker[];
+  /** "bloqueada por #12", só nas não concluídas com algum bloqueio aberto. */
+  blocked_label: string | null;
+}
+
+export interface Blocker {
+  id: number;
+  title: string;
+  done: boolean;
+}
+
+/** Uma tarefa que pode bloquear outra. */
+export interface BlockerOption {
+  id: number;
+  title: string;
+  project: string | null;
 }
 
 export interface SessionView {
@@ -368,6 +385,8 @@ export interface TaskChanges {
   repeat_anchor?: string;
   /** `""` apaga as notas. */
   notes?: string;
+  add_blockers?: number[];
+  remove_blockers?: number[];
 }
 
 export interface ProjectChanges {
@@ -403,6 +422,7 @@ export const api = {
   setCartAutoReturn: (enabled: boolean) => invoke<string | null>("set_cart_auto_return", { enabled }),
   setReviewWeeks: (weeks: number) => invoke<void>("set_review_weeks", { weeks }),
   /** Começa a revisão da estante e esconde o aviso por uma semana. */
+  blockerOptions: (id: number) => invoke<BlockerOption[]>("blocker_options", { id }),
   startReview: () => invoke<ReviewItem[]>("start_review"),
   keepOnShelf: (id: number) => invoke<void>("keep_on_shelf", { id }),
   keepTask: (id: number) => invoke<void>("keep_task", { id }),

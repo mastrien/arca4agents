@@ -230,6 +230,7 @@ pub mod server {
           + set.tracked_dates.len()
           + set.decisions.len()
           + set.decision_attachments.len()
+          + set.task_links.len()
           + set.tombstones.len()
           + usize::from(set.private_default.is_some())
           + set.settings.len();
@@ -355,6 +356,7 @@ pub mod client {
       + outgoing.tracked_dates.len()
       + outgoing.decisions.len()
       + outgoing.decision_attachments.len()
+      + outgoing.task_links.len()
       + usize::from(outgoing.private_default.is_some())
       + outgoing.settings.len();
     let new_pushed = if pushed.applied + pushed.skipped < expected_rows {
@@ -407,6 +409,8 @@ mod tests {
 
     let pc = Database::init(&pc_path).unwrap();
     pc.add_task(NewTask { title: "Do PC", daily: false, status: Status::Cart, due_date: None, project_id: None, created_by: USER, ..Default::default() }).unwrap();
+    let first = pc.add_task(NewTask { title: "Antes", created_by: USER, ..Default::default() }).unwrap();
+    pc.link_tasks(1, first, USER).unwrap();
     let reading = crate::usage::Reading { window_key: "five_hour".into(), used_percent: 42.0, window_minutes: Some(300), resets_at: None };
     crate::usage::record(&pc, crate::usage::CLAUDE_CODE, &[reading], crate::dates::now()).unwrap();
     pc.upsert_session("s1", "codex", None, "/x", crate::persistence::SessionState::Working).unwrap();
@@ -452,12 +456,13 @@ mod tests {
       peer
     }).expect("o servidor não subiu");
     let report = client::sync_with(&phone, &peer).unwrap();
-    assert_eq!(report.pulled.applied, 5); // 1 task + 1 decision + 1 attachment + 1 private_default + 1 cart_limit
-    assert_eq!(phone.get_tasks(Default::default()).unwrap()[0].title, "Do PC");
+    assert_eq!(report.pulled.applied, 7); // 2 tasks + 1 ligação + 1 decision + 1 attachment + 1 private_default + 1 cart_limit
+    assert!(phone.get_tasks(Default::default()).unwrap().iter().any(|t| t.title == "Do PC"));
+    assert_eq!(phone.blockers().unwrap().len(), 1);
     assert_eq!(phone.list_decisions(None, None).unwrap().len(), 1);
     assert!(phone.private_by_default().unwrap());
     assert_eq!(phone.cart_limit().unwrap(), Some(7));
-    assert_eq!(*pulled_counts.lock().unwrap(), vec![5]);
+    assert_eq!(*pulled_counts.lock().unwrap(), vec![7]);
     // A cota chega junto, e a segunda sincronização não duplica.
     client::sync_with(&phone, &peer).unwrap();
     let usage = crate::usage::samples(&phone, None).unwrap();
@@ -542,16 +547,27 @@ mod tests {
 
   #[test]
   fn client_keeps_last_pushed_when_legacy_server_drops_settings() {
-    assert_cursor_kept_when_server_drops(|phone| phone.set_cart_limit(Some(7)).unwrap());
+    assert_cursor_kept_when_server_drops(0, |phone| phone.set_cart_limit(Some(7)).unwrap());
   }
 
   #[test]
   fn client_keeps_last_pushed_when_legacy_server_drops_private_default() {
-    assert_cursor_kept_when_server_drops(|phone| phone.set_private_by_default(true).unwrap());
+    assert_cursor_kept_when_server_drops(0, |phone| phone.set_private_by_default(true).unwrap());
   }
 
-  /// O servidor falso responde que não tratou nenhuma linha, como faz uma versão que não conhece o campo.
-  fn assert_cursor_kept_when_server_drops(change: impl Fn(&Database)) {
+  #[test]
+  fn client_keeps_last_pushed_when_legacy_server_drops_task_links() {
+    // Ele aplica as duas tarefas e ignora a ligação.
+    assert_cursor_kept_when_server_drops(2, |phone| {
+      let ids = ["a", "b"].map(|title| {
+        phone.add_task(crate::persistence::NewTask { title, created_by: crate::persistence::USER, ..Default::default() }).unwrap()
+      });
+      phone.link_tasks(ids[0], ids[1], crate::persistence::USER).unwrap();
+    });
+  }
+
+  /// O servidor falso responde que tratou só `applied` linhas, como faz uma versão que não conhece o campo.
+  fn assert_cursor_kept_when_server_drops(applied: usize, change: impl Fn(&Database)) {
     let device = "legacy-srv-priv".to_string();
     let token = "tok".to_string();
 
@@ -562,7 +578,7 @@ mod tests {
     let handle = std::thread::spawn(move || {
       for req in server.incoming_requests().take(2) {
         let body = if req.url() == "/sync/push" {
-          r#"{"applied":0,"skipped":0,"deleted":0,"archived":0}"#.to_string()
+          format!(r#"{{"applied":{applied},"skipped":0,"deleted":0,"archived":0}}"#)
         } else {
           format!(r#"{{"device":"{srv_device}","cursor":"","projects":[],"tasks":[],"history":[],"suggestions":[],"tombstones":[],"sessions":[]}}"#)
         };

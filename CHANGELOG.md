@@ -14,6 +14,7 @@ Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e 
 - **Decisões na conversa:** com `wait`, `request_decision` mostra a pergunta na própria conversa, nos agentes que aceitam perguntas do servidor MCP. A resposta vale como qualquer outra: aparece nos apps, sincroniza e pode ser editada. Sem resposta em 4 minutos, com recusa ou num agente sem suporte, a decisão fica na fila, como antes.
 - **Tempo dos agentes:** os gráficos mostram, por projeto e por semana, quantas horas os agentes trabalharam, quantas esperaram você, o tempo mediano até a resposta e quantas decisões foram respondidas. O PC registra a partir desta versão, pelos hooks de `arca ping`, e o celular recebe na sincronização. O passado não é reconstruído; os registros ficam por 400 dias.
 - **Avisos no celular:** o Android notifica quando um agente passa a esperar você ou pede uma decisão, mesmo com o app fechado, e tira o aviso quando ele se resolve. Só funciona no Wi-Fi, com o PC na mesma rede, e pode atrasar 15 minutos ou mais. O aviso mostra só o agente e o projeto, nunca o título da decisão. Vem desligado; ligue em **Mais › Avisos**.
+- **Tarefas que bloqueiam outras:** diga que uma tarefa depende de outra na edição (desktop e celular) ou com `arca block <id> --by <id>`. O cartão mostra "bloqueada por #12" até a outra ser concluída; é só informação, e a tarefa continua podendo ser movida e concluída. No MCP, `list_tasks` com `ready` devolve só as que já podem ser feitas, e `link_tasks` e `unlink_tasks` criam e removem a ligação.
 
 ## v0.14.3 — 2026-12-21
 

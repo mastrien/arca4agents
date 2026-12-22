@@ -184,6 +184,24 @@ enum Commands {
         #[arg(required=true)]
         id: i64,
     },
+    /// Say that a task depends on another one, which must be done first
+    Block {
+        /// Id of the blocked task
+        id: i64,
+
+        /// Id of the task that blocks it
+        #[arg(long)]
+        by: i64,
+    },
+    /// Remove what `block` created
+    Unblock {
+        /// Id of the blocked task
+        id: i64,
+
+        /// Id of the task that blocks it
+        #[arg(long)]
+        by: i64,
+    },
     /// Mark task as done
     Done {
         #[command(flatten)]
@@ -746,6 +764,8 @@ fn run(action: Commands) -> anyhow::Result<()> {
         }),
         Commands::Review => arca::review(&db),
         Commands::Show {id} => arca::show(&db, id),
+        Commands::Block {id, by} => arca::block(&db, id, by),
+        Commands::Unblock {id, by} => arca::unblock(&db, id, by),
         Commands::Done {target} => arca::done(&db, target.target(), target.project.as_deref()),
         Commands::Edit {id, fields} => arca::edit(&db, id, EditOptions {
             title: fields.title.as_deref(),

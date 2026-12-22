@@ -210,6 +210,26 @@ mod tests {
   }
 
   #[test]
+  fn only_new_work_of_the_same_session_starts_another_wait() {
+    let db = watching();
+    ping(&db, "s", None, Working, "10:00:00");
+    ping(&db, "s", None, Waiting, "10:05:00");
+    assert_eq!(posted(&db).len(), 1);
+    // Outra sessão trabalhando não muda a espera desta.
+    ping(&db, "t", None, Working, "10:10:00");
+    assert!(posted(&db).is_empty());
+    // Trocar o projeto abre outro período de espera, mas ela é a mesma.
+    let project = db.add_project("arca", Policy::Own).unwrap();
+    db.conn().execute("UPDATE agent_sessions SET project_id = ?1 WHERE session_id = 's'", params![project]).unwrap();
+    ping(&db, "s", None, Waiting, "10:15:00");
+    let waits: i64 = db.conn().query_row(
+      "SELECT COUNT(*) FROM agent_periods WHERE session_id = 's' AND state = 'WAITING'", [], |r| r.get(0),
+    ).unwrap();
+    assert_eq!(waits, 2);
+    assert!(posted(&db).is_empty());
+  }
+
+  #[test]
   fn without_periods_a_wait_still_announces_once() {
     let db = watching();
     let forget = || db.conn().execute("DELETE FROM agent_periods", []).unwrap();
