@@ -176,6 +176,8 @@ enum Commands {
         #[arg(long)]
         notes: Option<String>,
     },
+    /// Go through shelf tasks that have not changed for weeks, one at a time
+    Review,
     /// Show one task with its notes
     Show {
         /// Task id
@@ -636,6 +638,8 @@ enum ConfigCommands {
         #[arg(value_enum)]
         order: Option<SortArg>,
     },
+    /// Weeks without changes before a shelf task enters `arca review`: 1 to 52 (default 4). Syncs
+    ReviewWeeks { weeks: Option<i64> },
     /// How many of your tasks fit in the cart before a warning: 1 to 99, or none (default). Syncs
     CartLimit {
         #[arg(value_parser = parse_optional_number)]
@@ -740,6 +744,7 @@ fn run(action: Commands) -> anyhow::Result<()> {
             title: &title, daily, shelf, due: due.as_deref(), project: project.as_deref(),
             every, start: start.as_deref(), notes: notes.as_deref(),
         }),
+        Commands::Review => arca::review(&db),
         Commands::Show {id} => arca::show(&db, id),
         Commands::Done {target} => arca::done(&db, target.target(), target.project.as_deref()),
         Commands::Edit {id, fields} => arca::edit(&db, id, EditOptions {
@@ -791,6 +796,7 @@ fn run(action: Commands) -> anyhow::Result<()> {
             ConfigCommands::ActiveWindow {minutes} => arca::config_active_window(&db, minutes),
             ConfigCommands::PrivateDefault {value} => arca::config_private_default(&db, value.map(Into::into)),
             ConfigCommands::Sort {order} => arca::config_sort(&db, order.map(Into::into)),
+            ConfigCommands::ReviewWeeks {weeks} => arca::config_review_weeks(&db, weeks),
             ConfigCommands::CartLimit {limit} => arca::config_cart_limit(&db, limit.map(|l| l.0)),
             ConfigCommands::CartLifetime {days} => arca::config_cart_lifetime(&db, days.map(|d| d.0)),
             ConfigCommands::CartAutoReturn {value} => arca::config_cart_auto_return(&db, value.map(Into::into)),

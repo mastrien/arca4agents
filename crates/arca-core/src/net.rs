@@ -393,7 +393,8 @@ mod tests {
     std::fs::create_dir_all(&dir).unwrap();
     let pc_path = dir.join("pc.db");
     let _ = std::fs::remove_file(&pc_path);
-    let port = 40000 + (std::process::id() % 20000) as u16;
+    // Uma porta livre: o Windows reserva faixas inteiras, e uma porta fixa pode cair numa delas.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
 
     let pc = Database::init(&pc_path).unwrap();
     pc.add_task(NewTask { title: "Do PC", daily: false, status: Status::Cart, due_date: None, project_id: None, created_by: USER, ..Default::default() }).unwrap();

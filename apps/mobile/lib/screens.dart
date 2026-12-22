@@ -279,6 +279,19 @@ class TasksScreen extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           child: _UpcomingStrip(items: board.upcomingSoon, onTap: onOpenDates),
         ),
+      if (board.reviewCount > 0)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 8, 4),
+          child: Row(children: [
+            Expanded(
+              child: Text(
+                board.reviewCount == 1 ? '1 tarefa parada na estante' : '${board.reviewCount} tarefas paradas na estante',
+                style: TextStyle(fontSize: 13, color: c.muted),
+              ),
+            ),
+            TextButton(onPressed: () => openReview(context, store), child: const Text('Rever')),
+          ]),
+        ),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Container(
@@ -782,6 +795,18 @@ class _CartOverflowNotice extends StatelessWidget {
       ]);
 }
 
+/// Avisa se a tarefa [id], que acabou de entrar no carrinho, passou do limite.
+Future<void> _warnCartOverflow(ScaffoldMessengerState? messenger, ArcaStore store, int id) async {
+  final overflow = await store.cartOverflow(id);
+  if (overflow == null || messenger == null) return;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: _CartOverflowNotice(store: store, messenger: messenger, overflow: overflow),
+      duration: const Duration(seconds: 10),
+    ));
+}
+
 // ---------- Formulário de tarefa ----------
 
 const _weekdays = ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo'];
@@ -922,15 +947,7 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
             notes: notes.text == (task.notes ?? '') ? null : notes.text,
           );
     if (ok && context.mounted) Navigator.pop(context);
-    final overflow = added != null && entersCart ? await store.cartOverflow(added) : null;
-    if (overflow != null && messenger != null) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(
-          content: _CartOverflowNotice(store: store, messenger: messenger, overflow: overflow),
-          duration: const Duration(seconds: 10),
-        ));
-    }
+    if (added != null && entersCart) await _warnCartOverflow(messenger, store, added);
   }
 
   return showModalBottomSheet(
@@ -1614,6 +1631,21 @@ class MoreScreen extends StatelessWidget {
               },
             ),
           const SizedBox(height: 22),
+          const SectionTitle('Revisão da estante'),
+          _NumberSetting(
+            value: store.board?.reviewWeeks ?? 4,
+            max: 52,
+            name: 'prazo da revisão',
+            unit: ('semana', 'semanas'),
+            optional: false,
+            onChanged: (weeks) => store.setReviewWeeks(weeks!),
+            hint: 'Tarefas da estante sem mudança por esse tempo entram na revisão, sugerida no máximo uma vez por semana. Vale também no PC.',
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(onPressed: () => openReview(context, store), child: const Text('Rever a estante agora')),
+          ),
+          const SizedBox(height: 22),
           const SectionTitle('Aparência'),
           SegmentedButton<ThemeMode>(
             showSelectedIcon: false,
@@ -1954,6 +1986,119 @@ class _ViewfinderPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+// ---------- Revisão da estante ----------
+
+void openReview(BuildContext context, ArcaStore store) {
+  Navigator.push(context, MaterialPageRoute(builder: (_) => ReviewScreen(store: store)));
+}
+
+/// Uma tarefa parada por vez. A lista é a do começo da revisão; o que já foi decidido fica, mesmo saindo no meio.
+class ReviewScreen extends StatefulWidget {
+  final ArcaStore store;
+  const ReviewScreen({super.key, required this.store});
+
+  @override
+  State<ReviewScreen> createState() => _ReviewScreenState();
+}
+
+class _ReviewScreenState extends State<ReviewScreen> {
+  List<ReviewItem>? _items;
+  bool _failed = false;
+  bool _busy = false;
+  int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.startReview().then((items) {
+      if (mounted) setState(() => items == null ? _failed = true : _items = items);
+    });
+  }
+
+  /// Só avança se deu certo.
+  Future<void> _decide(Future<bool> Function() action) async {
+    setState(() => _busy = true);
+    final ok = await action();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (ok) _index++;
+    });
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.store.error ?? 'Não deu certo. Tente de novo.')));
+    }
+  }
+
+  Future<void> _delete(TaskView task) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Apagar a tarefa?'),
+        content: Text('“${task.title}” some deste e dos outros aparelhos. Não dá para desfazer.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Apagar')),
+        ],
+      ),
+    );
+    if (sure == true) await _decide(() => widget.store.deleteTask(task.id));
+  }
+
+  Future<void> _toCart(TaskView task) async {
+    final messenger = ScaffoldMessenger.of(context);
+    var moved = false;
+    await _decide(() async => moved = await widget.store.moveTask(task.id, 'CART'));
+    if (moved) await _warnCartOverflow(messenger, widget.store, task.id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.arca;
+    final items = _items;
+    final item = items != null && _index < items.length ? items[_index] : null;
+    return Scaffold(
+      appBar: AppBar(title: Text(item == null ? 'Rever a estante' : 'Rever a estante · ${_index + 1} de ${items!.length}')),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: item == null
+              ? Center(
+                  child: _failed || items != null
+                      ? Text(
+                          _failed ? 'Não deu para abrir a revisão.' : (items!.isEmpty ? 'Nada para rever na estante.' : 'Revisão concluída.'),
+                          style: TextStyle(color: c.muted),
+                        )
+                      : const CircularProgressIndicator(),
+                )
+              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Expanded(
+                    child: ListView(children: [
+                      Text(item.task.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 8),
+                      Wrap(spacing: 10, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                        Text(item.idleLabel, style: TextStyle(fontSize: 13, color: c.muted)),
+                        if (item.task.project != null) ProjectPill(item.task.project!),
+                        if (item.task.dueLabel != null) Text(item.task.dueLabel!, style: TextStyle(fontSize: 13, color: c.text2)),
+                        if (item.task.agent != null) AgentChip(item.task.agent!),
+                      ]),
+                      if (item.task.notes != null)
+                        Padding(padding: const EdgeInsets.only(top: 14), child: Text(item.task.notes!, style: const TextStyle(fontSize: 14, height: 1.4))),
+                    ]),
+                  ),
+                  FilledButton(onPressed: _busy ? null : () => _decide(() => widget.store.keepOnShelf(item.task.id)), child: const Text('Manter na estante')),
+                  const SizedBox(height: 8),
+                  OutlinedButton(onPressed: _busy ? null : () => _toCart(item.task), child: const Text('Levar ao carrinho')),
+                  Row(children: [
+                    Expanded(child: TextButton(onPressed: _busy ? null : () => _delete(item.task), child: const Text('Apagar'))),
+                    Expanded(child: TextButton(onPressed: _busy ? null : () => setState(() => _index++), child: const Text('Pular'))),
+                  ]),
+                ]),
+        ),
+      ),
+    );
+  }
 }
 
 // ---------- Histórico e projetos ----------
@@ -3232,6 +3377,8 @@ class _NumberSetting extends StatelessWidget {
   final (String, String) unit;
   final String hint;
   final ValueChanged<int?> onChanged;
+  /// Se dá para desligar.
+  final bool optional;
   const _NumberSetting({
     required this.value,
     required this.max,
@@ -3239,6 +3386,7 @@ class _NumberSetting extends StatelessWidget {
     required this.unit,
     required this.hint,
     required this.onChanged,
+    this.optional = true,
   });
 
   static const _initial = 7;
@@ -3249,8 +3397,10 @@ class _NumberSetting extends StatelessWidget {
     final value = this.value;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        Switch(value: value != null, onChanged: (on) => onChanged(on ? _initial : null)),
-        const SizedBox(width: 8),
+        if (optional) ...[
+          Switch(value: value != null, onChanged: (on) => onChanged(on ? _initial : null)),
+          const SizedBox(width: 8),
+        ],
         if (value == null)
           const Text('Desligado')
         else ...[

@@ -38,13 +38,18 @@ pub const META_CART_LIMIT: &str = "cart_limit";
 pub const META_CART_LIFETIME: &str = "cart_lifetime_days";
 /// `on`: a tarefa que passa do tempo de vida volta sozinha à estante, na virada do dia. `none`: só a marca.
 pub const META_CART_AUTO_RETURN: &str = "cart_auto_return";
+/// Semanas sem mudança para uma tarefa da estante entrar na revisão: `1` a `52`.
+pub const META_REVIEW_WEEKS: &str = "review_weeks";
+/// Dia em que a última revisão da estante começou, em qualquer aparelho.
+pub const META_LAST_REVIEW: &str = "last_review";
 /// Data em que este aparelho passou a guardar `carted_at` (migration 19): conta para quem tem NULL.
 const META_CARTED_AT_SINCE: &str = "carted_at_since";
 
 /// Configurações que sincronizam em `ChangeSet::settings` (a última mudança vence, por chave). O
 /// relógio de cada uma fica em `<chave>_clock`. Quem não conhece uma chave a ignora; por isso, a
 /// versão que acrescentar outra precisa zerar os cursores de `sync_peers` na migration (ver a 18).
-pub const SYNCED_SETTINGS: &[&str] = &[META_CART_LIMIT, META_CART_LIFETIME, META_CART_AUTO_RETURN];
+pub const SYNCED_SETTINGS: &[&str] =
+  &[META_CART_LIMIT, META_CART_LIFETIME, META_CART_AUTO_RETURN, META_REVIEW_WEEKS, META_LAST_REVIEW];
 
 /// Valor que desliga uma configuração sincronizada.
 pub const SETTING_OFF: &str = "none";
@@ -59,12 +64,18 @@ pub fn is_valid_setting(key: &str, value: &str) -> bool {
   match key {
     META_CART_LIMIT => value == SETTING_OFF || value.parse().is_ok_and(|n| CART_LIMIT_RANGE.contains(&n)),
     META_CART_LIFETIME => value == SETTING_OFF || value.parse().is_ok_and(|n| CART_LIFETIME_RANGE.contains(&n)),
+    META_REVIEW_WEEKS => value.parse().is_ok_and(|n| REVIEW_WEEKS_RANGE.contains(&n)),
+    META_LAST_REVIEW => NaiveDate::parse_from_str(value, DATE_FORMAT).is_ok(),
     META_CART_AUTO_RETURN => value == SETTING_OFF || value == SETTING_ON,
     _ => false,
   }
 }
 
 pub const CART_LIMIT_RANGE: std::ops::RangeInclusive<i64> = 1..=99;
+pub const REVIEW_WEEKS_RANGE: std::ops::RangeInclusive<i64> = 1..=52;
+pub const DEFAULT_REVIEW_WEEKS: i64 = 4;
+/// Dias entre uma revisão da estante e o próximo aviso.
+const REVIEW_NOTICE_DAYS: i64 = 7;
 pub const CART_LIFETIME_RANGE: std::ops::RangeInclusive<i64> = 1..=365;
 
 /// Tempo de vida das tarefas no carrinho, com o que é preciso para dizer quais já venceram.
@@ -217,6 +228,9 @@ pub struct Task {
   pub daily: bool,
   pub status: Status,
   pub created_at: String,
+  /// Última mudança, inclusive o "manter" da revisão da estante. Sem ela (veio nula de outro
+  /// aparelho), a criação.
+  pub updated_at: String,
   pub due_date: Option<NaiveDate>,
   pub done_at: Option<String>,
   pub project_id: Option<i64>,
@@ -255,6 +269,12 @@ pub fn clean_notes(value: &str) -> anyhow::Result<Option<String>> {
 }
 
 impl Task {
+  /// Dias de calendário desde a última mudança.
+  pub fn idle_days(&self, today: NaiveDate) -> i64 {
+    self.updated_at.get(..10).and_then(|s| NaiveDate::parse_from_str(s, DATE_FORMAT).ok())
+      .map_or(0, |d| (today - d).num_days())
+  }
+
   pub fn is_from_agent(&self) -> bool {
     self.created_by != USER
   }
@@ -526,7 +546,8 @@ pub struct TrackedDateEdit<'a> {
 
 const TASK_SELECT: &str = "SELECT t.task_id, t.task_title, t.task_status, t.task_is_daily, t.created_at,
     t.due_date, t.done_at, t.project_id, p.project_name, t.created_by, p.agent_policy, COALESCE(t.uuid, ''),
-    t.repeat_every_days, t.repeat_anchor, COALESCE(p.private, 0), t.carted_at, NULLIF(t.notes, '')
+    t.repeat_every_days, t.repeat_anchor, COALESCE(p.private, 0), t.carted_at, NULLIF(t.notes, ''),
+    COALESCE(t.updated_at, t.created_at, '')
   FROM tasks t LEFT JOIN projects p ON p.project_id = t.project_id";
 
 /// Grava valor e relógio juntos: nunca um sem o outro.
@@ -559,6 +580,7 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
     project_private: row.get(14)?,
     carted_at: row.get(15)?,
     notes: row.get(16)?,
+    updated_at: row.get(17)?,
   })
 }
 
@@ -1321,6 +1343,58 @@ impl Database {
       bail!("O limite do carrinho vai de {} a {}", CART_LIMIT_RANGE.start(), CART_LIMIT_RANGE.end());
     }
     self.set_synced_setting(META_CART_LIMIT, &value)
+  }
+
+  pub fn review_weeks(&self) -> anyhow::Result<i64> {
+    Ok(self.get_meta(META_REVIEW_WEEKS)?.filter(|v| is_valid_setting(META_REVIEW_WEEKS, v))
+      .and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_REVIEW_WEEKS))
+  }
+
+  pub fn set_review_weeks(&self, weeks: i64) -> anyhow::Result<()> {
+    let value = weeks.to_string();
+    if !is_valid_setting(META_REVIEW_WEEKS, &value) {
+      bail!("O prazo da revisão vai de {} a {} semanas", REVIEW_WEEKS_RANGE.start(), REVIEW_WEEKS_RANGE.end());
+    }
+    self.set_synced_setting(META_REVIEW_WEEKS, &value)
+  }
+
+  /// Tarefas da estante sem mudança há `review_weeks` semanas, de qualquer autor, da mais antiga para
+  /// a mais nova. Diárias e periódicas ficam de fora.
+  pub fn review_tasks(&self, today: NaiveDate) -> anyhow::Result<Vec<Task>> {
+    let min_days = self.review_weeks()? * 7;
+    let mut tasks = self.get_tasks(TaskFilter { project_id: None, authors: Authors::All })?;
+    tasks.retain(|t| {
+      t.status == Status::Shelf && !t.daily && t.repeat_every_days.is_none() && t.idle_days(today) >= min_days
+    });
+    tasks.sort_by(|a, b| (&a.updated_at, a.id).cmp(&(&b.updated_at, b.id)));
+    Ok(tasks)
+  }
+
+  /// Quantas tarefas o aviso de revisão anuncia: zero se a última começou há 7 dias ou menos. Uma data
+  /// no futuro (relógio errado em outro aparelho) não esconde o aviso.
+  pub fn review_notice(&self, today: NaiveDate) -> anyhow::Result<usize> {
+    let recent = self.get_meta(META_LAST_REVIEW)?
+      .and_then(|s| NaiveDate::parse_from_str(&s, DATE_FORMAT).ok())
+      .is_some_and(|last| (0..=REVIEW_NOTICE_DAYS).contains(&(today - last).num_days()));
+    if recent { Ok(0) } else { Ok(self.review_tasks(today)?.len()) }
+  }
+
+  /// Começa uma revisão e devolve o que rever. Sem nada para rever, não conta como revisão.
+  pub fn start_review(&self, today: NaiveDate) -> anyhow::Result<Vec<Task>> {
+    let tasks = self.review_tasks(today)?;
+    if !tasks.is_empty() {
+      self.set_synced_setting(META_LAST_REVIEW, &today.format(DATE_FORMAT).to_string())?;
+    }
+    Ok(tasks)
+  }
+
+  /// "Manter na estante": conta como mudança, então a tarefa sai da revisão também no outro aparelho.
+  pub fn keep_on_shelf(&self, id: i64) -> anyhow::Result<()> {
+    if self.get_task(id)?.status != Status::Shelf {
+      bail!("Tarefa #{id} não está na estante");
+    }
+    self.conn.execute("UPDATE tasks SET updated_at = DATETIME('now', 'localtime') WHERE task_id = ?1", params![id])?;
+    Ok(())
   }
 
   /// Tempo de vida das tarefas no carrinho; `None` (padrão) quando está desligado.
@@ -2561,6 +2635,70 @@ mod tests {
     assert_eq!(statuses(false, Some(5), false), 0);
     assert_eq!(statuses(true, None, false), 0);
     assert_eq!(statuses(true, Some(5), true), 0);
+  }
+
+  /// Finge que a última mudança foi em `value`.
+  fn set_updated(db: &Database, id: i64, value: &str) {
+    db.conn().execute("UPDATE tasks SET updated_at = ?1 WHERE task_id = ?2", params![value, id]).unwrap();
+  }
+
+  #[test]
+  fn review_lists_idle_shelf_tasks_oldest_first() {
+    let db = Database::open_in_memory().unwrap();
+    let today = day("2026-12-22");
+    let newer = cart_task(&db, "nova", USER, false, None, Status::Shelf);
+    let older = cart_task(&db, "velha", "agent:claude", false, None, Status::Shelf);
+    let recent = cart_task(&db, "recente", USER, false, None, Status::Shelf);
+    set_updated(&db, newer, "2026-11-24 23:59:00");
+    set_updated(&db, older, "2026-01-01 10:00:00");
+    set_updated(&db, recent, "2026-11-25 00:00:00");
+    for (daily, every, status) in [
+      (true, None, Status::Shelf),
+      (false, Some(3), Status::Shelf),
+      (false, None, Status::Cart),
+      (false, None, Status::Done),
+    ] {
+      let id = cart_task(&db, "fora", USER, daily, every, status);
+      set_updated(&db, id, "2026-01-01 10:00:00");
+    }
+    let ids = || db.review_tasks(today).unwrap().iter().map(|t| t.id).collect::<Vec<_>>();
+    assert_eq!(ids(), [older, newer], "28 dias entram, 27 não");
+    db.set_review_weeks(5).unwrap();
+    assert_eq!(ids(), [older]);
+    db.set_review_weeks(1).unwrap();
+    assert_eq!(ids(), [older, newer, recent]);
+    for bad in [0, 53] {
+      assert!(db.set_review_weeks(bad).is_err());
+    }
+    db.set_review_weeks(52).unwrap();
+    assert_eq!(db.review_weeks().unwrap(), 52);
+
+    db.set_review_weeks(4).unwrap();
+    // Outro aparelho pode mandar `updated_at` nulo: vale a criação.
+    db.conn().execute("UPDATE tasks SET updated_at = NULL, created_at = '2026-02-01 10:00:00' WHERE task_id = ?1", params![newer]).unwrap();
+    assert_eq!(ids(), [older, newer]);
+    db.keep_on_shelf(older).unwrap();
+    assert_eq!(ids(), [newer], "manter tira da revisão");
+    assert_eq!(db.get_task(older).unwrap().status, Status::Shelf);
+    db.change_task_status(newer, Status::Cart).unwrap();
+    assert!(db.keep_on_shelf(newer).is_err());
+  }
+
+  #[test]
+  fn review_notice_waits_a_week_after_a_review_starts() {
+    let db = Database::open_in_memory().unwrap();
+    let today = day("2026-12-22");
+    assert!(db.start_review(today).unwrap().is_empty());
+    let id = cart_task(&db, "t", USER, false, None, Status::Shelf);
+    set_updated(&db, id, "2026-01-01 10:00:00");
+    assert_eq!(db.review_notice(today).unwrap(), 1, "abrir sem nada para rever não conta");
+    assert_eq!(db.start_review(today).unwrap().len(), 1);
+    assert_eq!(db.review_notice(today).unwrap(), 0);
+    assert_eq!(db.review_notice(day("2026-12-29")).unwrap(), 0);
+    assert_eq!(db.review_notice(day("2026-12-30")).unwrap(), 1);
+    assert_eq!(db.review_notice(day("2026-12-21")).unwrap(), 1, "data no futuro não esconde");
+    db.keep_on_shelf(id).unwrap();
+    assert_eq!(db.review_notice(day("2026-12-30")).unwrap(), 0, "nada para rever");
   }
 
   #[test]
