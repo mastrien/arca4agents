@@ -617,6 +617,22 @@ enum ConfigCommands {
         #[arg(value_enum)]
         order: Option<SortArg>,
     },
+    /// How many of your tasks fit in the cart before a warning: 1 to 99, or none (default). Syncs
+    CartLimit {
+        #[arg(value_parser = parse_optional_number)]
+        limit: Option<OptionalNumber>,
+    },
+}
+
+/// Número ou `none`. O tipo existe para o clap não confundir `none` com o argumento ausente.
+#[derive(Clone, Copy)]
+struct OptionalNumber(Option<i64>);
+
+fn parse_optional_number(value: &str) -> Result<OptionalNumber, String> {
+    if value.eq_ignore_ascii_case("none") {
+        return Ok(OptionalNumber(None));
+    }
+    value.parse().map(|n| OptionalNumber(Some(n))).map_err(|_| "use um número ou none".to_string())
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -743,6 +759,7 @@ fn run(action: Commands) -> anyhow::Result<()> {
             ConfigCommands::ActiveWindow {minutes} => arca::config_active_window(&db, minutes),
             ConfigCommands::PrivateDefault {value} => arca::config_private_default(&db, value.map(Into::into)),
             ConfigCommands::Sort {order} => arca::config_sort(&db, order.map(Into::into)),
+            ConfigCommands::CartLimit {limit} => arca::config_cart_limit(&db, limit.map(|l| l.0)),
         },
         Commands::Serve {port, bind, no_qr} => arca::serve(db, &bind, port, !no_qr),
         Commands::Sync {action} => match action {

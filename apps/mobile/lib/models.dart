@@ -226,6 +226,9 @@ class Board {
   final bool privateDefault;
   /// Ordem da estante e do carrinho neste aparelho: oldest, newest ou due.
   final String taskSort;
+  /// Tarefas do usuário no carrinho inteiro, sem diárias nem periódicas; não segue o filtro.
+  final int cartCount;
+  final int? cartLimit;
 
   Board.fromJson(Map<String, dynamic> j)
       : today = j['today'],
@@ -241,9 +244,25 @@ class Board {
         upcomingSoon = j['upcoming_soon'] == null ? const [] : _list(j['upcoming_soon'], UpcomingItemView.fromJson),
         windowMinutes = j['window_minutes'] ?? 10,
         privateDefault = j['private_default'] ?? false,
-        taskSort = j['task_sort'] ?? 'oldest';
+        taskSort = j['task_sort'] ?? 'oldest',
+        cartCount = j['cart_count'] ?? 0,
+        cartLimit = j['cart_limit'];
+
+  bool get cartOverLimit => cartLimit != null && cartCount > cartLimit!;
 
   List<TaskView> tasks(String status) => switch (status) { 'SHELF' => shelf, 'CART' => cart, _ => done };
+}
+
+/// Carrinho acima do limite, com a tarefa sugerida para voltar à estante.
+class CartOverflow {
+  final String message;
+  final int taskId;
+  final String taskTitle;
+
+  CartOverflow.fromJson(Map<String, dynamic> j)
+      : message = j['message'],
+        taskId = j['task_id'],
+        taskTitle = j['task_title'];
 }
 
 class DecisionOption {

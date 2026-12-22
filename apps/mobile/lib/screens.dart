@@ -306,7 +306,18 @@ class TasksScreen extends StatelessWidget {
                           text: '$label ',
                           style: TextStyle(fontWeight: list == status ? FontWeight.w600 : FontWeight.w400, color: list == status ? c.accent : c.text2),
                         ),
-                        TextSpan(text: '${board.tasks(status).length}', style: TextStyle(fontFamily: mono, fontSize: 12, color: c.muted)),
+                        if (status == 'CART' && board.cartLimit != null)
+                          TextSpan(
+                            text: '${board.cartCount}/${board.cartLimit}',
+                            style: TextStyle(
+                              fontFamily: mono,
+                              fontSize: 12,
+                              color: board.cartOverLimit ? Theme.of(context).colorScheme.error : c.muted,
+                              fontWeight: board.cartOverLimit ? FontWeight.w600 : null,
+                            ),
+                          )
+                        else
+                          TextSpan(text: '${board.tasks(status).length}', style: TextStyle(fontFamily: mono, fontSize: 12, color: c.muted)),
                       ])),
                     ),
                   ),
@@ -675,15 +686,44 @@ Future<void> moveWithUndo(BuildContext context, ArcaStore store, TaskView task, 
     (_, 'SHELF') => 'foi para a estante',
     _ => 'movida',
   };
+  final overflow = target == 'CART' ? await store.cartOverflow(task.id) : null;
+  final text = Text('“${task.title}” $what', maxLines: 2, overflow: TextOverflow.ellipsis);
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(
-      content: Text('“${task.title}” $what', maxLines: 2, overflow: TextOverflow.ellipsis),
-      duration: const Duration(seconds: 4),
+      content: overflow == null ? text : _CartOverflowNotice(store: store, messenger: messenger, overflow: overflow, header: text),
+      duration: Duration(seconds: overflow == null ? 4 : 10),
       // Com ação, o Flutter mantém o aviso até ele ser fechado; aqui ele some sozinho.
       persist: false,
       action: SnackBarAction(label: 'Desfazer', onPressed: () => store.moveTask(task.id, from)),
     ));
+}
+
+/// Conteúdo do aviso de carrinho acima do limite, com a ação de devolver a tarefa sugerida.
+class _CartOverflowNotice extends StatelessWidget {
+  final ArcaStore store;
+  final ScaffoldMessengerState messenger;
+  final CartOverflow overflow;
+  final Widget? header;
+  const _CartOverflowNotice({required this.store, required this.messenger, required this.overflow, this.header});
+
+  @override
+  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        ?header,
+        Text(overflow.message),
+        TextButton(
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            alignment: Alignment.centerLeft,
+            foregroundColor: Theme.of(context).colorScheme.inversePrimary,
+          ),
+          onPressed: () {
+            messenger.hideCurrentSnackBar();
+            store.moveTask(overflow.taskId, 'SHELF');
+          },
+          child: Text('Devolver “${overflow.taskTitle}” à estante', maxLines: 2, overflow: TextOverflow.ellipsis),
+        ),
+      ]);
 }
 
 // ---------- Formulário de tarefa ----------
@@ -797,8 +837,11 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
       }
       parsedInterval = raw;
     }
-    final ok = task == null
-        ? await store.addTask(
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final entersCart = task == null && status != 'SHELF';
+    final added = task != null
+        ? null
+        : await store.addTask(
             title: title.text,
             due: isPeriodic ? null : due,
             project: project,
@@ -806,7 +849,9 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
             status: status ?? 'CART',
             repeatEveryDays: isPeriodic ? parsedInterval : null,
             repeatAnchor: isPeriodic ? _iso(repeatStart) : null,
-          )
+          );
+    final ok = task == null
+        ? added != null
         : await store.editTask(
             task.id,
             title: title.text,
@@ -817,6 +862,15 @@ Future<void> showTaskSheet(BuildContext context, ArcaStore store, {TaskView? tas
             repeatAnchor: isPeriodic ? _iso(repeatStart) : null,
           );
     if (ok && context.mounted) Navigator.pop(context);
+    final overflow = added != null && entersCart ? await store.cartOverflow(added) : null;
+    if (overflow != null && messenger != null) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: _CartOverflowNotice(store: store, messenger: messenger, overflow: overflow),
+          duration: const Duration(seconds: 10),
+        ));
+    }
   }
 
   return showModalBottomSheet(
@@ -1443,6 +1497,9 @@ class MoreScreen extends StatelessWidget {
             padding: const EdgeInsets.only(top: 6),
             child: Text('O que vem primeiro na estante e no carrinho deste celular. As diárias ficam sempre no topo.', style: TextStyle(fontSize: 13, color: c.muted)),
           ),
+          const SizedBox(height: 22),
+          const SectionTitle('Limite do carrinho'),
+          _CartLimit(store: store),
           const SizedBox(height: 22),
           const SectionTitle('Aparência'),
           SegmentedButton<ThemeMode>(
@@ -3032,4 +3089,43 @@ Future<void> showTrackedDateSheet(BuildContext context, ArcaStore store, {Upcomi
       });
     },
   );
+}
+
+/// Interruptor e botões de mais e menos para o limite do carrinho (1 a 99).
+class _CartLimit extends StatelessWidget {
+  final ArcaStore store;
+  const _CartLimit({required this.store});
+
+  static const _default = 7;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.arca;
+    final limit = store.board?.cartLimit;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Switch(value: limit != null, onChanged: (on) => store.setCartLimit(on ? _default : null)),
+        const SizedBox(width: 8),
+        if (limit == null)
+          const Text('Desligado')
+        else ...[
+          IconButton(
+            tooltip: 'Diminuir o limite',
+            icon: const Icon(Icons.remove),
+            onPressed: limit > 1 ? () => store.setCartLimit(limit - 1) : null,
+          ),
+          Text(limit == 1 ? '1 tarefa' : '$limit tarefas'),
+          IconButton(
+            tooltip: 'Aumentar o limite',
+            icon: const Icon(Icons.add),
+            onPressed: limit < 99 ? () => store.setCartLimit(limit + 1) : null,
+          ),
+        ],
+      ]),
+      Text(
+        'Acima dele, a contagem fica vermelha e o app sugere devolver a tarefa mais antiga à estante. Conta só as suas tarefas, sem diárias nem periódicas. Vale também no PC.',
+        style: TextStyle(fontSize: 13, color: c.muted),
+      ),
+    ]);
+  }
 }

@@ -22,7 +22,7 @@ use crate::decisions::{
   self, AttachmentKind, DecisionKind, DecisionOption, DecisionState, MAX_ATTACHMENTS, MAX_CONTEXT, MAX_IMAGE_BYTES,
   MAX_NOTES, MAX_OPTIONS, MAX_OPTION_DESC, MAX_OPTION_LABEL, MAX_TITLE,
 };
-use crate::persistence::Database;
+use crate::persistence::{self, Database};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectRow {
@@ -43,6 +43,14 @@ pub struct ProjectRow {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyncedBoolSetting {
   pub value: bool,
+  pub sync_clock: String,
+}
+
+/// Uma das `persistence::SYNCED_SETTINGS`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SettingRow {
+  pub key: String,
+  pub value: String,
   pub sync_clock: String,
 }
 
@@ -214,6 +222,9 @@ pub struct ChangeSet {
   /// Padrão global de privacidade sincronizado via LWW.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub private_default: Option<SyncedBoolSetting>,
+  /// `default`: versões anteriores não mandam nem leem o campo.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub settings: Vec<SettingRow>,
 }
 
 impl ChangeSet {
@@ -222,7 +233,7 @@ impl ChangeSet {
       && self.suggestions.is_empty() && self.tombstones.is_empty() && self.sessions.is_empty()
       && self.usage.is_empty() && self.birthdays.is_empty() && self.tracked_dates.is_empty()
       && self.decisions.is_empty() && self.decision_attachments.is_empty()
-      && self.private_default.is_none()
+      && self.private_default.is_none() && self.settings.is_empty()
   }
 }
 
@@ -403,6 +414,15 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
     && keep(&clock)
   {
     set.private_default = Some(SyncedBoolSetting { value: val, sync_clock: clock });
+  }
+
+  for key in persistence::SYNCED_SETTINGS {
+    if let Some((value, sync_clock)) = db.synced_setting(key)?
+      && sync_clock.as_str() > since
+      && keep(&sync_clock)
+    {
+      set.settings.push(SettingRow { key: key.to_string(), value, sync_clock });
+    }
   }
 
   if include_sessions {
@@ -864,6 +884,26 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       };
       count(applied);
     }
+  }
+
+  for row in &set.settings {
+    // Chave de uma versão mais nova: fora da contagem, para o cliente segurar o cursor e mandar de novo
+    // quando este aparelho atualizar.
+    if !persistence::SYNCED_SETTINGS.contains(&row.key.as_str()) {
+      continue;
+    }
+    if row.sync_clock.trim().is_empty() || !persistence::is_valid_setting(&row.key, &row.value) {
+      count(false);
+      continue;
+    }
+    let local_clock: Option<String> = tx.query_row(
+      "SELECT value FROM app_meta WHERE key = ?1", params![persistence::setting_clock_key(&row.key)], |r| r.get(0),
+    ).optional()?;
+    let newer = local_clock.is_none_or(|clock| clock < row.sync_clock);
+    if newer {
+      persistence::write_synced_setting(&tx, &row.key, &row.value, &row.sync_clock)?;
+    }
+    count(newer);
   }
 
   for tombstone in &set.tombstones {
@@ -1745,6 +1785,68 @@ mod tests {
     let stale_rep = apply(&pc, &stale_set, false).unwrap();
     assert_eq!(stale_rep.skipped, 1);
     assert!(!pc.private_by_default().unwrap());
+  }
+
+  #[test]
+  fn cart_limit_syncs_both_ways_and_last_change_wins() {
+    let pc = Database::open_in_memory().unwrap();
+    let phone = Database::open_in_memory().unwrap();
+    let mut cursors = Cursors::default();
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(5));
+
+    pc.set_cart_limit(Some(7)).unwrap();
+    let (_, on_phone) = sync(&phone, &pc, &mut cursors);
+    assert_eq!(on_phone.applied, 1);
+    assert_eq!(phone.cart_limit().unwrap(), Some(7));
+    // Sem mudança, nada volta.
+    let (on_pc, on_phone) = sync(&phone, &pc, &mut cursors);
+    assert_eq!((on_pc, on_phone), Default::default());
+
+    // Desligar também viaja.
+    pause();
+    phone.set_cart_limit(None).unwrap();
+    let (on_pc, _) = sync(&phone, &pc, &mut cursors);
+    assert_eq!(on_pc.applied, 1);
+    assert_eq!(pc.cart_limit().unwrap(), None);
+
+    // Mudança nos dois lados: vale a última, mesmo que a mais antiga chegue depois.
+    pause();
+    phone.set_cart_limit(Some(3)).unwrap();
+    pause();
+    pc.set_cart_limit(Some(9)).unwrap();
+    let (on_pc, _) = sync(&phone, &pc, &mut cursors);
+    assert_eq!((on_pc.applied, on_pc.skipped), (0, 1));
+    assert_eq!((pc.cart_limit().unwrap(), phone.cart_limit().unwrap()), (Some(9), Some(9)));
+  }
+
+  #[test]
+  fn settings_from_other_versions_are_ignored_safely() {
+    let db = Database::open_in_memory().unwrap();
+    db.set_cart_limit(Some(5)).unwrap();
+
+    // Par antigo: o conjunto dele não tem o campo, e o resto continua sincronizando.
+    let mut json = serde_json::to_value(ChangeSet { device: "old".into(), ..Default::default() }).unwrap();
+    assert!(json.get("settings").is_none(), "vazio não aparece no JSON");
+    json["tombstones"] = serde_json::json!([{ "entity": "task", "uuid": "x", "sync_clock": "9999999999999:0001:old" }]);
+    apply(&db, &serde_json::from_value(json).unwrap(), false).unwrap();
+    assert_eq!(db.cart_limit().unwrap(), Some(5));
+
+    let push = |key: &str, value: &str, clock: &str| {
+      let row = SettingRow { key: key.into(), value: value.into(), sync_clock: clock.into() };
+      let r = apply(&db, &ChangeSet { settings: vec![row], ..Default::default() }, false).unwrap();
+      (r.applied, r.skipped)
+    };
+    let future = "9999999999999:0002:new";
+    // Chave desconhecida fica fora da contagem e do banco: nem uma chave interna pode ser gravada assim.
+    assert_eq!(push("device_id", "invasor", future), (0, 0));
+    assert_ne!(db.get_meta("device_id").unwrap().as_deref(), Some("invasor"));
+    for bad in ["0", "100", "", "sete"] {
+      assert_eq!(push("cart_limit", bad, future), (0, 1), "{bad}");
+    }
+    assert_eq!(push("cart_limit", "8", ""), (0, 1));
+    assert_eq!(db.cart_limit().unwrap(), Some(5));
+    assert_eq!(push("cart_limit", "8", future), (1, 0));
+    assert_eq!(db.cart_limit().unwrap(), Some(8));
   }
 
   #[test]

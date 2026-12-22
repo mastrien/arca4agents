@@ -239,6 +239,19 @@ pub struct Board {
   pub private_default: bool,
   /// Ordem da estante e do carrinho neste aparelho: `oldest`, `newest` ou `due`.
   pub task_sort: String,
+  /// Tarefas do usuário no carrinho inteiro, sem diárias nem periódicas; não segue o filtro.
+  pub cart_count: i64,
+  /// Limite do carrinho; `None` quando está desligado.
+  pub cart_limit: Option<i64>,
+}
+
+/// Aviso de carrinho acima do limite, com a tarefa sugerida para voltar à estante.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CartOverflow {
+  /// "Carrinho com 8 tarefas, e o limite é 7."
+  pub message: String,
+  pub task_id: i64,
+  pub task_title: String,
 }
 
 /// Filtro do board: projeto (por nome) e quais autores mostrar.
@@ -422,6 +435,7 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
     .map(|s| session_view(s, now, window))
     .collect();
 
+  let cart_usage = db.cart_usage()?;
   Ok(Board {
     today: today.to_string(),
     shelf,
@@ -435,6 +449,8 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
     window_minutes: window.default,
     private_default: db.private_by_default()?,
     task_sort: db.task_sort()?.as_str().to_string(),
+    cart_count: cart_usage.count,
+    cart_limit: cart_usage.limit,
   })
 }
 
@@ -1128,6 +1144,20 @@ pub fn set_task_sort(db: &Database, sort: &str) -> Result<String> {
   Ok(sort.as_str().to_string())
 }
 
+/// Liga (1 a 99) ou desliga (`None`) o limite do carrinho, em todos os aparelhos.
+pub fn set_cart_limit(db: &Database, limit: Option<i64>) -> Result<()> {
+  db.set_cart_limit(limit)
+}
+
+/// Aviso a mostrar depois que a tarefa `entered` entrou no carrinho; `None` se está dentro do limite.
+pub fn cart_overflow(db: &Database, entered: i64) -> Result<Option<CartOverflow>> {
+  Ok(db.cart_overflow(entered)?.map(|(usage, task_id, task_title)| CartOverflow {
+    message: format!("Carrinho com {} tarefas, e o limite é {}.", usage.count, usage.limit.unwrap_or_default()),
+    task_id,
+    task_title,
+  }))
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1214,6 +1244,28 @@ mod tests {
     assert_eq!(view("newest", None), [("c".to_string(), Some(0)), ("a".to_string(), Some(2))]);
     assert_eq!(view("newest", Some("all")), [("c".to_string(), None), ("a".to_string(), None)]);
     assert!(set_task_sort(&db, "urgência").is_err());
+  }
+
+  #[test]
+  fn board_cart_count_ignores_the_filters() {
+    let db = Database::open_in_memory().unwrap();
+    let project = add_project(&db, "arca", "OWN").unwrap();
+    for project_id in [Some(project), None, None] {
+      db.add_task(NewTask { title: "t", status: Status::Cart, created_by: USER, project_id, ..Default::default() }).unwrap();
+    }
+    let usage = |project: Option<&str>, authors: Option<&str>| {
+      let b = board(&db, &BoardFilter { project: project.map(Into::into), authors: authors.map(Into::into) }).unwrap();
+      (b.cart.len(), b.cart_count, b.cart_limit)
+    };
+    assert_eq!(usage(None, None), (3, 3, None));
+    set_cart_limit(&db, Some(2)).unwrap();
+    assert_eq!(usage(Some("arca"), None), (1, 3, Some(2)));
+    assert_eq!(usage(None, Some("agents")), (0, 3, Some(2)));
+
+    let entered = db.get_tasks(TaskFilter::default()).unwrap()[2].id;
+    let overflow = cart_overflow(&db, entered).unwrap().unwrap();
+    assert_eq!(overflow.message, "Carrinho com 3 tarefas, e o limite é 2.");
+    assert_ne!(overflow.task_id, entered);
   }
 
   #[test]

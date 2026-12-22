@@ -155,6 +155,18 @@ pub fn add(db: &Database, options: AddOptions) -> Result<()> {
     repeat_anchor,
   })?;
   println!("Tarefa #{id} adicionada {}.", if options.shelf { "à estante" } else { "ao carrinho" });
+  if !options.shelf {
+    warn_cart_overflow(db, id)?;
+  }
+  Ok(())
+}
+
+/// Aviso depois que uma tarefa entra no carrinho. Só avisa: a tarefa fica onde o usuário pôs.
+fn warn_cart_overflow(db: &Database, entered: i64) -> Result<()> {
+  if let Some(overflow) = arca_core::api::cart_overflow(db, entered)? {
+    println!("{}", overflow.message.yellow());
+    println!("A mais antiga é \"{}\". Para devolver à estante: arca put-back --id {}", overflow.task_title, overflow.task_id);
+  }
   Ok(())
 }
 
@@ -232,7 +244,7 @@ pub fn take(db: &Database, target: Target, project: Option<&str>) -> Result<()> 
   let task = resolve(db, target, Place::Shelf, project)?;
   db.change_task_status(task.id, Status::Cart)?;
   println!("No carrinho: {}", task.title);
-  Ok(())
+  warn_cart_overflow(db, task.id)
 }
 
 pub fn putback(db: &Database, target: Target, project: Option<&str>) -> Result<()> {
@@ -556,7 +568,7 @@ pub fn board(db: &Database, options: BoardOptions) -> Result<()> {
     today,
     streaks,
   };
-  render::render_board(&shelf, &cart, &done, &style, terminal_width(options.width));
+  render::render_board(&shelf, &cart, &done, db.cart_usage()?, &style, terminal_width(options.width));
 
   let window = ActiveWindow::load(db, options.window)?;
   let now = dates::now();
@@ -724,6 +736,14 @@ pub fn config_sort(db: &Database, sort: Option<TaskSort>) -> Result<()> {
     db.set_task_sort(sort)?;
   }
   println!("sort = {}", db.task_sort()?.as_str());
+  Ok(())
+}
+
+pub fn config_cart_limit(db: &Database, limit: Option<Option<i64>>) -> Result<()> {
+  if let Some(limit) = limit {
+    db.set_cart_limit(limit)?;
+  }
+  println!("cart-limit = {}", db.cart_limit()?.map_or("none".to_string(), |n| n.to_string()));
   Ok(())
 }
 

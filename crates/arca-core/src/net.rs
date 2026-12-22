@@ -223,7 +223,8 @@ pub mod server {
           + set.decisions.len()
           + set.decision_attachments.len()
           + set.tombstones.len()
-          + usize::from(set.private_default.is_some());
+          + usize::from(set.private_default.is_some())
+          + set.settings.len();
         Ok((serde_json::to_string(&set)?, Some(Event::Pulled { client, name: name.clone(), rows })))
       }
       _ => anyhow::bail!("rota desconhecida: {path}"),
@@ -345,7 +346,8 @@ pub mod client {
       + outgoing.tracked_dates.len()
       + outgoing.decisions.len()
       + outgoing.decision_attachments.len()
-      + usize::from(outgoing.private_default.is_some());
+      + usize::from(outgoing.private_default.is_some())
+      + outgoing.settings.len();
     let new_pushed = if pushed.applied + pushed.skipped < expected_rows {
       peer.last_pushed.as_str()
     } else {
@@ -405,6 +407,7 @@ mod tests {
     let pulled_counts = Arc::new(std::sync::Mutex::new(Vec::new()));
     let pulled_counts_srv = Arc::clone(&pulled_counts);
     pc.set_private_by_default(true).unwrap();
+    pc.set_cart_limit(Some(7)).unwrap();
     pc.create_decision(&crate::decisions::NewDecision {
       title: "Decisão HTTP",
       context: None,
@@ -427,16 +430,23 @@ mod tests {
         pulled_counts_srv.lock().unwrap().push(rows);
       }
     }));
-    std::thread::sleep(std::time::Duration::from_millis(200));
 
     let phone = Database::open_in_memory().unwrap();
-    let peer = client::pair(&phone, &pairing).unwrap();
+    // O servidor sobe em outra thread: tenta até ele atender (10 s no máximo).
+    let peer = (0..100).find_map(|_| {
+      let peer = client::pair(&phone, &pairing).ok();
+      if peer.is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+      }
+      peer
+    }).expect("o servidor não subiu");
     let report = client::sync_with(&phone, &peer).unwrap();
-    assert_eq!(report.pulled.applied, 4); // 1 task + 1 decision + 1 attachment + 1 private_default
+    assert_eq!(report.pulled.applied, 5); // 1 task + 1 decision + 1 attachment + 1 private_default + 1 cart_limit
     assert_eq!(phone.get_tasks(Default::default()).unwrap()[0].title, "Do PC");
     assert_eq!(phone.list_decisions(None, None).unwrap().len(), 1);
     assert!(phone.private_by_default().unwrap());
-    assert_eq!(*pulled_counts.lock().unwrap(), vec![4]);
+    assert_eq!(phone.cart_limit().unwrap(), Some(7));
+    assert_eq!(*pulled_counts.lock().unwrap(), vec![5]);
     // A cota chega junto, e a segunda sincronização não duplica.
     client::sync_with(&phone, &peer).unwrap();
     let usage = crate::usage::samples(&phone, None).unwrap();
@@ -506,7 +516,17 @@ mod tests {
   }
 
   #[test]
+  fn client_keeps_last_pushed_when_legacy_server_drops_settings() {
+    assert_cursor_kept_when_server_drops(|phone| phone.set_cart_limit(Some(7)).unwrap());
+  }
+
+  #[test]
   fn client_keeps_last_pushed_when_legacy_server_drops_private_default() {
+    assert_cursor_kept_when_server_drops(|phone| phone.set_private_by_default(true).unwrap());
+  }
+
+  /// O servidor falso responde que não tratou nenhuma linha, como faz uma versão que não conhece o campo.
+  fn assert_cursor_kept_when_server_drops(change: impl Fn(&Database)) {
     let device = "legacy-srv-priv".to_string();
     let token = "tok".to_string();
 
@@ -527,11 +547,11 @@ mod tests {
 
     let phone = Database::open_in_memory().unwrap();
     crate::sync::save_peer(&phone, &device, "Legacy PC", &url, &token).unwrap();
-    phone.set_private_by_default(true).unwrap();
+    change(&phone);
     let peer = crate::sync::peers(&phone).unwrap().remove(0);
     client::sync_with(&phone, &peer).unwrap();
     let after = crate::sync::peers(&phone).unwrap().remove(0);
-    assert_eq!(after.last_pushed, "", "não deve avançar cursor quando o servidor ignora private_default");
+    assert_eq!(after.last_pushed, "", "não deve avançar cursor quando o servidor ignora a configuração");
 
     handle.join().unwrap();
   }
