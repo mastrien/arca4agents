@@ -2071,6 +2071,8 @@ mod tests {
     assert_eq!(row_of(&phone, &uuid).sync_clock, row_of(&pc, &uuid).sync_clock);
     let (a, b) = sync(&phone, &pc, &mut cursors);
     assert_eq!((a.applied, b.applied), (0, 0));
+    // Reenvio da mesma versão: as notas que já estão aqui não são regravadas.
+    assert_eq!(apply(&phone, &changes_since(&pc, "", None, false).unwrap(), false).unwrap().applied, 0);
 
     // Editada antes de receber as notas: o PC as mantém e manda de volta.
     forget();
