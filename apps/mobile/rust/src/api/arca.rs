@@ -154,6 +154,16 @@ pub fn set_task_sort(sort: String) -> Result<String> {
   with_db(|db| api::set_task_sort(db, &sort))
 }
 
+/// Limite do carrinho em todos os aparelhos: 1 a 99, ou nulo para desligar.
+pub fn set_cart_limit(limit: Option<i64>) -> Result<()> {
+  with_db(|db| api::set_cart_limit(db, limit))
+}
+
+/// JSON de `CartOverflow` (ou `null`) depois que a tarefa `id` entrou no carrinho.
+pub fn cart_overflow(id: i64) -> Result<String> {
+  with_db(|db| json(&api::cart_overflow(db, id)?))
+}
+
 /// Fotos diárias de estante/carrinho (`[{date, shelf, cart}]`), para os gráficos.
 pub fn status_snapshots() -> Result<String> {
   with_db(|db| json(&api::status_snapshots(db)?))

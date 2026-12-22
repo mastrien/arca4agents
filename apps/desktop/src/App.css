@@ -683,6 +683,29 @@ button.icon.tiny {
   color: var(--muted);
 }
 
+.count.over-limit {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.cart-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--attention-line);
+  background: var(--attention-tint);
+  color: var(--attention);
+}
+
+.cart-warning span {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .hint {
   margin-left: auto;
   font-size: 12px;
@@ -3017,6 +3040,11 @@ button.btn-ghost:hover:not(:disabled),
 .settings-row .toggle-text {
   flex: 1 1 300px;
   min-width: 0;
+}
+
+.settings-number {
+  width: 72px;
+  text-align: center;
 }
 
 label.settings-row {

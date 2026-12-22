@@ -1,4 +1,5 @@
 // Configurações do desktop. Só entram opções que já existem; cada uma continua valendo onde já valia.
+import { useEffect, useState } from "react";
 import { SyncStatus, TaskSort, ThemeMode } from "./api";
 
 const THEMES: [ThemeMode, string][] = [
@@ -31,6 +32,44 @@ function Text({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
+const DEFAULT_CART_LIMIT = 7;
+
+/** Interruptor mais número. O número só é gravado ao sair do campo ou com Enter, e fora da faixa volta ao que era. */
+function CartLimit({ limit, onChange }: { limit: number | null; onChange: (limit: number | null) => void }) {
+  const [draft, setDraft] = useState(String(limit ?? DEFAULT_CART_LIMIT));
+  useEffect(() => {
+    if (limit !== null) setDraft(String(limit));
+  }, [limit]);
+
+  function commit() {
+    const value = Number(draft);
+    if (!Number.isInteger(value) || value < 1 || value > 99) setDraft(String(limit ?? DEFAULT_CART_LIMIT));
+    else if (value !== limit) onChange(value);
+  }
+
+  return (
+    <div className="settings-row">
+      <Text title="Limite do carrinho">
+        Acima dele, a contagem fica vermelha e o app sugere devolver a tarefa mais antiga à estante. Conta só as suas tarefas, sem diárias nem periódicas. Vale também no celular.
+      </Text>
+      {limit !== null && (
+        <input
+          type="number"
+          className="settings-number"
+          min={1}
+          max={99}
+          value={draft}
+          aria-label="Número de tarefas no limite do carrinho"
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === "Enter" && commit()}
+        />
+      )}
+      <input type="checkbox" className="switch" aria-label="Limite do carrinho" checked={limit !== null} onChange={(e) => onChange(e.target.checked ? DEFAULT_CART_LIMIT : null)} />
+    </div>
+  );
+}
+
 function syncDevice(sync: SyncStatus): { title: string; detail: string } {
   if (sync.error) return { title: "A sincronização parou", detail: sync.error };
   const last = sync.clients[0];
@@ -43,6 +82,7 @@ export default function Settings({
   themeMode,
   privateDefault,
   taskSort,
+  cartLimit,
   version,
   onBack,
   onSyncEnabled,
@@ -50,12 +90,14 @@ export default function Settings({
   onThemeMode,
   onPrivateDefault,
   onTaskSort,
+  onCartLimit,
   onOpenChangelog,
 }: {
   sync: SyncStatus | null;
   themeMode: ThemeMode;
   privateDefault: boolean;
   taskSort: TaskSort;
+  cartLimit: number | null;
   version: string | undefined;
   onBack: () => void;
   onSyncEnabled: (enabled: boolean) => void;
@@ -63,6 +105,7 @@ export default function Settings({
   onThemeMode: (mode: ThemeMode) => void;
   onPrivateDefault: (enabled: boolean) => void;
   onTaskSort: (sort: TaskSort) => void;
+  onCartLimit: (limit: number | null) => void;
   onOpenChangelog: () => void;
 }) {
   const device = sync && syncDevice(sync);
@@ -101,6 +144,7 @@ export default function Settings({
             ))}
           </div>
         </div>
+        <CartLimit limit={cartLimit} onChange={onCartLimit} />
       </Section>
 
       <Section title="Aparência">

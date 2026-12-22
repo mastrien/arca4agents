@@ -53,6 +53,10 @@ void main() {
   });
 
   testWidgets('ArcaApp alterna entre Claro, Escuro e Sistema pela tela Mais', (tester) async {
+    // Tela alta: a lista só monta o que aparece, e "Aparência" não é a primeira seção.
+    tester.view.physicalSize = const Size(800 * 3, 1600 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
     final store = _FakeArcaAppStore();
 
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;

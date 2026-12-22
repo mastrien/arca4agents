@@ -1,6 +1,6 @@
 use crate::agents::{self, Activity, ActiveWindow};
 use crate::dates::{self, humanize_ago, humanize_due};
-use crate::persistence::{HistoryEntry, Policy, Project, Session, Status, Suggestion, Task, AGENT_PREFIX};
+use crate::persistence::{CartUsage, HistoryEntry, Policy, Project, Session, Status, Suggestion, Task, AGENT_PREFIX};
 use crate::suggestions;
 use arca_core::api::{BirthdayView, DueState, UpcomingItemView, UpcomingKind};
 use chrono::{NaiveDate, NaiveDateTime};
@@ -368,10 +368,19 @@ fn card(task: &Task, style: &ListStyle, width: usize) -> Vec<Cell> {
   cells
 }
 
-fn board_column(title: &str, tasks: &[Task], style: &ListStyle, width: usize) -> Vec<Cell> {
-  let header = format!("{title} ({})", tasks.len());
+/// Contagem no cabeçalho. Com limite, é a do carrinho inteiro (`5/7`), mesmo com o board filtrado.
+fn board_header(title: &str, shown: usize, usage: Option<CartUsage>) -> Cell {
+  let (header, over) = match usage {
+    Some(usage @ CartUsage { count, limit: Some(limit) }) => (format!("{title} ({count}/{limit})"), usage.is_over()),
+    _ => (format!("{title} ({shown})"), false),
+  };
+  let text = if over { header.as_str().red().bold() } else { header.as_str().bold() };
+  Cell { width: text_width(&header), text: text.to_string() }
+}
+
+fn board_column(title: &str, tasks: &[Task], usage: Option<CartUsage>, style: &ListStyle, width: usize) -> Vec<Cell> {
   let mut cells = vec![
-    Cell { width: text_width(&header), text: header.bold().to_string() },
+    board_header(title, tasks.len(), usage),
     Cell { width, text: "─".repeat(width).dimmed().to_string() },
   ];
   if tasks.is_empty() {
@@ -384,19 +393,19 @@ fn board_column(title: &str, tasks: &[Task], style: &ListStyle, width: usize) ->
 }
 
 /// Estante | Carrinho | Feito (hoje). Em telas estreitas (ex.: Termux) as colunas ficam empilhadas.
-pub fn render_board(shelf: &[Task], cart: &[Task], done: &[Task], style: &ListStyle, total_width: usize) {
+pub fn render_board(shelf: &[Task], cart: &[Task], done: &[Task], usage: CartUsage, style: &ListStyle, total_width: usize) {
   const GAP: &str = " │ ";
   const MIN_SIDE_BY_SIDE: usize = 72;
-  let titles = ["Estante", "Carrinho", "Feito hoje"];
+  let titles = [("Estante", None), ("Carrinho", Some(usage)), ("Feito hoje", None)];
   let lists = [shelf, cart, done];
 
   if total_width < MIN_SIDE_BY_SIDE {
     let width = total_width.max(20);
-    for (i, (title, tasks)) in titles.iter().zip(lists).enumerate() {
+    for (i, ((title, usage), tasks)) in titles.iter().zip(lists).enumerate() {
       if i > 0 {
         println!();
       }
-      for cell in board_column(title, tasks, style, width) {
+      for cell in board_column(title, tasks, *usage, style, width) {
         println!("{}", cell.text);
       }
     }
@@ -405,7 +414,7 @@ pub fn render_board(shelf: &[Task], cart: &[Task], done: &[Task], style: &ListSt
 
   let width = (total_width - 2 * text_width(GAP)) / 3;
   let mut columns: Vec<Vec<Cell>> = titles.iter().zip(lists)
-    .map(|(title, tasks)| board_column(title, tasks, style, width))
+    .map(|((title, usage), tasks)| board_column(title, tasks, *usage, style, width))
     .collect();
   let rows = columns.iter().map(Vec::len).max().unwrap_or(0);
   for column in &mut columns {
@@ -584,5 +593,20 @@ mod tests {
   fn counts_emoji_as_double_width() {
     assert_eq!(text_width("🔥 3"), 4);
     assert_eq!(text_width("daily"), 5);
+  }
+
+  #[test]
+  fn cart_header_shows_the_limit_only_when_set() {
+    let header = |count, limit, colored: bool| {
+      colored::control::set_override(colored);
+      let cell = board_header("Carrinho", 2, Some(CartUsage { count, limit }));
+      colored::control::unset_override();
+      cell
+    };
+    assert_eq!(header(5, None, false).text, "Carrinho (2)");
+    assert_eq!(header(5, Some(7), false).text, "Carrinho (5/7)");
+    assert_eq!(header(5, Some(7), false).width, 14);
+    assert!(!header(7, Some(7), true).text.contains("31m"));
+    assert!(header(8, Some(7), true).text.contains("31m"));
   }
 }

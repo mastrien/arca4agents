@@ -40,10 +40,14 @@ arca edit 12 --due none -p none   # limpa prazo e projeto
 arca delete 12
 arca history
 arca config sort due              # ordem da estante e do carrinho: oldest (padrão) | newest | due
+arca config cart-limit 7          # avisa quando o carrinho passar de 7 tarefas suas; none desliga (padrão)
 ```
 
 A ordem vale para o aparelho (não sincroniza) e o app desktop usa a mesma. As diárias ficam sempre no
 topo, e as posições `[n]` seguem o que o `arca list` mostra.
+
+O limite do carrinho (1 a 99) nunca bloqueia: a tarefa entra e o `arca` sugere devolver a mais antiga. Ele conta
+só as suas tarefas, sem diárias nem periódicas, e sincroniza com os outros aparelhos.
 
 O prazo é **só referência**: passar dele não muda status nem apaga nada. O `list` mostra "em 3 dias", "hoje", "passou há 2 dias".
 

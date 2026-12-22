@@ -222,6 +222,13 @@ export interface DecisionResolutionInput {
   notes?: string | null;
 }
 
+/** Carrinho acima do limite, com a tarefa sugerida para voltar à estante. */
+export interface CartOverflow {
+  message: string;
+  task_id: number;
+  task_title: string;
+}
+
 export interface Board {
   today: string;
   shelf: TaskView[];
@@ -235,6 +242,9 @@ export interface Board {
   window_minutes: number;
   private_default: boolean;
   task_sort: TaskSort;
+  /** Tarefas do usuário no carrinho inteiro, sem diárias nem periódicas; não segue o filtro. */
+  cart_count: number;
+  cart_limit: number | null;
 }
 
 export interface HistoryView {
@@ -343,6 +353,8 @@ export const api = {
   markChangelogSeen: (version?: string) => invoke<string>("mark_changelog_seen", { version: version ?? null }),
   themeMode: () => invoke<ThemeMode>("theme_mode"),
   setThemeMode: (mode: ThemeMode) => invoke<ThemeMode>("set_theme_mode", { mode }),
+  setCartLimit: (limit: number | null) => invoke<void>("set_cart_limit", { limit }),
+  cartOverflow: (id: number) => invoke<CartOverflow | null>("cart_overflow", { id }),
   setTaskSort: (sort: TaskSort) => invoke<TaskSort>("set_task_sort", { sort }),
   statusSnapshots: () => invoke<StatusSnapshot[]>("status_snapshots"),
   usageSamples: (days: number) => invoke<UsageSample[]>("usage_samples", { days }),

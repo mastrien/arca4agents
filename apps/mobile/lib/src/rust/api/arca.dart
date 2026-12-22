@@ -101,6 +101,14 @@ Future<String> setThemeMode({required String mode}) =>
 Future<String> setTaskSort({required String sort}) =>
     RustLib.instance.api.crateApiArcaSetTaskSort(sort: sort);
 
+/// Limite do carrinho em todos os aparelhos: 1 a 99, ou nulo para desligar.
+Future<void> setCartLimit({PlatformInt64? limit}) =>
+    RustLib.instance.api.crateApiArcaSetCartLimit(limit: limit);
+
+/// JSON de `CartOverflow` (ou `null`) depois que a tarefa `id` entrou no carrinho.
+Future<String> cartOverflow({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaCartOverflow(id: id);
+
 /// Fotos diárias de estante/carrinho (`[{date, shelf, cart}]`), para os gráficos.
 Future<String> statusSnapshots() =>
     RustLib.instance.api.crateApiArcaStatusSnapshots();

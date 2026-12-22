@@ -31,6 +31,47 @@ pub const META_PRIVATE_DEFAULT: &str = "private_by_default";
 /// Ordem das tarefas neste aparelho (não sincroniza, como o tema).
 pub const META_TASK_SORT: &str = "task_sort";
 pub const META_PRIVATE_DEFAULT_CLOCK: &str = "private_by_default_clock";
+/// Limite de tarefas do usuário no carrinho: `1` a `99`, ou `none`.
+pub const META_CART_LIMIT: &str = "cart_limit";
+
+/// Configurações que sincronizam em `ChangeSet::settings` (a última mudança vence, por chave). O
+/// relógio de cada uma fica em `<chave>_clock`. Quem não conhece uma chave a ignora; por isso, a
+/// versão que acrescentar outra precisa zerar os cursores de `sync_peers` na migration (ver a 18).
+pub const SYNCED_SETTINGS: &[&str] = &[META_CART_LIMIT];
+
+/// Valor que desliga uma configuração sincronizada.
+pub const SETTING_OFF: &str = "none";
+
+pub fn setting_clock_key(key: &str) -> String {
+  format!("{key}_clock")
+}
+
+/// Se `value` serve para a configuração sincronizada `key`. Vale também para o que chega de outro aparelho.
+pub fn is_valid_setting(key: &str, value: &str) -> bool {
+  match key {
+    META_CART_LIMIT => value == SETTING_OFF || value.parse().is_ok_and(|n| CART_LIMIT_RANGE.contains(&n)),
+    _ => false,
+  }
+}
+
+pub const CART_LIMIT_RANGE: std::ops::RangeInclusive<i64> = 1..=99;
+
+/// Quantas tarefas o usuário tem no carrinho inteiro (sem diárias nem periódicas) e o limite escolhido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CartUsage {
+  pub count: i64,
+  pub limit: Option<i64>,
+}
+
+impl CartUsage {
+  pub fn is_over(self) -> bool {
+    self.limit.is_some_and(|limit| self.count > limit)
+  }
+}
+
+/// O que conta para o limite do carrinho.
+const COUNTS_IN_CART: &str =
+  "task_status = 'CART' AND created_by = 'user' AND task_is_daily = 0 AND repeat_every_days IS NULL";
 
 pub const USER: &str = "user";
 pub const AGENT_PREFIX: &str = "agent:";
@@ -423,6 +464,17 @@ const TASK_SELECT: &str = "SELECT t.task_id, t.task_title, t.task_status, t.task
     t.repeat_every_days, t.repeat_anchor, COALESCE(p.private, 0)
   FROM tasks t LEFT JOIN projects p ON p.project_id = t.project_id";
 
+/// Grava valor e relógio juntos: nunca um sem o outro.
+pub(crate) fn write_synced_setting(conn: &Connection, key: &str, value: &str, clock: &str) -> rusqlite::Result<()> {
+  for (key, value) in [(key, value), (setting_clock_key(key).as_str(), clock)] {
+    conn.execute(
+      "INSERT INTO app_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      params![key, value],
+    )?;
+  }
+  Ok(())
+}
+
 fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
   Ok(Task {
     id: row.get(0)?,
@@ -586,6 +638,11 @@ impl Database {
     )?;
     if let Some(latest) = latest {
       clock.observe(&latest);
+    }
+    for key in SYNCED_SETTINGS {
+      if let Some(latest) = self.get_meta(&setting_clock_key(key))? {
+        clock.observe(&latest);
+      }
     }
     Ok(())
   }
@@ -1110,6 +1167,56 @@ impl Database {
     )?;
     tx.commit()?;
     Ok(())
+  }
+
+  /// Valor e relógio de uma configuração sincronizada; `None` se nunca foi mudada.
+  pub fn synced_setting(&self, key: &str) -> anyhow::Result<Option<(String, String)>> {
+    Ok(self.get_meta(key)?.zip(self.get_meta(&setting_clock_key(key))?))
+  }
+
+  fn set_synced_setting(&self, key: &str, value: &str) -> anyhow::Result<()> {
+    let clock = self.tick_clock()?;
+    let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+    write_synced_setting(&tx, key, value, &clock)?;
+    tx.commit()?;
+    Ok(())
+  }
+
+  /// Limite do carrinho; `None` (padrão) quando está desligado.
+  pub fn cart_limit(&self) -> anyhow::Result<Option<i64>> {
+    Ok(self.get_meta(META_CART_LIMIT)?.filter(|v| is_valid_setting(META_CART_LIMIT, v)).and_then(|v| v.parse().ok()))
+  }
+
+  pub fn set_cart_limit(&self, limit: Option<i64>) -> anyhow::Result<()> {
+    let value = limit.map_or(SETTING_OFF.to_string(), |n| n.to_string());
+    if !is_valid_setting(META_CART_LIMIT, &value) {
+      bail!("O limite do carrinho vai de {} a {}", CART_LIMIT_RANGE.start(), CART_LIMIT_RANGE.end());
+    }
+    self.set_synced_setting(META_CART_LIMIT, &value)
+  }
+
+  pub fn cart_usage(&self) -> anyhow::Result<CartUsage> {
+    let count = self.conn.query_row(
+      &format!("SELECT COUNT(*) FROM tasks WHERE {COUNTS_IN_CART}"), [], |r| r.get(0),
+    )?;
+    Ok(CartUsage { count, limit: self.cart_limit()? })
+  }
+
+  /// A tarefa mais antiga (id e título) que pode voltar à estante para abrir espaço para `entered`, que
+  /// acabou de entrar no carrinho. `None` se o carrinho cabe no limite ou se `entered` não conta para ele.
+  pub fn cart_overflow(&self, entered: i64) -> anyhow::Result<Option<(CartUsage, i64, String)>> {
+    let usage = self.cart_usage()?;
+    if !usage.is_over() {
+      return Ok(None);
+    }
+    Ok(self.conn.query_row(
+      &format!(
+        "SELECT task_id, task_title FROM tasks WHERE {COUNTS_IN_CART} AND task_id <> ?1
+          AND EXISTS (SELECT 1 FROM tasks WHERE {COUNTS_IN_CART} AND task_id = ?1)
+          ORDER BY created_at ASC, task_id ASC LIMIT 1"
+      ),
+      params![entered], |r| Ok((usage, r.get(0)?, r.get(1)?)),
+    ).optional()?)
   }
 
   /// Apaga o projeto; as tarefas ficam sem projeto (ON DELETE SET NULL) e as pastas são desvinculadas.
@@ -2105,5 +2212,91 @@ mod tests {
     let (enabled2, clock2) = db.private_by_default_with_clock().unwrap();
     assert!(!enabled2);
     assert!(clock2 > clock1);
+  }
+
+  fn cart_task(db: &Database, title: &str, created_by: &str, daily: bool, every: Option<i64>, status: Status) -> i64 {
+    db.add_task(NewTask { title, daily, status, created_by, repeat_every_days: every, ..Default::default() }).unwrap()
+  }
+
+  #[test]
+  fn cart_limit_counts_only_the_users_plain_tasks() {
+    let db = Database::open_in_memory().unwrap();
+    cart_task(&db, "conta", USER, false, None, Status::Cart);
+    cart_task(&db, "estante", USER, false, None, Status::Shelf);
+    cart_task(&db, "feita", USER, false, None, Status::Done);
+    cart_task(&db, "diária", USER, true, None, Status::Cart);
+    cart_task(&db, "periódica", USER, false, Some(3), Status::Cart);
+    cart_task(&db, "agente", "agent:claude", false, None, Status::Cart);
+    assert_eq!(db.cart_usage().unwrap(), CartUsage { count: 1, limit: None });
+
+    for bad in [0, 100, -1] {
+      assert!(db.set_cart_limit(Some(bad)).is_err());
+    }
+    for good in [1, 99] {
+      db.set_cart_limit(Some(good)).unwrap();
+      assert_eq!(db.cart_limit().unwrap(), Some(good));
+    }
+    db.set_cart_limit(None).unwrap();
+    assert_eq!(db.cart_limit().unwrap(), None);
+  }
+
+  #[test]
+  fn cart_overflow_suggests_the_oldest_other_task() {
+    let db = Database::open_in_memory().unwrap();
+    let agent = cart_task(&db, "agente", "agent:claude", false, None, Status::Cart);
+    let daily = cart_task(&db, "diária", USER, true, None, Status::Cart);
+    let newer = cart_task(&db, "nova", USER, false, None, Status::Cart);
+    let oldest = cart_task(&db, "antiga", USER, false, None, Status::Cart);
+    db.conn().execute("UPDATE tasks SET created_at = '2020-01-01 10:00:00' WHERE task_id = ?1", params![oldest]).unwrap();
+
+    assert_eq!(db.cart_overflow(newer).unwrap(), None, "sem limite");
+    db.set_cart_limit(Some(2)).unwrap();
+    assert_eq!(db.cart_overflow(newer).unwrap(), None, "no limite, ainda cabe");
+
+    db.set_cart_limit(Some(1)).unwrap();
+    let suggested = |id| db.cart_overflow(id).unwrap().map(|(usage, id, title)| (usage.count, id, title));
+    assert_eq!(suggested(newer), Some((2, oldest, "antiga".into())));
+    // Nunca sugere devolver a que acabou de entrar.
+    assert_eq!(suggested(oldest), Some((2, newer, "nova".into())));
+    // Com mais de uma candidata, vale a data de criação, não a ordem de id.
+    let middle = cart_task(&db, "do meio", USER, false, None, Status::Cart);
+    db.conn().execute("UPDATE tasks SET created_at = '2021-01-01 10:00:00' WHERE task_id = ?1", params![middle]).unwrap();
+    assert_eq!(suggested(newer), Some((3, oldest, "antiga".into())));
+    assert_eq!(suggested(oldest), Some((3, middle, "do meio".into())));
+    // Diárias e tarefas de agentes não contam, então a entrada delas não avisa.
+    assert_eq!((suggested(daily), suggested(agent)), (None, None));
+  }
+
+  #[test]
+  fn migration_18_makes_old_peers_pull_the_settings_again() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    register_sync_functions(&conn, &Arc::new(Mutex::new(Hlc::new(new_uuid())))).unwrap();
+    MIGRATIONS.to_version(&mut conn, 17).unwrap();
+    conn.execute(
+      "INSERT INTO sync_peers (peer_device, name, url, token, last_pulled, last_pushed) VALUES ('d', 'PC', 'u', 't', '5', '6')", [],
+    ).unwrap();
+    MIGRATIONS.to_version(&mut conn, 18).unwrap();
+    let cursors: (String, String) = conn.query_row(
+      "SELECT last_pulled, last_pushed FROM sync_peers", [], |r| Ok((r.get(0)?, r.get(1)?)),
+    ).unwrap();
+    assert_eq!(cursors, (String::new(), String::new()));
+  }
+
+  #[test]
+  fn cart_limit_clock_survives_reopening() {
+    let dir = std::env::temp_dir().join(format!("arca-cart-limit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("arca.db");
+    let db = Database::init(&path).unwrap();
+    let ahead = "9999999999999:00001:outro";
+    write_synced_setting(db.conn(), META_CART_LIMIT, "7", ahead).unwrap();
+    drop(db);
+    let db = Database::init(&path).unwrap();
+    db.set_cart_limit(Some(8)).unwrap();
+    let (value, clock) = db.synced_setting(META_CART_LIMIT).unwrap().unwrap();
+    assert_eq!(value, "8");
+    assert!(clock.as_str() > ahead, "{clock}");
+    drop(db);
+    std::fs::remove_dir_all(&dir).unwrap();
   }
 }

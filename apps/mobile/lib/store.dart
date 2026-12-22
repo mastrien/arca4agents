@@ -138,7 +138,8 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     reload();
   }
 
-  Future<bool> addTask({
+  /// Id da tarefa criada, ou nulo se falhou (o erro fica em [error]).
+  Future<int?> addTask({
     required String title,
     String? due,
     String? project,
@@ -146,18 +147,34 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     String status = 'CART',
     int? repeatEveryDays,
     String? repeatAnchor,
-  }) =>
-      run(() => arca.addTask(
-            input: jsonEncode({
-              'title': title,
-              'due': due,
-              'project': project,
-              'daily': daily,
-              'status': status,
-              'repeat_every_days': ?repeatEveryDays,
-              if (repeatAnchor != null && repeatAnchor.isNotEmpty) 'repeat_anchor': repeatAnchor,
-            }),
-          ));
+  }) async {
+    int? id;
+    await run(() async {
+      id = (await arca.addTask(
+        input: jsonEncode({
+          'title': title,
+          'due': due,
+          'project': project,
+          'daily': daily,
+          'status': status,
+          'repeat_every_days': ?repeatEveryDays,
+          if (repeatAnchor != null && repeatAnchor.isNotEmpty) 'repeat_anchor': repeatAnchor,
+        }),
+      ))
+          .toInt();
+    });
+    return id;
+  }
+
+  /// Aviso a mostrar depois que a tarefa [id] entrou no carrinho; nulo se está dentro do limite.
+  Future<CartOverflow?> cartOverflow(int id) async {
+    try {
+      final json = jsonDecode(await arca.cartOverflow(id: id));
+      return json == null ? null : CartOverflow.fromJson(json);
+    } catch (_) {
+      return null; // é só um aviso: a tarefa já entrou no carrinho
+    }
+  }
 
   Future<bool> editTask(
     int id, {
@@ -229,6 +246,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
   Future<bool> setMuted(int id, bool muted) => run(() => arca.editProject(id: id, changes: jsonEncode({'muted': muted})));
   Future<bool> setPrivate(int id, bool isPrivate) => run(() => arca.editProject(id: id, changes: jsonEncode({'private': isPrivate})));
   Future<bool> setPrivateDefault(bool enabled) => run(() => arca.setPrivateDefault(enabled: enabled));
+  Future<bool> setCartLimit(int? limit) => run(() => arca.setCartLimit(limit: limit));
   Future<bool> setTaskSort(String sort) => run(() => arca.setTaskSort(sort: sort));
   Future<bool> deleteProject(int id) => run(() => arca.deleteProject(id: id));
 

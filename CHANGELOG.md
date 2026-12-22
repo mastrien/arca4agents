@@ -7,6 +7,7 @@ Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e 
 - **Idade das tarefas:** cada tarefa da estante e do carrinho mostra há quanto tempo foi criada ("há 10 dias", "há 2 semanas") no desktop, no celular, no `arca list` e no `arca board`. Diárias, periódicas e concluídas não mostram. No desktop, passar o mouse mostra a data exata.
 - **Ordem das tarefas:** escolha se a estante e o carrinho começam pelas mais antigas (padrão), pelas mais novas ou pelo prazo mais próximo, em Configurações (desktop), em Mais (celular) ou com `arca config sort oldest|newest|due`. Vale por aparelho, e as diárias continuam no topo. No desktop, o número do cartão agora é sempre a posição do `arca list`, então só aparece no filtro "Minhas".
 - **Decisões entregues ao agente:** com o comando novo `arca context` nos hooks, o agente recebe sozinho as respostas que você já deu aos pedidos de decisão dele, uma vez por sessão (e de novo se você editar). Funciona no Claude Code, no Codex e no Antigravity; o README mostra a configuração.
+- **Limite do carrinho:** escolha quantas tarefas quer no carrinho (1 a 99), em Configurações (desktop), em Mais (celular) ou com `arca config cart-limit <n|none>`. A contagem passa a aparecer como `5/7`, em vermelho quando passa, e ao pôr mais uma o app sugere devolver a mais antiga à estante, sem bloquear nada. Conta só as suas tarefas, sem diárias nem periódicas. Vem desligado e sincroniza entre PC e celular.
 
 ## v0.14.3 — 2026-12-21
 

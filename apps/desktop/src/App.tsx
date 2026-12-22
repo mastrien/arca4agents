@@ -9,6 +9,7 @@ import {
   api,
   Authors,
   Board,
+  CartOverflow,
   ChangelogView,
   HistoryView,
   Policy,
@@ -106,6 +107,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
   const [error, setError] = useState<string | null>(null);
+  const [cartWarning, setCartWarning] = useState<CartOverflow | null>(null);
 
   const togglePalette = useCallback(() => setPaletteOpen((open) => !open), []);
   useCommandPaletteShortcut(togglePalette);
@@ -147,6 +149,19 @@ export default function App() {
       await refresh();
     },
     [refresh],
+  );
+
+  // Depois que uma tarefa entra no carrinho: mostra (ou tira) o aviso de limite.
+  const checkCart = useCallback(async (id: number) => setCartWarning(await api.cartOverflow(id)), []);
+
+  const moveTask = useCallback(
+    (id: number, status: Status) =>
+      run(async () => {
+        await api.moveTask(id, status);
+        if (status === "CART") await checkCart(id);
+        else setCartWarning(null);
+      }),
+    [run, checkCart],
   );
 
   const focusElement = useCallback((id: string) => {
@@ -547,6 +562,20 @@ export default function App() {
             {error}
           </button>
         )}
+        {/* O aviso some se o carrinho voltar ao limite por outro caminho (edição, celular, CLI). */}
+        {cartWarning && board.cart_limit !== null && board.cart_count > board.cart_limit && (
+          <div className="cart-warning" role="status">
+            <span>
+              {cartWarning.message} A mais antiga é “{cartWarning.task_title}”.
+            </span>
+            <button type="button" onClick={() => moveTask(cartWarning.task_id, "SHELF")}>
+              Devolver à estante
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => setCartWarning(null)}>
+              Fechar
+            </button>
+          </div>
+        )}
 
         {view === "stats" ? (
           <Stats onBack={() => setView("board")} />
@@ -563,6 +592,13 @@ export default function App() {
             onThemeMode={(mode) => void changeThemeMode(mode)}
             onPrivateDefault={(enabled) => run(() => api.setPrivateDefault(enabled))}
             onTaskSort={(sort) => run(() => api.setTaskSort(sort))}
+            cartLimit={board.cart_limit}
+            onCartLimit={(limit) =>
+              run(async () => {
+                await api.setCartLimit(limit);
+                setCartWarning(null);
+              })
+            }
             onOpenChangelog={() => void openChangelog()}
           />
         ) : view === "decisions" ? (
@@ -586,13 +622,22 @@ export default function App() {
               <UpcomingStrip items={board.upcoming_soon} onOpen={() => setView("dates")} />
             )}
 
-            <AddBar projects={board.projects} defaultProject={project} onAdd={(input) => run(() => api.addTask(input))} />
+            <AddBar
+              projects={board.projects}
+              defaultProject={project}
+              onAdd={(input) =>
+                run(async () => {
+                  const id = await api.addTask(input);
+                  if (input.status === "CART") await checkCart(id);
+                })
+              }
+            />
 
             <div className="layout">
               <section className="columns" aria-label="Quadro">
-                <Column kind="shelf" title="Estante" hint="fica pra depois" status="SHELF" tasks={board.shelf} run={run} onEdit={edit} showProject={!project} />
-                <Column kind="cart" title="Carrinho" hint="o que fica por perto" status="CART" tasks={board.cart} run={run} onEdit={edit} showProject={!project} />
-                <Column kind="done" title="Feito hoje" hint="vai pro histórico amanhã" status="DONE" tasks={board.done} run={run} onEdit={edit} showProject={!project} />
+                <Column kind="shelf" title="Estante" hint="fica pra depois" status="SHELF" tasks={board.shelf} run={run} moveTask={moveTask} onEdit={edit} showProject={!project} />
+                <Column kind="cart" title="Carrinho" hint="o que fica por perto" status="CART" tasks={board.cart} usage={board} run={run} moveTask={moveTask} onEdit={edit} showProject={!project} />
+                <Column kind="done" title="Feito hoje" hint="vai pro histórico amanhã" status="DONE" tasks={board.done} run={run} moveTask={moveTask} onEdit={edit} showProject={!project} />
               </section>
               <aside className="side">
                 {board.pending_decisions.length > 0 && (
@@ -1159,9 +1204,12 @@ function AddBar({ projects, defaultProject, onAdd }: { projects: ProjectView[]; 
 // ---------- Colunas e cartões ----------
 
 type Run = (action: () => Promise<unknown>) => Promise<void>;
+type MoveTask = (id: number, status: Status) => Promise<void>;
 
-function Column({ kind, title, hint, status, tasks, run, onEdit, showProject }: { kind: string; title: string; hint: string; status: Status; tasks: TaskView[]; run: Run; onEdit: (task: TaskView) => void; showProject: boolean }) {
+function Column({ kind, title, hint, status, tasks, usage, run, moveTask, onEdit, showProject }: { kind: string; title: string; hint: string; status: Status; tasks: TaskView[]; usage?: Pick<Board, "cart_count" | "cart_limit">; run: Run; moveTask: MoveTask; onEdit: (task: TaskView) => void; showProject: boolean }) {
   const [over, setOver] = useState(false);
+  const limit = usage?.cart_limit ?? null;
+  const count = usage?.cart_count ?? 0;
   return (
     <div
       className={`column ${kind} ${over ? "over" : ""}`}
@@ -1175,12 +1223,18 @@ function Column({ kind, title, hint, status, tasks, run, onEdit, showProject }: 
         setOver(false);
         const id = Number(e.dataTransfer.getData("text/arca-task"));
         const from = e.dataTransfer.getData("text/arca-status");
-        if (id && from !== status) run(() => api.moveTask(id, status));
+        if (id && from !== status) void moveTask(id, status);
       }}
     >
       <div className="column-head">
         <h2>{title}</h2>
-        <span className="count">{tasks.length}</span>
+        {limit === null ? (
+          <span className="count">{tasks.length}</span>
+        ) : (
+          <span className={`count ${count > limit ? "over-limit" : ""}`} title={`${count} tarefas suas no carrinho inteiro, limite de ${limit}. Diárias e periódicas não contam.`}>
+            {count}/{limit}
+          </span>
+        )}
         <span className="hint">{hint}</span>
       </div>
       {/* A lista cresce até o espaço disponível e depois rola; o cabeçalho fica fixo. */}
@@ -1188,9 +1242,9 @@ function Column({ kind, title, hint, status, tasks, run, onEdit, showProject }: 
         {tasks.length === 0 && <div className="empty">vazio</div>}
         {tasks.map((task) =>
           status === "DONE" ? (
-            <DoneRow key={task.id} task={task} run={run} showProject={showProject} />
+            <DoneRow key={task.id} task={task} moveTask={moveTask} showProject={showProject} />
           ) : (
-            <Card key={task.id} task={task} run={run} onEdit={onEdit} showProject={showProject} />
+            <Card key={task.id} task={task} run={run} moveTask={moveTask} onEdit={onEdit} showProject={showProject} />
           ),
         )}
       </div>
@@ -1221,7 +1275,7 @@ function StreakBadge({ streak }: { streak: number }) {
   );
 }
 
-function Card({ task, run, onEdit, showProject }: { task: TaskView; run: Run; onEdit: (task: TaskView) => void; showProject: boolean }) {
+function Card({ task, run, moveTask, onEdit, showProject }: { task: TaskView; run: Run; moveTask: MoveTask; onEdit: (task: TaskView) => void; showProject: boolean }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const working = task.working_agents.length > 0;
 
@@ -1267,9 +1321,9 @@ function Card({ task, run, onEdit, showProject }: { task: TaskView; run: Run; on
         </div>
       )}
       <div className="actions">
-        {task.status === "SHELF" && <button onClick={() => run(() => api.moveTask(task.id, "CART"))}>→ carrinho</button>}
-        {task.status === "CART" && <button onClick={() => run(() => api.moveTask(task.id, "SHELF"))}>← estante</button>}
-        <button className="primary" onClick={() => run(() => api.moveTask(task.id, "DONE"))}>
+        {task.status === "SHELF" && <button onClick={() => moveTask(task.id, "CART")}>→ carrinho</button>}
+        {task.status === "CART" && <button onClick={() => moveTask(task.id, "SHELF")}>← estante</button>}
+        <button className="primary" onClick={() => moveTask(task.id, "DONE")}>
           Concluir
         </button>
         <button onClick={() => onEdit(task)}>Editar</button>
@@ -1285,7 +1339,7 @@ function Card({ task, run, onEdit, showProject }: { task: TaskView; run: Run; on
   );
 }
 
-function DoneRow({ task, run, showProject }: { task: TaskView; run: Run; showProject: boolean }) {
+function DoneRow({ task, moveTask, showProject }: { task: TaskView; moveTask: MoveTask; showProject: boolean }) {
   const details = [
     showProject ? task.project : null,
     task.daily
@@ -1310,7 +1364,7 @@ function DoneRow({ task, run, showProject }: { task: TaskView; run: Run; showPro
           </span>
         )}
       </div>
-      <button className="reopen" onClick={() => run(() => api.moveTask(task.id, "CART"))} title="Voltar ao carrinho">
+      <button className="reopen" onClick={() => moveTask(task.id, "CART")} title="Voltar ao carrinho">
         reabrir
       </button>
     </article>
