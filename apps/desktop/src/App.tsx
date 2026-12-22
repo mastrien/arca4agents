@@ -790,6 +790,12 @@ const ICONS = {
       <path d="M12 8v4l3 2" />
     </>
   ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
   close: <path d="M6 6l12 12M18 6L6 18" />,
   check: <path d="M5 12l5 5L20 7" />,
   repeat: (
@@ -1241,6 +1247,12 @@ function Card({ task, position, run, onEdit, showProject }: { task: TaskView; po
           </span>
         )}
         {task.due_label && <span className={`due ${task.due_state ?? ""}`}>{task.due_label}</span>}
+        {task.age_label && (
+          <span className="meta-age" title={`Criada em ${task.created_label}`}>
+            <Icon name="clock" size={12} />
+            {task.age_label}
+          </span>
+        )}
         {task.agent && <AgentChip agent={task.agent} />}
         <span className="mono id">#{task.id}</span>
       </div>

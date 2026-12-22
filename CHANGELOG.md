@@ -2,6 +2,10 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
+## Próxima versão
+
+- **Idade das tarefas:** cada tarefa da estante e do carrinho mostra há quanto tempo foi criada ("há 10 dias", "há 2 semanas") no desktop, no celular, no `arca list` e no `arca board`. Diárias, periódicas e concluídas não mostram. No desktop, passar o mouse mostra a data exata.
+
 ## v0.14.3 — 2026-12-21
 
 - **Projetos privados e padrão privado no MCP:** projetos podem ser marcados como privados (completamente invisíveis e inacessíveis via MCP, sem vazar existência ou nome), e o padrão global **Privado por padrão** oculta tarefas e decisões sem projeto do MCP além de fazer novos projetos nascerem privados (desktop, celular, CLI `arca project private|public` / `arca config private-default` e sincronização).

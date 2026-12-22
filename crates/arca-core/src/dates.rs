@@ -102,6 +102,21 @@ pub fn humanize_ago(then: NaiveDateTime, now: NaiveDateTime) -> String {
   }
 }
 
+/// Idade em dias de calendário: "hoje", "há 1 dia", "há 13 dias", "há 2 semanas", "há 3 meses",
+/// "há 2 anos". Arredonda sempre para baixo; uma data no futuro (relógio errado em outro aparelho)
+/// vale "hoje".
+pub fn humanize_age(created: NaiveDate, today: NaiveDate) -> String {
+  let days = (today - created).num_days();
+  let (count, singular, plural) = match days {
+    ..=0 => return "hoje".to_string(),
+    1..=13 => (days, "dia", "dias"),
+    14..=59 => (days / 7, "semana", "semanas"),
+    60..=729 => (days / 30, "mês", "meses"),
+    _ => (days / 365, "ano", "anos"),
+  };
+  format!("há {count} {}", if count == 1 { singular } else { plural })
+}
+
 pub fn parse_datetime(s: &str) -> Option<NaiveDateTime> {
   NaiveDateTime::parse_from_str(s, DATETIME_FORMAT).ok()
 }
@@ -207,6 +222,23 @@ mod tests {
     assert_eq!(humanize_ago(parse_datetime("2026-10-29 11:55:00").unwrap(), now), "há 5 min");
     assert_eq!(humanize_ago(parse_datetime("2026-10-29 07:00:00").unwrap(), now), "há 5h");
     assert_eq!(humanize_ago(parse_datetime("2026-10-26 12:00:00").unwrap(), now), "há 3 dias");
+  }
+
+  #[test]
+  fn humanizes_age_by_calendar_days() {
+    let today = d("2026-12-22");
+    let age = |days: i64| humanize_age(today - Duration::days(days), today);
+    for (days, expected) in [
+      (0, "hoje"), (1, "há 1 dia"), (2, "há 2 dias"), (13, "há 13 dias"),
+      (14, "há 2 semanas"), (59, "há 8 semanas"),
+      (60, "há 2 meses"), (729, "há 24 meses"),
+      (730, "há 2 anos"), (1095, "há 3 anos"),
+    ] {
+      assert_eq!(age(days), expected, "{days} dias");
+    }
+    // Relógio adiantado em outro aparelho.
+    assert_eq!(age(-1), "hoje");
+    assert_eq!(age(-400), "hoje");
   }
 
   #[test]

@@ -41,7 +41,7 @@ fn due_tag(due: NaiveDate, today: NaiveDate) -> ColoredString {
   }
 }
 
-/// Etiquetas de uma tarefa: daily, done, prazo, projeto e autor (conforme o estilo).
+/// Etiquetas de uma tarefa: daily, done, prazo, idade, projeto e autor (conforme o estilo).
 fn task_tags(task: &Task, style: &ListStyle, show_done: bool) -> Vec<ColoredString> {
   let mut tags = Vec::new();
   if task.daily {
@@ -60,6 +60,9 @@ fn task_tags(task: &Task, style: &ListStyle, show_done: bool) -> Vec<ColoredStri
   }
   if let Some(due) = task.due_date {
     tags.push(due_tag(due, style.today));
+  }
+  if let Some(age) = task.age_label(style.today) {
+    tags.push(format!("criada {age}").dimmed());
   }
   if style.show_project && let Some(project) = &task.project_name {
     tags.push(format!("@{project}").magenta());
@@ -545,6 +548,21 @@ pub fn render_upcoming(items: &[UpcomingItemView]) {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn tags_show_the_age_of_open_tasks() {
+    use crate::persistence::{Database, NewTask, USER};
+    let db = Database::open_in_memory().unwrap();
+    let id = db.add_task(NewTask { title: "x", created_by: USER, ..Default::default() }).unwrap();
+    let today = dates::today();
+    let created = format!("{} 08:00:00", today - chrono::Duration::days(21));
+    db.conn().execute("UPDATE tasks SET created_at = ?1", [&created]).unwrap();
+    let style = ListStyle { show_id: true, show_project: true, show_author: false, today, streaks: HashMap::new() };
+    let tags = |show_done| join_tags(task_tags(&db.get_task(id).unwrap(), &style, show_done));
+    assert!(tags(true).contains("criada há 3 semanas"));
+    db.change_task_status(id, Status::Done).unwrap();
+    assert!(!tags(true).contains("criada"));
+  }
 
   #[test]
   fn shortens_session_ids() {

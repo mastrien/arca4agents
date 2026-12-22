@@ -16,6 +16,8 @@ class TaskView {
   final int? repeatEveryDays;
   final String? repeatAnchor;
   final String? repeatLabel;
+  /// "há 10 dias"; nulo nas concluídas, diárias e periódicas.
+  final String? ageLabel;
   final String? nextRepeatDate;
 
   TaskView.fromJson(Map<String, dynamic> j)
@@ -34,6 +36,7 @@ class TaskView {
         repeatEveryDays = (j['repeat_every_days'] as num?)?.toInt(),
         repeatAnchor = j['repeat_anchor'],
         repeatLabel = j['repeat_label'],
+        ageLabel = j['age_label'],
         nextRepeatDate = j['next_repeat_date'];
 }
 

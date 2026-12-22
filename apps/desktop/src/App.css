@@ -759,7 +759,8 @@ button.icon.tiny {
 }
 
 .meta-project,
-.meta-daily {
+.meta-daily,
+.meta-age {
   display: inline-flex;
   align-items: center;
   gap: 5px;
