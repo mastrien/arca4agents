@@ -2427,6 +2427,60 @@ mod late_tests {
   }
 
   #[test]
+  fn repeated_or_older_tombstones_change_nothing() {
+    let db = Database::open_in_memory().unwrap();
+    let receive = |clock: &str| {
+      let tombstones = vec![Tombstone { entity: "task".into(), uuid: "u".into(), sync_clock: clock.into() }];
+      apply(&db, &ChangeSet { tombstones, ..Default::default() }, false).unwrap();
+      let stored = changes_since(&db, "", None, false).unwrap();
+      (stored.tombstones[0].sync_clock.clone(), stored.cursor)
+    };
+    let first = receive("0000000000002:00000:a");
+    assert_eq!(first.0, "0000000000002:00000:a");
+    assert_eq!(receive("0000000000002:00000:a"), first);
+    assert_eq!(receive("0000000000001:00000:a"), first);
+    let newer = receive("0000000000003:00000:a");
+    assert_eq!(newer.0, "0000000000003:00000:a");
+    assert!(newer.1 > first.1);
+  }
+
+  #[test]
+  fn every_table_sends_what_arrived_late() {
+    let db = Database::open_in_memory().unwrap();
+    db.conn().execute_batch(
+      "INSERT INTO projects (project_name) VALUES ('p');
+      INSERT INTO tasks (task_title) VALUES ('a'), ('b');
+      INSERT INTO task_links (task_id, blocker_id, created_by) VALUES (1, 2, 'user');
+      INSERT INTO task_history (task_history_title, task_history_date) VALUES ('h', '2026-12-01 10:00:00');
+      INSERT INTO suggestions (task_id, created_by, action) VALUES (1, 'agent:x', 'DONE');
+      INSERT INTO birthdays (person_name, birth_month, birth_day) VALUES ('n', 1, 2);
+      INSERT INTO tracked_dates (title, target_date) VALUES ('d', '2026-12-01');
+      INSERT INTO decisions (title, kind, created_by) VALUES ('q', 'APPROVAL', 'agent:x');
+      INSERT INTO decision_attachments (decision_id, kind, content_text) VALUES (1, 'MERMAID', 'graph');
+      INSERT INTO sync_tombstones (entity, uuid, sync_clock) VALUES ('task', 'u', arca_clock());",
+    ).unwrap();
+    db.set_cart_limit(Some(7)).unwrap();
+    db.set_private_by_default(true).unwrap();
+    let all = changes_since(&db, "", None, false).unwrap();
+    assert!(changes_since(&db, &all.cursor, None, false).unwrap().is_empty());
+
+    // Tudo chega de novo, depois do cursor.
+    let clocks = "SELECT sync_clock AS c FROM projects UNION SELECT sync_clock FROM tasks UNION SELECT sync_clock FROM task_links
+      UNION SELECT sync_clock FROM task_history UNION SELECT sync_clock FROM suggestions UNION SELECT sync_clock FROM birthdays
+      UNION SELECT sync_clock FROM tracked_dates UNION SELECT sync_clock FROM decisions UNION SELECT sync_clock FROM decision_attachments
+      UNION SELECT sync_clock FROM sync_tombstones UNION SELECT value FROM app_meta WHERE key LIKE '%\\_clock' ESCAPE '\\'";
+    db.conn().execute(&format!("INSERT INTO sync_arrivals SELECT c, (SELECT arca_clock()) FROM ({clocks})"), []).unwrap();
+    let mut late = changes_since(&db, &all.cursor, None, false).unwrap();
+    assert!(late.cursor > all.cursor);
+    late.cursor = all.cursor.clone();
+    assert_eq!(serde_json::to_value(&late).unwrap(), serde_json::to_value(&all).unwrap());
+    let sizes = [all.projects.len(), all.tasks.len(), all.task_links.len(), all.history.len(), all.suggestions.len(), all.birthdays.len(),
+      all.tracked_dates.len(), all.decisions.len(), all.decision_attachments.len(), all.tombstones.len(), all.settings.len()];
+    assert_eq!(sizes, [1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+    assert!(all.private_default.is_some());
+  }
+
+  #[test]
   fn a_phone_carries_late_changes_from_one_pc_to_another() {
     let (home, work) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
     let mut phone = Phone::new();
