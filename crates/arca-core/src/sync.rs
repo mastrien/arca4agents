@@ -277,8 +277,15 @@ pub struct ApplyReport {
 /// Linhas com relógio maior que `since`, sem as escritas feitas por `exclude_device`
 /// (que já as tem). `include_sessions` acrescenta as sessões de agentes recentes.
 pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, include_sessions: bool) -> Result<ChangeSet> {
-  let conn = db.conn();
-  let mut cursor = since.to_string();
+  // Uma leitura só: uma escrita de outro processo entre duas consultas ficaria fora do conjunto e atrás do cursor.
+  let conn = db.conn().unchecked_transaction()?;
+  // Cobre também o que chegou e não vai, por ser do próprio destino.
+  let mut cursor: String = conn.query_row("SELECT MAX(?1, COALESCE(MAX(arrived_at), '')) FROM sync_arrivals", params![since], |r| r.get(0))?;
+  let is_new = |clock: &str| -> Result<bool> {
+    Ok(clock > since || conn.query_row(
+      "SELECT EXISTS(SELECT 1 FROM sync_arrivals WHERE sync_clock = ?1 AND arrived_at > ?2)", params![clock, since], |r| r.get(0),
+    )?)
+  };
   let mut keep = |clock: &str| {
     if clock > cursor.as_str() {
       cursor = clock.to_string();
@@ -290,7 +297,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
 
   let mut stmt = conn.prepare(
     "SELECT uuid, project_name, agent_policy, active_window_minutes, created_at, sync_clock, muted, private
-      FROM projects WHERE sync_clock > ?1 ORDER BY sync_clock",
+      FROM projects WHERE (sync_clock > ?1 OR sync_clock IN (SELECT sync_clock FROM sync_arrivals WHERE arrived_at > ?1)) ORDER BY sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(ProjectRow {
     uuid: r.get(0)?, name: r.get(1)?, agent_policy: r.get(2)?, active_window_minutes: r.get(3)?,
@@ -304,7 +311,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
     "SELECT t.uuid, t.task_title, t.task_status, t.task_is_daily, t.created_at, t.updated_at, t.due_date,
         t.done_at, p.uuid, t.created_by, t.sync_clock, t.repeat_every_days, t.repeat_anchor, t.carted_at, t.notes
       FROM tasks t LEFT JOIN projects p ON p.project_id = t.project_id
-      WHERE t.sync_clock > ?1 ORDER BY t.sync_clock",
+      WHERE (t.sync_clock > ?1 OR t.sync_clock IN (SELECT sync_clock FROM sync_arrivals WHERE arrived_at > ?1)) ORDER BY t.sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(TaskRow {
     uuid: r.get(0)?, title: r.get(1)?, status: r.get(2)?, daily: r.get(3)?, created_at: r.get(4)?,
@@ -323,7 +330,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
     "SELECT h.uuid, h.task_history_title, h.task_history_is_daily, h.task_history_date, h.task_history_due_date,
         p.uuid, h.task_history_created_by, h.sync_clock, h.task_history_repeat_every_days, h.task_history_notes
       FROM task_history h LEFT JOIN projects p ON p.project_id = h.task_history_project_id
-      WHERE h.sync_clock > ?1 ORDER BY h.sync_clock",
+      WHERE (h.sync_clock > ?1 OR h.sync_clock IN (SELECT sync_clock FROM sync_arrivals WHERE arrived_at > ?1)) ORDER BY h.sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(HistoryRow {
     uuid: r.get(0)?, title: r.get(1)?, daily: r.get(2)?, date: r.get(3)?, due_date: r.get(4)?,
@@ -337,7 +344,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
   let mut stmt = conn.prepare(
     "SELECT s.uuid, t.uuid, s.created_by, s.action, s.payload, s.reason, s.state, s.created_at, s.resolved_at, s.sync_clock
       FROM suggestions s JOIN tasks t ON t.task_id = s.task_id
-      WHERE s.sync_clock > ?1 ORDER BY s.sync_clock",
+      WHERE (s.sync_clock > ?1 OR s.sync_clock IN (SELECT sync_clock FROM sync_arrivals WHERE arrived_at > ?1)) ORDER BY s.sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(SuggestionRow {
     uuid: r.get(0)?, task_uuid: r.get(1)?, created_by: r.get(2)?, action: r.get(3)?, payload: r.get(4)?,
@@ -350,7 +357,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
   let mut stmt = conn.prepare(
     "SELECT l.uuid, t.uuid, b.uuid, l.created_by, l.created_at, l.sync_clock
       FROM task_links l JOIN tasks t ON t.task_id = l.task_id JOIN tasks b ON b.task_id = l.blocker_id
-      WHERE l.sync_clock > ?1 ORDER BY l.sync_clock",
+      WHERE (l.sync_clock > ?1 OR l.sync_clock IN (SELECT sync_clock FROM sync_arrivals WHERE arrived_at > ?1)) ORDER BY l.sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(TaskLinkRow {
     uuid: r.get(0)?, task_uuid: r.get(1)?, blocker_uuid: r.get(2)?, created_by: r.get(3)?, created_at: r.get(4)?,
@@ -362,7 +369,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
 
   let mut stmt = conn.prepare(
     "SELECT uuid, person_name, group_name, birth_month, birth_day, birth_year, note, created_at, sync_clock
-      FROM birthdays WHERE sync_clock > ?1 ORDER BY sync_clock",
+      FROM birthdays WHERE (sync_clock > ?1 OR sync_clock IN (SELECT sync_clock FROM sync_arrivals WHERE arrived_at > ?1)) ORDER BY sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(BirthdayRow {
     uuid: r.get(0)?, name: r.get(1)?, group: r.get(2)?, month: r.get(3)?, day: r.get(4)?,
@@ -375,7 +382,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
   let mut stmt = conn.prepare(
     "SELECT d.uuid, d.title, d.target_date, p.uuid, d.note, d.created_at, d.sync_clock
       FROM tracked_dates d LEFT JOIN projects p ON p.project_id = d.project_id
-      WHERE d.sync_clock > ?1 ORDER BY d.sync_clock",
+      WHERE (d.sync_clock > ?1 OR d.sync_clock IN (SELECT sync_clock FROM sync_arrivals WHERE arrived_at > ?1)) ORDER BY d.sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(TrackedDateRow {
     uuid: r.get(0)?, title: r.get(1)?, target_date: r.get(2)?, project_uuid: r.get(3)?,
@@ -392,7 +399,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
       FROM decisions d
         LEFT JOIN projects p ON p.project_id = d.project_id
         LEFT JOIN tasks t ON t.task_id = d.task_id
-      WHERE d.sync_clock > ?1 ORDER BY d.sync_clock",
+      WHERE (d.sync_clock > ?1 OR d.sync_clock IN (SELECT sync_clock FROM sync_arrivals WHERE arrived_at > ?1)) ORDER BY d.sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(DecisionRow {
     uuid: r.get(0)?,
@@ -421,7 +428,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
     "SELECT a.uuid, d.uuid, a.kind, a.label, a.mime_type, a.content_text, a.content_blob,
         a.sort_order, a.created_at, a.sync_clock
       FROM decision_attachments a JOIN decisions d ON d.decision_id = a.decision_id
-      WHERE a.sync_clock > ?1 ORDER BY a.sync_clock",
+      WHERE (a.sync_clock > ?1 OR a.sync_clock IN (SELECT sync_clock FROM sync_arrivals WHERE arrived_at > ?1)) ORDER BY a.sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| {
     let blob: Option<Vec<u8>> = r.get(6)?;
@@ -443,7 +450,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
   }
 
   let mut stmt = conn.prepare(
-    "SELECT entity, uuid, sync_clock FROM sync_tombstones WHERE sync_clock > ?1 ORDER BY sync_clock",
+    "SELECT entity, uuid, sync_clock FROM sync_tombstones WHERE (sync_clock > ?1 OR sync_clock IN (SELECT sync_clock FROM sync_arrivals WHERE arrived_at > ?1)) ORDER BY sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(Tombstone { entity: r.get(0)?, uuid: r.get(1)?, sync_clock: r.get(2)? }))? {
     let row = row?;
@@ -451,7 +458,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
   }
 
   if let (val, Some(clock)) = db.private_by_default_with_clock()?
-    && clock.as_str() > since
+    && is_new(&clock)?
     && keep(&clock)
   {
     set.private_default = Some(SyncedBoolSetting { value: val, sync_clock: clock });
@@ -459,7 +466,7 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
 
   for key in persistence::SYNCED_SETTINGS {
     if let Some((value, sync_clock)) = db.synced_setting(key)?
-      && sync_clock.as_str() > since
+      && is_new(&sync_clock)?
       && keep(&sync_clock)
     {
       set.settings.push(SettingRow { key: key.to_string(), value, sync_clock });
@@ -535,6 +542,16 @@ fn free_project_name(conn: &Connection, name: &str, except_id: Option<i64>) -> R
   }
 }
 
+/// Conta uma linha recebida. A que mudou algo aqui entra em `arrived`, para seguir aos outros aparelhos.
+fn count<'a>(report: &mut ApplyReport, arrived: &mut Vec<&'a str>, applied: bool, clock: &'a str) {
+  if applied {
+    report.applied += 1;
+    arrived.push(clock);
+  } else {
+    report.skipped += 1;
+  }
+}
+
 /// Aplica um conjunto de mudanças vindo de outro dispositivo. Sessões só são aceitas com
 /// `accept_sessions` (no celular). Depois arquiva o que estiver concluído antes de hoje.
 pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<ApplyReport> {
@@ -544,7 +561,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
   }
 
   let tx = Transaction::new_unchecked(db.conn(), TransactionBehavior::Immediate)?;
-  let mut count = |applied: bool| if applied { report.applied += 1 } else { report.skipped += 1 };
+  let mut arrived: Vec<&str> = Vec::new();
 
   for row in &set.projects {
     let applied = match local_clock(&tx, "projects", &row.uuid)? {
@@ -590,7 +607,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
         true
       }
     };
-    count(applied);
+    count(&mut report, &mut arrived, applied, &row.sync_clock);
   }
 
   for row in &set.tasks {
@@ -601,7 +618,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
     );
     let conflicting_repeat = row.daily && matches!(row.repeat_every_days, Some(Some(_)));
     if invalid_repeat || invalid_anchor || conflicting_repeat {
-      count(false);
+      report.skipped += 1;
       continue;
     }
     let (set_repeat_days, repeat_days) = match row.repeat_every_days {
@@ -691,7 +708,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
         true
       }
     };
-    count(applied);
+    count(&mut report, &mut arrived, applied, &row.sync_clock);
   }
 
   // O histórico só cresce: uma linha que já existe não muda, a não ser para completar as notas que uma
@@ -724,12 +741,12 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       )?;
       true
     };
-    count(applied);
+    count(&mut report, &mut arrived, applied, &row.sync_clock);
   }
 
   for row in &set.suggestions {
     let Some(task_id) = local_id(&tx, "tasks", "task_id", Some(&row.task_uuid))? else {
-      count(false);
+      report.skipped += 1;
       continue;
     };
     let applied = match local_clock(&tx, "suggestions", &row.uuid)? {
@@ -755,7 +772,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
         true
       }
     };
-    count(applied);
+    count(&mut report, &mut arrived, applied, &row.sync_clock);
   }
 
   // Depois das tarefas: a ligação precisa das duas. Os ciclos saem no fim, com as lápides aplicadas.
@@ -765,7 +782,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       local_id(&tx, "tasks", "task_id", Some(&row.blocker_uuid))?,
     );
     let (Some(task_id), Some(blocker_id)) = ids else {
-      count(false);
+      report.skipped += 1;
       continue;
     };
     let known = local_clock(&tx, "task_links", &row.uuid)?.is_some()
@@ -777,7 +794,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
           FROM tasks WHERE task_id = ?2 AND task_is_daily = 0 AND repeat_every_days IS NULL",
       params![task_id, blocker_id, row.created_by, row.created_at, row.uuid, row.sync_clock],
     )? > 0;
-    count(applied);
+    count(&mut report, &mut arrived, applied, &row.sync_clock);
   }
 
   for row in &set.birthdays {
@@ -785,7 +802,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
     if name.is_empty()
       || dates::validate_birthday(row.month, row.day, row.year, dates::today()).is_err()
     {
-      count(false);
+      report.skipped += 1;
       continue;
     }
     let group = match row.group.trim() {
@@ -813,7 +830,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
         true
       }
     };
-    count(applied);
+    count(&mut report, &mut arrived, applied, &row.sync_clock);
   }
 
   for row in &set.tracked_dates {
@@ -821,7 +838,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
     if title.is_empty()
       || chrono::NaiveDate::parse_from_str(&row.target_date, dates::DATE_FORMAT).is_err()
     {
-      count(false);
+      report.skipped += 1;
       continue;
     }
     let project_id = local_id(&tx, "projects", "project_id", row.project_uuid.as_deref())?;
@@ -845,7 +862,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
         true
       }
     };
-    count(applied);
+    count(&mut report, &mut arrived, applied, &row.sync_clock);
   }
 
   for row in &set.decisions {
@@ -865,11 +882,11 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
     let context_ok = row.context.as_deref().is_none_or(|c| c.chars().count() <= MAX_CONTEXT);
     let notes_ok = row.notes.as_deref().is_none_or(|n| n.chars().count() <= MAX_NOTES);
     let (Some(kind), Some(state)) = (kind_ok, state_ok) else {
-      count(false);
+      report.skipped += 1;
       continue;
     };
     if title.is_empty() || title.chars().count() > MAX_TITLE || !options_ok || !selected_ok || !context_ok || !notes_ok {
-      count(false);
+      report.skipped += 1;
       continue;
     }
     let project_id = local_id(&tx, "projects", "project_id", row.project_uuid.as_deref())?;
@@ -905,46 +922,46 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
         true
       }
     };
-    count(applied);
+    count(&mut report, &mut arrived, applied, &row.sync_clock);
   }
 
   for row in &set.decision_attachments {
     let Some(decision_id) = local_id(&tx, "decisions", "decision_id", Some(&row.decision_uuid))? else {
-      count(false);
+      report.skipped += 1;
       continue;
     };
     let label_ok = row.label.as_deref().is_none_or(|l| l.chars().count() <= MAX_OPTION_LABEL);
     let Ok(kind) = AttachmentKind::parse_str(&row.kind) else {
-      count(false);
+      report.skipped += 1;
       continue;
     };
     if !label_ok {
-      count(false);
+      report.skipped += 1;
       continue;
     }
     let (mime_type, content_text, content_blob): (Option<String>, Option<String>, Option<Vec<u8>>) = match kind {
       AttachmentKind::Mermaid => {
         let Some(raw) = row.content_text.as_deref() else {
-          count(false);
+          report.skipped += 1;
           continue;
         };
         let Ok(text) = decisions::validate_mermaid_text(raw) else {
-          count(false);
+          report.skipped += 1;
           continue;
         };
         (Some("text/vnd.mermaid".to_string()), Some(text), None)
       }
       AttachmentKind::Image => {
         let Some(b64) = row.content_base64.as_deref() else {
-          count(false);
+          report.skipped += 1;
           continue;
         };
         let Ok(bytes) = decisions::decode_base64_bounded(b64, MAX_IMAGE_BYTES) else {
-          count(false);
+          report.skipped += 1;
           continue;
         };
         let Ok(mime) = decisions::validate_image_bytes(&bytes) else {
-          count(false);
+          report.skipped += 1;
           continue;
         };
         (Some(mime.to_string()), None, Some(bytes))
@@ -970,7 +987,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
           |r| r.get(0),
         )?;
         if existing_count >= MAX_ATTACHMENTS as i64 {
-          count(false);
+          report.skipped += 1;
           continue;
         }
         tx.execute(
@@ -983,12 +1000,12 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
         true
       }
     };
-    count(applied);
+    count(&mut report, &mut arrived, applied, &row.sync_clock);
   }
 
   if let Some(setting) = &set.private_default {
     if setting.sync_clock.trim().is_empty() {
-      count(false);
+      report.skipped += 1;
     } else {
       let local_clock: Option<String> = tx.query_row(
         "SELECT value FROM app_meta WHERE key = ?1",
@@ -1010,7 +1027,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
           true
         }
       };
-      count(applied);
+      count(&mut report, &mut arrived, applied, &setting.sync_clock);
     }
   }
 
@@ -1021,7 +1038,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       continue;
     }
     if row.sync_clock.trim().is_empty() || !persistence::is_valid_setting(&row.key, &row.value) {
-      count(false);
+      report.skipped += 1;
       continue;
     }
     let local_clock: Option<String> = tx.query_row(
@@ -1031,7 +1048,7 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
     if newer {
       persistence::write_synced_setting(&tx, &row.key, &row.value, &row.sync_clock)?;
     }
-    count(newer);
+    count(&mut report, &mut arrived, newer, &row.sync_clock);
   }
 
   for tombstone in &set.tombstones {
@@ -1064,11 +1081,14 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
         tx.execute(&format!("DELETE FROM {table} WHERE {pk} = ?1"), params![id])?;
         report.deleted += 1;
       }
-    tx.execute(
+    let new = tx.execute(
       "INSERT INTO sync_tombstones (entity, uuid, sync_clock) VALUES (?1, ?2, ?3)
-        ON CONFLICT(entity, uuid) DO UPDATE SET sync_clock = MAX(sync_clock, excluded.sync_clock)",
+        ON CONFLICT(entity, uuid) DO UPDATE SET sync_clock = excluded.sync_clock WHERE excluded.sync_clock > sync_clock",
       params![tombstone.entity, tombstone.uuid, tombstone.sync_clock],
-    )?;
+    )? > 0;
+    if new {
+      arrived.push(&tombstone.sync_clock);
+    }
   }
 
   if !set.task_links.is_empty() {
@@ -1094,6 +1114,18 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
   if accept_sessions {
     crate::usage::import(&tx, &set.usage, dates::now())?;
     crate::periods::import(&tx, &set.device, &set.agent_periods, dates::now())?;
+  }
+
+  // Um relógio só para tudo, depois de aplicar: maior que qualquer cursor já entregue.
+  if !arrived.is_empty() {
+    let now: String = tx.query_row("SELECT arca_clock()", [], |r| r.get(0))?;
+    let mut stmt = tx.prepare(
+      "INSERT INTO sync_arrivals (sync_clock, arrived_at) VALUES (?1, ?2)
+        ON CONFLICT(sync_clock) DO UPDATE SET arrived_at = excluded.arrived_at",
+    )?;
+    for clock in arrived {
+      stmt.execute(params![clock, now])?;
+    }
   }
 
   tx.commit()?;
@@ -2293,5 +2325,227 @@ mod tests {
     // 4. Novo sync sem mudanças converge sem loop.
     let (s_idle, c_idle) = sync(&phone, &pc, &mut cursors);
     assert_eq!((s_idle.applied, c_idle.applied), (0, 0));
+  }
+}
+
+#[cfg(test)]
+mod late_tests {
+  use super::*;
+  use crate::clock;
+  use crate::persistence::{NewTask, USER};
+
+  /// Um aparelho que sincroniza com o PC, com os cursores dele.
+  struct Phone { db: Database, pulled: String, pushed: String }
+
+  impl Phone {
+    fn new() -> Self {
+      Phone { db: Database::open_in_memory().unwrap(), pulled: String::new(), pushed: String::new() }
+    }
+
+    /// Devolve quantas linhas foram e vieram.
+    fn sync(&mut self, pc: &Database) -> (u32, u32) {
+      let push = changes_since(&self.db, &self.pushed, Some(&pc.device_id()), false).unwrap();
+      let sent = apply(pc, &push, false).unwrap();
+      let pull = changes_since(pc, &self.pulled, Some(&self.db.device_id()), true).unwrap();
+      let got = apply(&self.db, &pull, true).unwrap();
+      (self.pushed, self.pulled) = (push.cursor, pull.cursor);
+      ((sent.applied + sent.skipped) as u32, (got.applied + got.skipped) as u32)
+    }
+  }
+
+  fn add(db: &Database, title: &str) -> i64 {
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    db.add_task(NewTask { title, created_by: USER, ..Default::default() }).unwrap()
+  }
+
+  fn titles(db: &Database) -> Vec<String> {
+    let mut titles: Vec<String> = db.get_tasks(Default::default()).unwrap().into_iter().map(|t| t.title).collect();
+    titles.sort();
+    titles
+  }
+
+  #[test]
+  fn a_change_that_reaches_the_pc_late_still_reaches_the_third_device() {
+    let pc = Database::open_in_memory().unwrap();
+    let (mut a, mut b) = (Phone::new(), Phone::new());
+    add(&a.db, "de A, sem rede");
+    add(&pc, "do PC");
+    b.sync(&pc);
+    a.sync(&pc);
+    b.sync(&pc);
+    assert_eq!(titles(&b.db), ["de A, sem rede", "do PC"]);
+  }
+
+  #[test]
+  fn late_changes_of_every_kind_arrive_once_and_never_go_back_to_the_author() {
+    let pc = Database::open_in_memory().unwrap();
+    let (mut a, mut b) = (Phone::new(), Phone::new());
+    let id = add(&pc, "apagada por A");
+    a.sync(&pc);
+    b.sync(&pc);
+    // A, sem rede: apaga, configura e edita. Depois o PC escreve e B sincroniza.
+    let on_a = a.db.get_tasks(Default::default()).unwrap()[0].id;
+    a.db.delete_task(on_a).unwrap();
+    a.db.set_cart_limit(Some(7)).unwrap();
+    a.db.set_private_by_default(true).unwrap();
+    a.db.add_project("de A", crate::persistence::Policy::Own).unwrap();
+    add(&pc, "do PC");
+    b.sync(&pc);
+    a.sync(&pc);
+    b.sync(&pc);
+    assert!(pc.get_task(id).is_err());
+    assert_eq!(titles(&b.db), ["do PC"]);
+    assert_eq!((b.db.cart_limit().unwrap(), b.db.private_by_default().unwrap()), (Some(7), true));
+    assert!(b.db.project_id("de A").is_ok());
+
+    // B devolve ao PC, uma vez, o que não é do PC; depois disso, silêncio.
+    b.sync(&pc);
+    for _ in 0..2 {
+      assert_eq!((a.sync(&pc), b.sync(&pc)), ((0, 0), (0, 0)));
+    }
+    let to_a = changes_since(&pc, "", Some(&a.db.device_id()), false).unwrap();
+    assert_eq!((to_a.projects.len(), to_a.settings.len(), to_a.private_default.is_none()), (0, 0, true));
+  }
+
+  #[test]
+  fn a_tombstone_of_something_the_pc_never_saw_is_passed_on() {
+    let pc = Database::open_in_memory().unwrap();
+    let (mut a, mut b) = (Phone::new(), Phone::new());
+    let id = add(&a.db, "nasceu e morreu em A");
+    let direct = changes_since(&a.db, "", None, false).unwrap();
+    apply(&b.db, &direct, false).unwrap();
+    a.db.delete_task(id).unwrap();
+    // O PC não conhece a tarefa, e B a recebeu por outro caminho.
+    add(&pc, "do PC");
+    let pull = changes_since(&pc, "", Some(&b.db.device_id()), true).unwrap();
+    apply(&b.db, &pull, true).unwrap();
+    b.pulled = pull.cursor;
+    a.sync(&pc);
+    let pull = changes_since(&pc, &b.pulled, Some(&b.db.device_id()), true).unwrap();
+    apply(&b.db, &pull, true).unwrap();
+    assert_eq!(titles(&b.db), ["do PC"]);
+  }
+
+  #[test]
+  fn repeated_or_older_tombstones_change_nothing() {
+    let db = Database::open_in_memory().unwrap();
+    let receive = |clock: &str| {
+      let tombstones = vec![Tombstone { entity: "task".into(), uuid: "u".into(), sync_clock: clock.into() }];
+      apply(&db, &ChangeSet { tombstones, ..Default::default() }, false).unwrap();
+      let stored = changes_since(&db, "", None, false).unwrap();
+      (stored.tombstones[0].sync_clock.clone(), stored.cursor)
+    };
+    let first = receive("0000000000002:00000:a");
+    assert_eq!(first.0, "0000000000002:00000:a");
+    assert_eq!(receive("0000000000002:00000:a"), first);
+    assert_eq!(receive("0000000000001:00000:a"), first);
+    let newer = receive("0000000000003:00000:a");
+    assert_eq!(newer.0, "0000000000003:00000:a");
+    assert!(newer.1 > first.1);
+  }
+
+  #[test]
+  fn every_table_sends_what_arrived_late() {
+    let db = Database::open_in_memory().unwrap();
+    db.conn().execute_batch(
+      "INSERT INTO projects (project_name) VALUES ('p');
+      INSERT INTO tasks (task_title) VALUES ('a'), ('b');
+      INSERT INTO task_links (task_id, blocker_id, created_by) VALUES (1, 2, 'user');
+      INSERT INTO task_history (task_history_title, task_history_date) VALUES ('h', '2026-12-01 10:00:00');
+      INSERT INTO suggestions (task_id, created_by, action) VALUES (1, 'agent:x', 'DONE');
+      INSERT INTO birthdays (person_name, birth_month, birth_day) VALUES ('n', 1, 2);
+      INSERT INTO tracked_dates (title, target_date) VALUES ('d', '2026-12-01');
+      INSERT INTO decisions (title, kind, created_by) VALUES ('q', 'APPROVAL', 'agent:x');
+      INSERT INTO decision_attachments (decision_id, kind, content_text) VALUES (1, 'MERMAID', 'graph');
+      INSERT INTO sync_tombstones (entity, uuid, sync_clock) VALUES ('task', 'u', arca_clock());",
+    ).unwrap();
+    db.set_cart_limit(Some(7)).unwrap();
+    db.set_private_by_default(true).unwrap();
+    let all = changes_since(&db, "", None, false).unwrap();
+    assert!(changes_since(&db, &all.cursor, None, false).unwrap().is_empty());
+
+    // Tudo chega de novo, depois do cursor.
+    let clocks = "SELECT sync_clock AS c FROM projects UNION SELECT sync_clock FROM tasks UNION SELECT sync_clock FROM task_links
+      UNION SELECT sync_clock FROM task_history UNION SELECT sync_clock FROM suggestions UNION SELECT sync_clock FROM birthdays
+      UNION SELECT sync_clock FROM tracked_dates UNION SELECT sync_clock FROM decisions UNION SELECT sync_clock FROM decision_attachments
+      UNION SELECT sync_clock FROM sync_tombstones UNION SELECT value FROM app_meta WHERE key LIKE '%\\_clock' ESCAPE '\\'";
+    db.conn().execute(&format!("INSERT INTO sync_arrivals SELECT c, (SELECT arca_clock()) FROM ({clocks})"), []).unwrap();
+    let mut late = changes_since(&db, &all.cursor, None, false).unwrap();
+    assert!(late.cursor > all.cursor);
+    late.cursor = all.cursor.clone();
+    assert_eq!(serde_json::to_value(&late).unwrap(), serde_json::to_value(&all).unwrap());
+    let sizes = [all.projects.len(), all.tasks.len(), all.task_links.len(), all.history.len(), all.suggestions.len(), all.birthdays.len(),
+      all.tracked_dates.len(), all.decisions.len(), all.decision_attachments.len(), all.tombstones.len(), all.settings.len()];
+    assert_eq!(sizes, [1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+    assert!(all.private_default.is_some());
+  }
+
+  #[test]
+  fn a_phone_carries_late_changes_from_one_pc_to_another() {
+    let (home, work) = (Database::open_in_memory().unwrap(), Database::open_in_memory().unwrap());
+    let mut phone = Phone::new();
+    add(&home, "de casa");
+    add(&phone.db, "do celular");
+    // Primeiro com o trabalho, e o cursor de envio passa do relógio da tarefa de casa.
+    let push = changes_since(&phone.db, "", Some(&work.device_id()), false).unwrap();
+    apply(&work, &push, false).unwrap();
+    phone.sync(&home);
+    let push = changes_since(&phone.db, &push.cursor, Some(&work.device_id()), false).unwrap();
+    apply(&work, &push, false).unwrap();
+    assert_eq!(titles(&work), ["de casa", "do celular"]);
+  }
+
+  #[test]
+  fn a_newer_version_of_a_late_row_wins() {
+    let pc = Database::open_in_memory().unwrap();
+    let (mut a, mut b) = (Phone::new(), Phone::new());
+    let id = add(&pc, "original");
+    a.sync(&pc);
+    b.sync(&pc);
+    let edit = |db: &Database, title: &str| {
+      std::thread::sleep(std::time::Duration::from_millis(3));
+      let id = db.get_tasks(Default::default()).unwrap()[0].id;
+      db.edit_task(id, crate::persistence::TaskEdit { title: Some(title), ..Default::default() }).unwrap();
+    };
+    edit(&a.db, "antiga, de A");
+    edit(&b.db, "nova, de B");
+    b.sync(&pc);
+    a.sync(&pc);
+    b.sync(&pc);
+    a.sync(&pc);
+    assert_eq!(pc.get_task(id).unwrap().title, "nova, de B");
+    assert_eq!((titles(&a.db), titles(&b.db)), (vec!["nova, de B".to_string()], vec!["nova, de B".to_string()]));
+  }
+
+  #[test]
+  fn another_process_of_the_pc_never_writes_behind_a_cursor() {
+    let dir = std::env::temp_dir().join(format!("arca-late-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("arca.db");
+    let _ = std::fs::remove_file(&path);
+    // O app, que atende a sincronização, e o `arca mcp`, já aberto antes de o celular falar.
+    let (app, mcp) = (Database::init(&path).unwrap(), Database::init(&path).unwrap());
+    let mut phone = Phone::new();
+    // Celular com o relógio adiantado.
+    phone.db.observe_clock(&clock::format(9_000_000_000_000, 0, "x"));
+    add(&phone.db, "do celular");
+    phone.sync(&app);
+    add(&mcp, "do agente");
+    phone.sync(&app);
+    assert_eq!(titles(&phone.db), ["do agente", "do celular"]);
+    // Configurações também, e os dois processos nunca repetem um relógio.
+    mcp.set_cart_limit(Some(3)).unwrap();
+    add(&app, "do app");
+    mcp.set_private_by_default(true).unwrap();
+    phone.sync(&app);
+    assert_eq!((phone.db.cart_limit().unwrap(), phone.db.private_by_default().unwrap()), (Some(3), true));
+    assert_eq!(titles(&phone.db).len(), 3);
+    let repeated: i64 = app.conn().query_row(
+      "SELECT COUNT(*) - COUNT(DISTINCT c) FROM (SELECT sync_clock AS c FROM tasks
+        UNION ALL SELECT value FROM app_meta WHERE key LIKE '%\\_clock' ESCAPE '\\')", [], |r| r.get(0),
+    ).unwrap();
+    assert_eq!(repeated, 0);
+    drop((app, mcp));
+    let _ = std::fs::remove_dir_all(&dir);
   }
 }

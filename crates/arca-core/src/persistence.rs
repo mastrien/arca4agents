@@ -631,11 +631,36 @@ pub fn new_uuid() -> String {
 fn register_sync_functions(conn: &Connection, clock: &Arc<Mutex<Hlc>>) -> rusqlite::Result<()> {
   conn.create_scalar_function("arca_uuid", 0, FunctionFlags::SQLITE_UTF8, |_| Ok(new_uuid()))?;
   let clock = Arc::clone(clock);
-  conn.create_scalar_function("arca_clock", 0, FunctionFlags::SQLITE_UTF8, move |_| {
-    clock.lock()
-      .map(|mut c| c.tick())
-      .map_err(|_| rusqlite::Error::UserFunctionError("relógio indisponível".into()))
+  conn.create_scalar_function("arca_clock", 0, FunctionFlags::SQLITE_UTF8, move |ctx| {
+    let mut clock = clock.lock().map_err(|_| rusqlite::Error::UserFunctionError("relógio indisponível".into()))?;
+    // O relógio em memória é de um processo só. Outro pode ter gravado um maior, vindo de um aparelho
+    // adiantado, e uma escrita menor que ele ficaria atrás dos cursores já entregues.
+    // SAFETY: a conexão está viva durante a chamada, e daqui só saem leituras.
+    let conn = unsafe { ctx.get_connection()? };
+    // Falha só no meio das migrations, com tabelas ainda por criar.
+    if let Ok(Some(latest)) = latest_clock(&conn) {
+      clock.observe(&latest);
+    }
+    Ok(clock.tick())
   })
+}
+
+/// Maior relógio gravado no banco. Todo cursor de sincronização sai daqui ou é menor.
+fn latest_clock(conn: &Connection) -> rusqlite::Result<Option<String>> {
+  let mut latest: Option<String> = conn.prepare_cached(
+    "SELECT MAX(c) FROM (
+      SELECT MAX(sync_clock) AS c FROM projects UNION ALL SELECT MAX(sync_clock) FROM tasks
+      UNION ALL SELECT MAX(sync_clock) FROM task_history UNION ALL SELECT MAX(sync_clock) FROM suggestions
+      UNION ALL SELECT MAX(sync_clock) FROM birthdays UNION ALL SELECT MAX(sync_clock) FROM tracked_dates
+      UNION ALL SELECT MAX(sync_clock) FROM decisions UNION ALL SELECT MAX(sync_clock) FROM decision_attachments
+      UNION ALL SELECT MAX(sync_clock) FROM task_links UNION ALL SELECT MAX(sync_clock) FROM sync_tombstones
+      UNION ALL SELECT MAX(arrived_at) FROM sync_arrivals)",
+  )?.query_row([], |r| r.get(0))?;
+  let mut meta = conn.prepare_cached("SELECT value FROM app_meta WHERE key = ?1")?;
+  for key in SYNCED_SETTINGS.iter().map(|key| setting_clock_key(key)).chain([META_PRIVATE_DEFAULT_CLOCK.to_string()]) {
+    latest = latest.max(meta.query_row([key], |r| r.get(0)).optional()?);
+  }
+  Ok(latest)
 }
 
 /// Quanto tempo a trilha de auditoria dos agentes é mantida.
@@ -715,24 +740,8 @@ impl Database {
       None => self.set_meta(META_DEVICE_ID, clock.device())?,
     }
     // Continua de onde o banco parou, mesmo que o relógio do sistema tenha voltado.
-    let latest: Option<String> = self.conn.query_row(
-      "SELECT MAX(c) FROM (
-        SELECT MAX(sync_clock) AS c FROM projects UNION ALL SELECT MAX(sync_clock) FROM tasks
-        UNION ALL SELECT MAX(sync_clock) FROM task_history UNION ALL SELECT MAX(sync_clock) FROM suggestions
-        UNION ALL SELECT MAX(sync_clock) FROM birthdays UNION ALL SELECT MAX(sync_clock) FROM tracked_dates
-        UNION ALL SELECT MAX(sync_clock) FROM decisions UNION ALL SELECT MAX(sync_clock) FROM decision_attachments
-        UNION ALL SELECT MAX(sync_clock) FROM task_links
-        UNION ALL SELECT MAX(sync_clock) FROM sync_tombstones
-        UNION ALL SELECT value AS c FROM app_meta WHERE key = 'private_by_default_clock')",
-      [], |r| r.get(0),
-    )?;
-    if let Some(latest) = latest {
+    if let Some(latest) = latest_clock(&self.conn)? {
       clock.observe(&latest);
-    }
-    for key in SYNCED_SETTINGS {
-      if let Some(latest) = self.get_meta(&setting_clock_key(key))? {
-        clock.observe(&latest);
-      }
     }
     Ok(())
   }
@@ -751,9 +760,7 @@ impl Database {
 
   /// Gera um novo relógio lógico monotônico deste dispositivo.
   pub fn tick_clock(&self) -> anyhow::Result<String> {
-    self.clock.lock()
-      .map(|mut c| c.tick())
-      .map_err(|_| anyhow::anyhow!("relógio indisponível"))
+    Ok(self.conn.query_row("SELECT arca_clock()", [], |r| r.get(0))?)
   }
 
   pub fn conn(&self) -> &Connection {
@@ -1305,9 +1312,9 @@ impl Database {
   }
 
   pub fn set_private_by_default(&self, enabled: bool) -> anyhow::Result<()> {
-    let clock = self.tick_clock()?;
     let val = if enabled { "1" } else { "0" };
     let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+    let clock = self.tick_clock()?;
     tx.execute(
       "INSERT INTO app_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       params![META_PRIVATE_DEFAULT, val],
@@ -1326,8 +1333,8 @@ impl Database {
   }
 
   fn set_synced_setting(&self, key: &str, value: &str) -> anyhow::Result<()> {
-    let clock = self.tick_clock()?;
     let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+    let clock = self.tick_clock()?;
     write_synced_setting(&tx, key, value, &clock)?;
     tx.commit()?;
     Ok(())
@@ -2798,6 +2805,25 @@ mod tests {
       "SELECT last_pulled, last_pushed FROM sync_peers", [], |r| Ok((r.get(0)?, r.get(1)?)),
     ).unwrap();
     assert_eq!(cursors, (String::new(), String::new()));
+  }
+
+  #[test]
+  fn migration_23_offers_everything_once_more() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    register_sync_functions(&conn, &Arc::new(Mutex::new(Hlc::new("d")))).unwrap();
+    MIGRATIONS.to_version(&mut conn, 22).unwrap();
+    // Um aparelho adiantado já entregou um cursor no futuro.
+    let ahead = "9000000000000:00000:outro";
+    conn.execute_batch(&format!(
+      "INSERT INTO tasks (task_title, uuid, sync_clock) VALUES ('t', 'u', '0000000000001:00001:x');
+      INSERT INTO sync_tombstones (entity, uuid, sync_clock) VALUES ('task', 'v', '{ahead}');
+      INSERT INTO app_meta (key, value) VALUES ('cart_lifetime_days_clock', '0000000000002:00001:x'), ('cart_limit', '7');",
+    )).unwrap();
+    MIGRATIONS.to_version(&mut conn, 23).unwrap();
+    let mut stmt = conn.prepare("SELECT sync_clock, arrived_at FROM sync_arrivals ORDER BY 1").unwrap();
+    let rows: Vec<(String, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+    assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["0000000000001:00001:x", "0000000000002:00001:x", ahead]);
+    assert!(rows.iter().all(|r| r.1.as_str() > ahead), "{rows:?}");
   }
 
   #[test]

@@ -330,7 +330,7 @@ mod tests {
   }
 
   #[test]
-  fn three_devices_converge() {
+  fn three_devices_converge_whatever_the_order() {
     let (pc, a, mut ca) = pair_with("ABC");
     let (b, mut cb) = (Database::open_in_memory().unwrap(), Cursors::default());
     sync(&b, &pc, &mut cb);
@@ -338,8 +338,8 @@ mod tests {
       link(db, pair).unwrap();
       std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    // Da ligação mais antiga para a mais nova: o cursor da sincronização é um relógio, e uma mudança
-    // mais antiga que ele não chega ao terceiro aparelho (vale para qualquer linha, não só ligações).
+    // A mais nova chega primeiro.
+    sync(&b, &pc, &mut cb);
     for _ in 0..3 {
       sync(&a, &pc, &mut ca);
       sync(&b, &pc, &mut cb);
