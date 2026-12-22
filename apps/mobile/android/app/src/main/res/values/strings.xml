@@ -4,4 +4,5 @@
     <string name="widget_cart_description">Mostra tarefas do carrinho com sequência das diárias, prazos e atalho +.</string>
     <string name="widget_agents_label">Arca — Agentes e resumo</string>
     <string name="widget_agents_description">Faixa de atenção, contadores clicáveis e sessões recentes de agentes.</string>
+    <string name="attention_channel">Agentes esperando você</string>
 </resources>

@@ -416,6 +416,17 @@ O tráfego é HTTP sem criptografia, protegido por um token. Isso basta na rede 
 exponha a porta na internet. No primeiro `arca serve`, o Windows pede para liberar o firewall
 (redes privadas).
 
+### Avisos no celular
+
+Em **Mais › Avisos**, o app do Android passa a notificar quando um agente começa a esperar você ou
+pede uma decisão, mesmo com o app fechado.
+
+- O Android sincroniza a cada 15 minutos ou mais, só no Wi-Fi. Fora de casa ou com o PC desligado,
+  nada acontece, e o aviso chega quando o celular voltar a alcançar o PC.
+- Cada espera avisa uma vez, e o aviso some quando ela se resolve. O que já estava pendente ao ligar a
+  opção não avisa. Com o app na tela, também não.
+- O aviso mostra só o agente e o projeto, porque pode aparecer com a tela bloqueada.
+
 ## Apps e releases
 
 - **Desktop (Tauri):** [`apps/desktop`](apps/desktop). **Celular (Flutter):** [`apps/mobile`](apps/mobile).
