@@ -1179,14 +1179,14 @@ mod tests {
   #[test]
   fn review_applies_each_answer_and_can_stop_halfway() {
     let db = Database::open_in_memory().unwrap();
-    let ids: Vec<i64> = ["manter", "carrinho", "apagar", "desistir de apagar", "não vista"].into_iter()
+    let ids: Vec<i64> = ["manter", "carrinho", "apagar", "desistir de apagar", "sair", "não vista"].into_iter()
       .map(|title| db.add_task(NewTask { title, status: Status::Shelf, created_by: USER, ..Default::default() }).unwrap())
       .collect();
     db.conn().execute("UPDATE tasks SET updated_at = '2020-01-01 10:00:00'", []).unwrap();
-    // "x" não é resposta: pergunta de novo.
-    review_with(&db, &mut "x\nm\nc\na\ns\na\nn\np\ns\n".as_bytes()).unwrap();
+    // "x" não é resposta: pergunta de novo. Depois de "sair", o "m" do fim não vale para ninguém.
+    review_with(&db, &mut "x\nm\nc\na\ns\na\nn\np\ns\nm\n".as_bytes()).unwrap();
     let left: Vec<i64> = db.review_tasks(dates::today()).unwrap().iter().map(|t| t.id).collect();
-    assert_eq!(left, [ids[3], ids[4]]);
+    assert_eq!(left, [ids[3], ids[4], ids[5]]);
     assert_eq!(db.get_task(ids[1]).unwrap().status, Status::Cart);
     assert!(db.get_task(ids[2]).is_err());
 
