@@ -190,7 +190,7 @@ impl Sums {
   fn cell(mut self) -> AgentTimeCell {
     self.answers.sort_unstable();
     let n = self.answers.len();
-    let median = (n > 0).then(|| (self.answers[(n - 1) / 2] + self.answers[n / 2]) / 2);
+    let median = if n > 0 { Some((self.answers[(n - 1) / 2] + self.answers[n / 2]) / 2) } else { None };
     AgentTimeCell {
       worked_hours: self.worked as f64 / 3600.0,
       waited_hours: self.waited as f64 / 3600.0,

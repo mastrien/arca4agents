@@ -1,6 +1,7 @@
 pub mod render;
 mod ask;
 pub mod mcp;
+pub mod update;
 
 // O núcleo mora em `arca-core`; reexportado para manter os caminhos `crate::persistence` etc.
 pub use arca_core::{agents, db_path_solver, dates, decisions, paths, persistence, policy, suggestions};

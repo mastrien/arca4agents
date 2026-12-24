@@ -392,6 +392,21 @@ enum Commands {
         #[command(subcommand)]
         action: DecisionCommands,
     },
+    /// Update the `arca` binary (CLI, hooks, and MCP server) from GitHub Releases
+    #[command(visible_alias = "self-update")]
+    Update {
+        /// Only check whether a newer version is available without installing
+        #[arg(long, conflicts_with = "force")]
+        check: bool,
+
+        /// Install a specific release version (e.g. 0.15.0 or v0.15.0)
+        #[arg(long)]
+        version: Option<String>,
+
+        /// Reinstall even if already on the same or a newer version
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -731,6 +746,21 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    if let Commands::Update { check, version, force } = &args.action {
+        // Não depende de abrir/migrar o banco local: permite atualizar mesmo antes da primeira execução.
+        return match arca::update::run(arca::update::UpdateOptions {
+            check: *check,
+            version: version.as_deref(),
+            force: *force,
+        }) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{} {:#}", "error:".red().bold(), error);
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     match run(args.action) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -882,7 +912,7 @@ fn run(action: Commands) -> anyhow::Result<()> {
             }
             DecisionCommands::Reopen {id} => arca::decision_reopen(&db, id),
         },
-        Commands::Ping {..} | Commands::Context {..} => unreachable!("handled in main"),
+        Commands::Ping {..} | Commands::Context {..} | Commands::Update {..} => unreachable!("handled in main"),
     }
 }
 

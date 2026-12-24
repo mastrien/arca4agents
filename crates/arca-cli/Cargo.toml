@@ -20,7 +20,10 @@ rmcp = { version = "3.8.0", features = ["server", "macros", "transport-io", "eli
 tokio = { version = "1.54.1", features = ["rt", "macros", "io-std", "time"] }
 terminal_size = "0.4.4"
 qrcode = { version = "0.14", default-features = false }
+ureq = { version = "3.5", default-features = false, features = ["json", "rustls"] }
+sha2 = "0.10"
 
 [dev-dependencies]
 rmcp = { version = "3.8.0", features = ["client"] }
 tokio = { version = "1.54.1", features = ["test-util"] }
+tiny_http = "0.12"
