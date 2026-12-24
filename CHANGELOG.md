@@ -2,7 +2,7 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
-## Próxima versão
+## v0.16.0 — 2026-12-24
 
 - **Atualização da CLI e do MCP (`arca update`):** novo comando que consulta o GitHub Releases, verifica obrigatoriamente o SHA-256 (`SHA256SUMS` e digest da API), valida o executável (`--version`) e substitui o binário `arca` com segurança mesmo com `arca mcp` em execução (suporta `--check`, `--version <X.Y.Z>` e `--force`, além de avisar sobre sessões de agentes abertas e cópias duplicadas no `PATH`).
 
