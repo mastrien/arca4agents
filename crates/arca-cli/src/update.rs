@@ -21,13 +21,14 @@ use colored::Colorize;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use arca_core::{agents, changelog, dates, db_path_solver, persistence::{Database, SessionState}};
+use arca_core::{agents, changelog, db_path_solver};
 
 const REPO_API_BASE: &str = "https://api.github.com/repos/mastrien/arca4agents";
 const REPO_GIT_URL: &str = "https://github.com/mastrien/arca4agents";
 const MAX_RELEASE_JSON_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_SHA256SUMS_BYTES: u64 = 64 * 1024;
 const MAX_BINARY_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_REDIRECTS: usize = 5;
 const STALE_BACKUP_PREFIX: &str = ".arca.old.";
 const TEMP_FILE_PREFIX: &str = ".arca-update-";
 
@@ -49,6 +50,7 @@ pub enum UpdateOutcome {
     current: String,
     latest: String,
     html_url: Option<String>,
+    explicit_version: bool,
   },
   Updated {
     from: String,
@@ -102,12 +104,23 @@ fn print_outcome(outcome: &UpdateOutcome) {
     UpdateOutcome::UpToDate { current } => {
       println!("{} (v{current}). Use {} para reinstalar.", "arca já está atualizado".green(), "--force".bold());
     }
-    UpdateOutcome::Available { current, latest, html_url } => {
-      println!("Nova versão disponível: {} (atual: v{current}).", format!("v{latest}").green().bold());
+    UpdateOutcome::Available { current, latest, html_url, explicit_version } => {
+      if *explicit_version && !changelog::is_newer(latest, current) {
+        println!("Versão {} disponível no GitHub (atual: v{current}).", format!("v{latest}").green().bold());
+      } else {
+        println!("Nova versão disponível: {} (atual: v{current}).", format!("v{latest}").green().bold());
+      }
       if let Some(url) = html_url {
         println!("Release: {}", url.dimmed());
       }
-      println!("Rode {} para atualizar a CLI, os hooks e o servidor MCP.", "arca update".bold());
+      if *explicit_version {
+        println!(
+          "Rode {} para instalar essa versão da CLI, dos hooks e do servidor MCP.",
+          format!("arca update --version {latest}").bold(),
+        );
+      } else {
+        println!("Rode {} para atualizar a CLI, os hooks e o servidor MCP.", "arca update".bold());
+      }
     }
     UpdateOutcome::Updated { from, to, target, active_agents, other_in_path } => {
       println!(
@@ -164,9 +177,14 @@ fn run_with(
   }
 
   let agent = http_agent(require_https);
-  let release = fetch_release(&agent, api_base, requested.as_deref())?;
+  let release = fetch_release(&agent, api_base, requested.as_deref(), require_https)?;
   let target_version = parse_version_strict(&release.tag_name)
     .with_context(|| format!("Tag de release inválida retornada pela API: '{}'", release.tag_name))?;
+  if let Some(req) = &requested
+    && target_version != *req
+  {
+    bail!("A API do GitHub retornou a tag v{target_version}, diferente da versão solicitada v{req}.");
+  }
 
   if options.check {
     let is_newer = changelog::is_newer(&target_version, &current);
@@ -175,6 +193,7 @@ fn run_with(
         current,
         latest: target_version,
         html_url: release.html_url,
+        explicit_version: requested.is_some(),
       });
     }
     return Ok(UpdateOutcome::UpToDate { current });
@@ -217,6 +236,8 @@ fn run_with(
     target_dir,
     &expected_sha,
     &target_version,
+    require_https,
+    MAX_BINARY_BYTES,
     &verify_fn,
   )?;
 
@@ -269,6 +290,7 @@ fn http_agent(require_https: bool) -> ureq::Agent {
     .timeout_connect(Some(Duration::from_secs(10)))
     .timeout_global(Some(Duration::from_secs(120)))
     .https_only(require_https)
+    .max_redirects(0)
     .http_status_as_error(false)
     .build()
     .into()
@@ -278,17 +300,73 @@ fn user_agent() -> String {
   format!("arca-cli/{}", env!("CARGO_PKG_VERSION"))
 }
 
-fn fetch_release(agent: &ureq::Agent, api_base: &str, version: Option<&str>) -> Result<Release> {
+fn resolve_redirect_url(current_url: &str, location: &str) -> Result<String> {
+  let loc = location.trim();
+  if loc.is_empty() {
+    bail!("Cabeçalho Location vazio em redirecionamento HTTP.");
+  }
+  if loc.starts_with("http://") || loc.starts_with("https://") {
+    return Ok(loc.to_string());
+  }
+  if loc.starts_with('/') && !loc.starts_with("//") {
+    let uri: ureq::http::Uri = current_url
+      .parse()
+      .with_context(|| format!("URL atual inválida para resolver redirecionamento: '{current_url}'"))?;
+    let scheme = uri.scheme_str().context("URL atual sem esquema")?;
+    let authority = uri.authority().context("URL atual sem autoridade")?;
+    return Ok(format!("{scheme}://{authority}{loc}"));
+  }
+  bail!("Redirecionamento HTTP não suportado: '{loc}'");
+}
+
+/// Faz GET seguindo até `MAX_REDIRECTS` redirecionamentos, validando cada salto com
+/// `validate_download_url` antes de abrir conexão.
+fn get_following_redirects(
+  agent: &ureq::Agent,
+  initial_url: &str,
+  accept_github_json: bool,
+  require_https: bool,
+) -> Result<ureq::http::Response<ureq::Body>> {
+  let mut current_url = initial_url.to_string();
+  for hop in 0..=MAX_REDIRECTS {
+    validate_download_url(&current_url, require_https)?;
+    let mut req = agent.get(&current_url).header("User-Agent", &user_agent());
+    if accept_github_json && hop == 0 {
+      req = req.header("Accept", "application/vnd.github+json");
+    }
+    let response = req
+      .call()
+      .with_context(|| format!("Não foi possível acessar {current_url}"))?;
+    let status = response.status().as_u16();
+    if matches!(status, 301 | 302 | 303 | 307 | 308) {
+      if hop == MAX_REDIRECTS {
+        bail!("Muitos redirecionamentos HTTP (limite: {MAX_REDIRECTS}) ao acessar {initial_url}.");
+      }
+      let location = response
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .context("Resposta de redirecionamento HTTP sem cabeçalho Location válido")?;
+      current_url = resolve_redirect_url(&current_url, location)?;
+      continue;
+    }
+    return Ok(response);
+  }
+  unreachable!("loop always returns before finishing")
+}
+
+fn fetch_release(
+  agent: &ureq::Agent,
+  api_base: &str,
+  version: Option<&str>,
+  require_https: bool,
+) -> Result<Release> {
   let base = api_base.trim_end_matches('/');
   let url = match version {
     Some(v) => format!("{base}/releases/tags/v{v}"),
     None => format!("{base}/releases/latest"),
   };
-  let mut response = agent
-    .get(&url)
-    .header("Accept", "application/vnd.github+json")
-    .header("User-Agent", &user_agent())
-    .call()
+  let mut response = get_following_redirects(agent, &url, true, require_https)
     .with_context(|| format!("Não foi possível consultar {url}"))?;
 
   let status = response.status().as_u16();
@@ -314,25 +392,48 @@ fn fetch_release(agent: &ureq::Agent, api_base: &str, version: Option<&str>) -> 
   Ok(release)
 }
 
-/// Garante que a URL de download usa HTTPS e pertence a um host oficial do GitHub.
+/// Garante que a URL de download usa HTTPS, porta padrão (443) e pertence a um host oficial do GitHub.
 pub fn validate_download_url(url: &str, require_https: bool) -> Result<()> {
+  if url.contains('\\') {
+    bail!("URL de download inválida: '{url}'");
+  }
+  let uri: ureq::http::Uri = url
+    .parse()
+    .with_context(|| format!("URL de download inválida: '{url}'"))?;
+  let Some(scheme) = uri.scheme_str() else {
+    bail!("URL de download sem esquema: '{url}'");
+  };
+  let Some(authority) = uri.authority() else {
+    bail!("URL de download sem host: '{url}'");
+  };
+  if authority.as_str().contains('@') {
+    bail!("URL de download recusada por conter credenciais no host: '{url}'");
+  }
   if !require_https {
-    if url.starts_with("http://") || url.starts_with("https://") {
+    if scheme == "http" || scheme == "https" {
       return Ok(());
     }
     bail!("URL de download inválida: '{url}'");
   }
-  let Some(rest) = url.strip_prefix("https://") else {
+  if scheme != "https" {
     bail!("URL de download recusada por não usar HTTPS: '{url}'");
-  };
-  let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-  if authority.contains('@') {
-    bail!("URL de download recusada por conter credenciais no host: '{url}'");
   }
-  let host = authority.split(':').next().unwrap_or("").to_ascii_lowercase();
+  if let Some(port) = uri.port_u16()
+    && port != 443
+  {
+    bail!("URL de download recusada por usar porta não padrão ({port}): '{url}'");
+  }
+  let host = uri.host().unwrap_or("").to_ascii_lowercase();
+  let is_valid_sub = |prefix: &str| {
+    !prefix.is_empty()
+      && !prefix.starts_with('.')
+      && !prefix.ends_with('.')
+      && !prefix.contains("..")
+      && prefix.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+  };
   let trusted = host == "github.com"
     || host == "api.github.com"
-    || host.ends_with(".githubusercontent.com");
+    || host.strip_suffix(".githubusercontent.com").is_some_and(is_valid_sub);
   if !trusted {
     bail!("URL de download fora dos domínios oficiais do GitHub: '{url}'");
   }
@@ -420,11 +521,7 @@ fn resolve_expected_sha256(
   };
 
   let from_sums = if let Some(sums_asset) = release.assets.iter().find(|a| a.name == "SHA256SUMS") {
-    validate_download_url(&sums_asset.browser_download_url, require_https)?;
-    let mut response = agent
-      .get(&sums_asset.browser_download_url)
-      .header("User-Agent", &user_agent())
-      .call()
+    let mut response = get_following_redirects(agent, &sums_asset.browser_download_url, false, require_https)
       .context("Não foi possível baixar SHA256SUMS do release")?;
     let status = response.status().as_u16();
     if status != 200 {
@@ -492,35 +589,36 @@ fn unique_temp_path(dir: &Path, prefix: &str, ext: &str) -> PathBuf {
   dir.join(format!("{prefix}{pid}-{seq}{suffix}"))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn download_and_verify_to_temp(
   agent: &ureq::Agent,
   url: &str,
   target_dir: &Path,
   expected_sha256: &[u8; 32],
   expected_version: &str,
+  require_https: bool,
+  max_binary_bytes: u64,
   verify_fn: &impl Fn(&Path, &str) -> Result<()>,
 ) -> Result<TempFileGuard> {
-  let ext = if cfg!(windows) { "exe" } else { "tmp" };
-  let temp_path = unique_temp_path(target_dir, TEMP_FILE_PREFIX, ext);
-  let file = OpenOptions::new()
-    .write(true)
-    .create_new(true)
-    .open(&temp_path)
-    .map_err(|e| permission_hint(e, target_dir))?;
-  let guard = TempFileGuard::new(temp_path);
-
-  let mut response = agent
-    .get(url)
-    .header("User-Agent", &user_agent())
-    .call()
+  let mut response = get_following_redirects(agent, url, false, require_https)
     .with_context(|| format!("Não foi possível baixar o binário em {url}"))?;
   let status = response.status().as_u16();
   if status != 200 {
     bail!("Erro HTTP {status} ao baixar o binário em {url}.");
   }
 
+  let ext = if cfg!(windows) { "exe" } else { "tmp" };
+  let temp_path = unique_temp_path(target_dir, TEMP_FILE_PREFIX, ext);
+  // Declara `guard` antes de abrir `file` para que, em caso de erro, o handle seja fechado antes do `remove_file`.
+  let guard = TempFileGuard::new(temp_path);
+
   {
-    let mut reader = response.body_mut().as_reader().take(MAX_BINARY_BYTES + 1);
+    let file = OpenOptions::new()
+      .write(true)
+      .create_new(true)
+      .open(guard.path())
+      .map_err(|e| permission_hint(e, target_dir))?;
+    let mut reader = response.body_mut().as_reader().take(max_binary_bytes + 1);
     let mut writer = BufWriter::new(file);
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 32 * 1024];
@@ -532,8 +630,8 @@ fn download_and_verify_to_temp(
         break;
       }
       total += n as u64;
-      if total > MAX_BINARY_BYTES {
-        bail!("O binário baixado excede o limite máximo de {} MB.", MAX_BINARY_BYTES / (1024 * 1024));
+      if total > max_binary_bytes {
+        bail!("O binário baixado excede o limite máximo de {max_binary_bytes} bytes.");
       }
       hasher.update(&buf[..n]);
       writer.write_all(&buf[..n]).context("Falha ao gravar arquivo temporário")?;
@@ -655,20 +753,10 @@ pub fn replace_binary(staged: &Path, target: &Path) -> Result<()> {
   }
 }
 
-/// Sessões de agente não encerradas registradas no banco (melhor esforço, nunca falha a atualização).
+/// Sessões de agente não encerradas registradas no banco (somente leitura, sem rodar migrations).
 fn active_agent_names() -> Vec<String> {
   let Ok(db_path) = db_path_solver::get_db_path() else { return Vec::new() };
-  if !db_path.is_file() {
-    return Vec::new();
-  }
-  let Ok(db) = Database::init(&db_path) else { return Vec::new() };
-  let Ok(sessions) = agents::recent_sessions(&db, false, dates::now()) else { return Vec::new() };
-  let set: BTreeSet<String> = sessions
-    .into_iter()
-    .filter(|s| s.state != SessionState::Ended)
-    .map(|s| s.agent)
-    .collect();
-  set.into_iter().collect()
+  agents::active_agents_readonly(&db_path)
 }
 
 /// Outros executáveis `arca` encontrados no `PATH` com caminho canônico diferente de `target`.
@@ -764,6 +852,7 @@ mod tests {
   #[test]
   fn validates_github_https_urls_and_rejects_untrusted() {
     assert!(validate_download_url("https://github.com/mastrien/arca4agents/releases/download/v0.15.0/arca-cli-linux-x64", true).is_ok());
+    assert!(validate_download_url("https://github.com:443/mastrien/arca4agents/releases/download/v0.15.0/arca-cli-linux-x64", true).is_ok());
     assert!(validate_download_url("https://objects.githubusercontent.com/abc", true).is_ok());
     assert!(validate_download_url("https://release-assets.githubusercontent.com/abc", true).is_ok());
 
@@ -771,11 +860,63 @@ mod tests {
       "http://github.com/mastrien/arca4agents/releases/download/v0.15.0/arca-cli-linux-x64",
       "https://evil.example/arca-cli-linux-x64",
       "https://github.com.evil.example/arca-cli-linux-x64",
+      "https://.githubusercontent.com/x",
+      "https://a..b.githubusercontent.com/x",
+      "https://evil.com\\.githubusercontent.com/x",
+      "https://github.com:8443/mastrien/arca4agents/releases/download/v0.15.0/arca-cli-linux-x64",
       "https://user@github.com/mastrien/arca4agents",
       "file:///tmp/arca",
     ] {
       assert!(validate_download_url(bad, true).is_err(), "deveria rejeitar '{bad}'");
     }
+  }
+
+  #[test]
+  fn redirects_validate_each_hop_and_enforce_limit() {
+    // 1. Redirect válido dentro do servidor local (require_https = false) funciona.
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let port = server.server_addr().to_ip().unwrap().port();
+    let base = format!("http://127.0.0.1:{port}");
+    let target_url = format!("{base}/final");
+    let handle = thread::spawn(move || {
+      for req in server.incoming_requests().take(2) {
+        if req.url() == "/start" {
+          let header = tiny_http::Header::from_bytes("Location", target_url.as_bytes()).unwrap();
+          let _ = req.respond(tiny_http::Response::empty(302).with_header(header));
+        } else {
+          let _ = req.respond(tiny_http::Response::from_string("ok").with_status_code(200));
+        }
+      }
+    });
+    let agent = http_agent(false);
+    let mut resp = get_following_redirects(&agent, &format!("{base}/start"), false, false).unwrap();
+    handle.join().unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.body_mut().read_to_string().unwrap(), "ok");
+
+    // 2. Excesso de redirects (> MAX_REDIRECTS) falha.
+    let server_loop = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let port_loop = server_loop.server_addr().to_ip().unwrap().port();
+    let base_loop = format!("http://127.0.0.1:{port_loop}");
+    let loop_url = format!("{base_loop}/loop");
+    let loop_url_srv = loop_url.clone();
+    let handle_loop = thread::spawn(move || {
+      for req in server_loop.incoming_requests().take(MAX_REDIRECTS + 1) {
+        let header = tiny_http::Header::from_bytes("Location", loop_url_srv.as_bytes()).unwrap();
+        let _ = req.respond(tiny_http::Response::empty(302).with_header(header));
+      }
+    });
+    let err = get_following_redirects(&agent, &loop_url, false, false).unwrap_err();
+    handle_loop.join().unwrap();
+    assert!(format!("{err:#}").contains("Muitos redirecionamentos"), "{err:#}");
+
+    // 3. Resolução de Location relativo e rejeição de host externo em modo HTTPS.
+    assert_eq!(
+      resolve_redirect_url("https://github.com/a/b", "/c/d").unwrap(),
+      "https://github.com/c/d",
+    );
+    let evil_loc = resolve_redirect_url("https://github.com/a/b", "https://evil.example/bin").unwrap();
+    assert!(validate_download_url(&evil_loc, true).is_err());
   }
 
   #[test]
@@ -830,6 +971,7 @@ mod tests {
       current: "0.15.0".into(),
       latest: "0.16.0".into(),
       html_url: Some("https://github.com/mastrien/arca4agents/releases/tag/v0.16.0".into()),
+      explicit_version: false,
     });
     assert_eq!(fs::read(&target).unwrap(), b"original");
 
@@ -1109,6 +1251,48 @@ mod tests {
     ).unwrap_err();
     h404.join().unwrap();
     assert!(format!("{err:#}").contains("v9.9.9 não encontrada"), "{err:#}");
+
+    // Tag retornada pela API diferente da --version solicitada é recusada.
+    let mismatch_tag = serde_json::json!({ "tag_name": "v0.16.0", "assets": [] }).to_string().into_bytes();
+    let (base_mm, h_mm) = spawn_mock_server(vec![("/releases/tags/v0.14.3".into(), 200, mismatch_tag)]);
+    let err_mm = run_with(
+      &base_mm, "0.15.0", "linux", "x86_64", &target,
+      UpdateOptions { check: false, version: Some("0.14.3"), force: false }, false,
+      |_, _| Ok(()), Vec::new, Vec::new,
+    ).unwrap_err();
+    h_mm.join().unwrap();
+    assert!(format!("{err_mm:#}").contains("diferente da versão solicitada"), "{err_mm:#}");
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn rejects_empty_body_and_oversized_binary_cleaning_temp_files() {
+    let dir = temp_test_dir("size-bounds");
+    let agent = http_agent(false);
+
+    // 1. Corpo vazio (mesmo com SHA-256 correspondente ao conteúdo vazio) é recusado.
+    let empty_sha = parse_sha256_hex(&sha256_hex_of(b"")).unwrap();
+    let (base_empty, h_empty) = spawn_mock_server(vec![("/empty".into(), 200, Vec::new())]);
+    let err_empty = download_and_verify_to_temp(
+      &agent, &format!("{base_empty}/empty"), &dir, &empty_sha, "0.16.0", false, 1024, &|_, _| Ok(()),
+    ).err().unwrap();
+    h_empty.join().unwrap();
+    assert!(format!("{err_empty:#}").contains("vazio"), "{err_empty:#}");
+
+    // 2. Corpo acima do limite máximo é recusado.
+    let big = vec![b'A'; 65];
+    let big_sha = parse_sha256_hex(&sha256_hex_of(&big)).unwrap();
+    let (base_big, h_big) = spawn_mock_server(vec![("/big".into(), 200, big)]);
+    let err_big = download_and_verify_to_temp(
+      &agent, &format!("{base_big}/big"), &dir, &big_sha, "0.16.0", false, 64, &|_, _| Ok(()),
+    ).err().unwrap();
+    h_big.join().unwrap();
+    assert!(format!("{err_big:#}").contains("excede o limite"), "{err_big:#}");
+
+    let leftovers: Vec<_> = fs::read_dir(&dir).unwrap().flatten()
+      .filter(|e| e.file_name().to_string_lossy().starts_with(TEMP_FILE_PREFIX))
+      .collect();
+    assert!(leftovers.is_empty(), "arquivos temporários devem ser limpos: {leftovers:?}");
     let _ = fs::remove_dir_all(&dir);
   }
 

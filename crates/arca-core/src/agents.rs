@@ -287,6 +287,28 @@ pub fn recent_sessions(db: &Database, all: bool, now: NaiveDateTime) -> Result<V
     .collect())
 }
 
+/// Nomes distintos de agentes com sessão aberta (`state <> 'ENDED'`) lidos diretamente em modo
+/// somente leitura, sem rodar migrations nem criar o banco se ainda não existir.
+pub fn active_agents_readonly(db_path: &std::path::Path) -> Vec<String> {
+  if !db_path.is_file() {
+    return Vec::new();
+  }
+  let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+  let Ok(conn) = rusqlite::Connection::open_with_flags(db_path, flags) else {
+    return Vec::new();
+  };
+  let _ = conn.busy_timeout(std::time::Duration::from_millis(500));
+  let Ok(mut stmt) = conn.prepare(
+    "SELECT DISTINCT agent FROM agent_sessions WHERE state <> 'ENDED' ORDER BY agent",
+  ) else {
+    return Vec::new();
+  };
+  stmt.query_map([], |r| r.get::<_, String>(0))
+    .ok()
+    .map(|rows| rows.filter_map(Result::ok).collect())
+    .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -423,5 +445,30 @@ mod tests {
     // Data inválida ou futura não oculta sessão silenciosamente.
     assert!(is_within_recent_days("invalida", base));
     assert!(is_within_recent_days("2026-04-02 12:00:00", base));
+  }
+
+  #[test]
+  fn active_agents_readonly_reads_open_sessions_without_creating_or_migrating() {
+    let dir = std::env::temp_dir().join(format!("arca-ro-agents-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let missing = dir.join("missing.db");
+    assert!(active_agents_readonly(&missing).is_empty());
+    assert!(!missing.exists(), "leitura somente-leitura não deve criar o banco");
+
+    let db_path = dir.join("arca.db");
+    {
+      let db = Database::init(&db_path).unwrap();
+      db.upsert_session("s1", "claude-code", None, "/a", SessionState::Working).unwrap();
+      db.upsert_session("s2", "antigravity", None, "/b", SessionState::Waiting).unwrap();
+      db.upsert_session("s3", "codex", None, "/c", SessionState::Ended).unwrap();
+      // Simula banco já migrado por versão futura (user_version alto).
+      db.conn().pragma_update(None, "user_version", 999).unwrap();
+    }
+    assert_eq!(
+      active_agents_readonly(&db_path),
+      vec!["antigravity".to_string(), "claude-code".to_string()],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
   }
 }
