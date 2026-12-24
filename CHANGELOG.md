@@ -2,6 +2,10 @@
 
 Histórico das mudanças relevantes de cada versão, usado pelos apps desktop e celular e pelas notas de release.
 
+## Próxima versão
+
+- **Atualização da CLI e do MCP (`arca update`):** novo comando que consulta o GitHub Releases, verifica obrigatoriamente o SHA-256 (`SHA256SUMS` e digest da API), valida o executável (`--version`) e substitui o binário `arca` com segurança mesmo com `arca mcp` em execução (suporta `--check`, `--version <X.Y.Z>` e `--force`, além de avisar sobre sessões de agentes abertas e cópias duplicadas no `PATH`).
+
 ## v0.15.0 — 2026-12-22
 
 Esta versão traz também tudo da v0.14.3, que não chegou a ser publicada: projetos privados, o novo cabeçalho e a tela Configurações do desktop.

@@ -14,6 +14,17 @@ Especificação completa em [`spec.md`](spec.md); apps e sincronização em [`sp
 cargo install --path crates/arca-cli
 ```
 
+Para atualizar o binário instalado (que atende a CLI, os hooks e o servidor `arca mcp`) a partir do GitHub Releases com verificação obrigatória de SHA-256:
+
+```sh
+arca update                       # baixa a última versão, confere SHA-256 e substitui o binário
+arca update --check               # só verifica se há versão nova
+arca update --version 0.15.0      # instala uma versão específica
+arca update --force               # reinstala mesmo já estando na mesma versão
+```
+
+No Windows, a substituição funciona mesmo com sessões de `arca mcp` abertas; depois de atualizar, reinicie o servidor MCP (ou o agente) para carregar a versão nova. Em plataformas sem binário pré-compilado (ex.: macOS ou ARM), o comando indica o `cargo install --locked --git ... --tag vX.Y.Z arca` correspondente.
+
 O banco fica no diretório de dados do usuário (no Windows, `%APPDATA%\mastrien\arca\data\arca.db`).
 A variável `ARCA_DB` aponta para outro arquivo, o que é útil para testes.
 Bancos da v1 são migrados automaticamente no primeiro comando.
@@ -387,9 +398,7 @@ sessão própria, encerrada quando ele fecha. `report_activity` informa um estad
   para separar o que cada um criou, não para impedir que um processo se passe por outro. Qualquer
   processo do seu usuário também lê o banco SQLite diretamente. O `cwd` informado precisa ser um
   caminho absoluto. Em Linux e macOS o arquivo do banco é criado com permissão 0600.
-- **Instalação.** Cada release publica `SHA256SUMS` com os hashes da CLI e do APK; confira antes de
-  registrar o `arca mcp` num agente (`sha256sum -c SHA256SUMS --ignore-missing`). Para compilar,
-  prefira `cargo install --locked --git https://github.com/mastrien/arca4agents --tag vX.Y.Z arca`.
+- **Instalação e atualização.** Cada release publica `SHA256SUMS` com os hashes da CLI e do APK; o `arca update` confere o SHA-256 automaticamente antes de substituir o executável (e valida `<binário> --version`). Se preferir conferir à mão, use `sha256sum -c SHA256SUMS --ignore-missing`, ou compile com `cargo install --locked --git https://github.com/mastrien/arca4agents --tag vX.Y.Z arca`.
 
 ### Sugestões
 
