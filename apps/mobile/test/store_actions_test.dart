@@ -1,5 +1,6 @@
 // O que as ações da store mandam para o núcleo e o que fazem quando ele recusa.
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/attention.dart';
 import 'package:mobile/src/rust/frb_generated.dart';
 import 'package:mobile/store.dart';
 
@@ -59,5 +60,49 @@ void main() {
   test('sem PC pareado, sincronizar não faz nada', () async {
     await ArcaStore().sync();
     expect(core.calls, isEmpty);
+  });
+
+  group('sincronizar com um PC pareado', () {
+    setUp(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(attentionChannel, (_) async => null);
+      core.peersJson = [peer()];
+      core.syncResults = [
+        {'peer': 'PC da sala', 'ok': false, 'error': 'token inválido'},
+      ];
+    });
+
+    Future<ArcaStore> paired() async {
+      final store = ArcaStore();
+      await store.loadPeers();
+      return store;
+    }
+
+    test('a falha pedida pela pessoa continua na tela depois de reler o quadro', () async {
+      final store = await paired();
+      await store.sync();
+      expect(store.error, 'PC da sala: token inválido');
+      expect(store.lastSyncOk, isFalse);
+      expect(store.board, isNotNull);
+    });
+
+    test('a exceção também aparece, e a próxima que der certo a limpa', () async {
+      final store = await paired();
+      core.failure = 'banco ocupado';
+      await store.sync();
+      expect(store.error, 'banco ocupado');
+      core.syncResults = [
+        {'peer': 'PC da sala', 'ok': true},
+      ];
+      await store.sync();
+      expect(store.error, isNull);
+      expect(store.lastSyncOk, isTrue);
+    });
+
+    test('a falha da sincronização automática só fica no resumo', () async {
+      final store = await paired();
+      await store.sync(quiet: true);
+      expect(store.error, isNull);
+      expect(store.lastSyncMessage, startsWith('Sem conexão com o PC'));
+    });
   });
 }
