@@ -146,3 +146,6 @@ fn stopped_while_waiting(stop: &AtomicBool) -> bool {
   }
   false
 }
+
+#[cfg(test)]
+mod tests;
