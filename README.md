@@ -14,6 +14,17 @@ Especificação completa em [`spec.md`](spec.md); apps e sincronização em [`sp
 cargo install --path crates/arca-cli
 ```
 
+Para atualizar o binário instalado (que atende a CLI, os hooks e o servidor `arca mcp`) a partir do GitHub Releases com verificação obrigatória de SHA-256:
+
+```sh
+arca update                       # baixa a última versão, confere SHA-256 e substitui o binário
+arca update --check               # só verifica se há versão nova
+arca update --version 0.15.0      # instala uma versão específica
+arca update --force               # reinstala mesmo já estando na mesma versão
+```
+
+No Windows, a substituição funciona mesmo com sessões de `arca mcp` abertas; depois de atualizar, reinicie o servidor MCP (ou o agente) para carregar a versão nova. Em plataformas sem binário pré-compilado (ex.: macOS ou ARM), o comando indica o `cargo install --locked --git ... --tag vX.Y.Z arca` correspondente.
+
 O banco fica no diretório de dados do usuário (no Windows, `%APPDATA%\mastrien\arca\data\arca.db`).
 A variável `ARCA_DB` aponta para outro arquivo, o que é útil para testes.
 Bancos da v1 são migrados automaticamente no primeiro comando.
@@ -39,7 +50,31 @@ arca put-back 2
 arca edit 12 --due none -p none   # limpa prazo e projeto
 arca delete 12
 arca history
+arca config sort due              # ordem da estante e do carrinho: oldest (padrão) | newest | due
+arca config cart-limit 7          # avisa quando o carrinho passar de 7 tarefas suas; none desliga (padrão)
+arca config cart-lifetime 5       # marca em vermelho quem está há 5 dias ou mais no carrinho; none desliga (padrão)
+arca config cart-auto-return on   # devolve as vencidas à estante na virada do dia; off só marca (padrão)
+arca edit 12 --notes "contexto"     # notas da tarefa, até 4000 caracteres (none apaga)
+arca show 12                        # a tarefa com as notas inteiras e o que a bloqueia
+arca block 12 --by 9                # a 12 só deve ser feita depois da 9; arca unblock 12 --by 9 desfaz
+arca review                         # revê, uma por vez, as tarefas paradas na estante
+arca keep 2                       # mais dias: recomeça a contagem dessa tarefa
 ```
+
+A ordem vale para o aparelho (não sincroniza) e o app desktop usa a mesma. As diárias ficam sempre no
+topo, e as posições `[n]` seguem o que o `arca list` mostra.
+
+O limite do carrinho (1 a 99) nunca bloqueia: a tarefa entra e o `arca` sugere devolver a mais antiga. Ele conta
+só as suas tarefas, sem diárias nem periódicas, e sincroniza com os outros aparelhos.
+
+Uma tarefa bloqueada mostra `bloqueada por #9` até a 9 ser concluída, e volta a mostrar se ela for reaberta. É só
+informação: dá para mover e concluir a bloqueada. Apagar uma das duas, ou concluí-la e virar o dia, remove a ligação.
+Diárias e periódicas não bloqueiam, porque sempre voltam. As ligações sincronizam; se dois aparelhos sem conexão
+fecharem um ciclo, a ligação mais nova sai.
+
+O tempo de vida (1 a 365 dias) conta dias de calendário desde que a tarefa saiu da estante, inclusive nas tarefas
+de agentes: com 5 dias, quem entrou na segunda vence no sábado. Editar, concluir e reabrir não mudam a contagem.
+Diárias e periódicas nunca vencem. A devolução automática roda só no aparelho que recebe as sincronizações (o PC).
 
 O prazo é **só referência**: passar dele não muda status nem apaga nada. O `list` mostra "em 3 dias", "hoje", "passou há 2 dias".
 
@@ -82,9 +117,12 @@ stdout dos hooks `SessionStart` e `UserPromptSubmit` entra no contexto do agente
 
 | Evento do hook | Estado |
 |---|---|
-| `SessionStart`, `UserPromptSubmit`, `PostToolUse` | `WORKING` |
-| `Stop`, `Notification` | `WAITING` |
+| `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PreInvocation` (Antigravity) | `WORKING` |
+| `Stop`, `Notification`, `PermissionRequest` e `Interrupt` (Codex) | `WAITING` |
 | `SessionEnd` | `ENDED` |
+
+O Antigravity manda os mesmos dados em camelCase (`conversationId`, `hookEventName`); o
+`arca ping` aceita os dois formatos.
 
 ```sh
 arca agents                       # sessões por projeto
@@ -110,19 +148,63 @@ aparecer.
 O nome do agente vem de `--agent` ou da variável `ARCA_AGENT`. Ele é declarado pelo próprio
 agente: serve para uso local e **não é** um mecanismo de segurança.
 
-### Hooks do Claude Code
+### Hooks dos agentes
 
-Adicione em `~/.claude/settings.json` (ou no `.claude/settings.json` de um projeto). O `arca`
-precisa estar no `PATH`. No Windows, o Claude Code executa hooks no Git Bash quando ele está instalado.
+Os três agentes chamam o mesmo `arca ping`; só muda o arquivo de configuração. O `arca`
+precisa estar no `PATH`. Use em `--agent` o mesmo nome do registro do MCP (`claude-code`,
+`codex`, `antigravity`): assim as chamadas de ferramenta do MCP caem na sessão dos hooks.
+
+#### Respostas de decisão no contexto
+
+`arca context` roda nos mesmos hooks e escreve no stdout as decisões que o usuário já respondeu e que
+aquela sessão ainda não viu, para o agente não precisar lembrar de chamar `get_decision`. Ele lê o
+mesmo JSON do `arca ping` e acha o projeto pelo `cwd`.
+
+- Só entram decisões pedidas por este agente (`--agent`) no projeto da pasta. Projetos privados e, com
+  o padrão privado ligado, itens sem projeto ficam de fora, como no MCP.
+- Cada resposta sai uma vez por sessão, e de novo se você a editar. Uma sessão nova recebe as dos
+  últimos 7 dias.
+- São no máximo 2.000 caracteres; o que não couber vira uma linha que manda usar `get_decision`.
+- Sem nada a entregar, ou em caso de falha, o stdout fica vazio (erros vão para `ping-errors.log`).
+
+Ele só funciona nos eventos cuja saída chega ao agente: `SessionStart` e `UserPromptSubmit` (Claude
+Code e Codex) e `SessionStart` e `PreInvocation` (Antigravity, com `--format antigravity`). Nos outros
+ele não faz nada. O `arca ping` continua silencioso, e os dois ficam lado a lado nos exemplos abaixo.
+
+#### Decisão respondida na conversa
+
+Com `wait: true`, `request_decision` mostra a pergunta na própria conversa, com um campo de anotações,
+nos agentes que aceitam perguntas do servidor (*elicitation*, no MCP). Vale para uma escolha, várias ou
+aprovar/rejeitar.
+
+- A decisão é gravada antes da pergunta. A resposta aparece nos apps, sincroniza e pode ser editada.
+- Recusar, fechar ou passar de 4 minutos não cancela: a decisão continua na fila, e o agente é avisado.
+  O mesmo vale para agentes sem suporte.
+- Se você responder no app enquanto a pergunta está aberta, vale a resposta do app.
+- Anexos aparecem só no app; a pergunta avisa que eles existem.
+
+#### Hooks do Claude Code
+
+Adicione em `~/.claude/settings.json` (ou no `.claude/settings.json` de um projeto). No Windows, o Claude Code executa hooks no Git Bash quando ele está instalado.
 
 ```json
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "arca ping --agent claude-code", "timeout": 5 }] }
+      {
+        "hooks": [
+          { "type": "command", "command": "arca ping --agent claude-code", "timeout": 5 },
+          { "type": "command", "command": "arca context --agent claude-code", "timeout": 5 }
+        ]
+      }
     ],
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "arca ping --agent claude-code", "timeout": 5 }] }
+      {
+        "hooks": [
+          { "type": "command", "command": "arca ping --agent claude-code", "timeout": 5 },
+          { "type": "command", "command": "arca context --agent claude-code", "timeout": 5 }
+        ]
+      }
     ],
     "PostToolUse": [
       { "hooks": [{ "type": "command", "command": "arca ping --agent claude-code", "timeout": 5 }] }
@@ -149,6 +231,81 @@ O `PostToolUse` existe porque uma pergunta ou um pedido de permissão disparam `
 ("esperando você"), mas a resposta não dispara `UserPromptSubmit`. Sem ele, a sessão ficaria
 "esperando" enquanto o agente trabalha. O ping é síncrono (cerca de 60 ms) de propósito: com
 `async`, ele poderia terminar depois do `Stop` e deixar a sessão como "trabalhando".
+
+#### Hooks do Codex
+
+Crie `~/.codex/hooks.json` (no Windows, `%USERPROFILE%\.codex\hooks.json`) ou o
+`.codex/hooks.json` de um projeto confiável. Os hooks já vêm ligados no Codex, mas cada hook novo
+ou alterado só roda depois de revisado: abra `/hooks` no Codex e marque-os como confiáveis.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [
+      { "type": "command", "command": "arca ping --agent codex", "timeout": 5 },
+      { "type": "command", "command": "arca context --agent codex", "timeout": 5 }
+    ] }],
+    "UserPromptSubmit": [{ "hooks": [
+      { "type": "command", "command": "arca ping --agent codex", "timeout": 5 },
+      { "type": "command", "command": "arca context --agent codex", "timeout": 5 }
+    ] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "arca ping --agent codex", "timeout": 5 }] }]
+  }
+}
+```
+
+O Codex manda no stdin o mesmo JSON do Claude Code. Ele não tem `Notification`: o pedido de
+aprovação chega pelo `PermissionRequest`, e a volta ao trabalho, pelo `PostToolUse`. O
+`SessionEnd` e o `Interrupt` têm no máximo 3 s de timeout, folga de sobra para o ping. Quem já
+declara hooks em `config.toml` pode usar a forma em TOML, `[[hooks.Stop]]` e
+`[[hooks.Stop.hooks]]`; não use os dois formatos no mesmo nível, porque o Codex avisa na abertura.
+
+#### Hooks do Antigravity
+
+Crie `.agents/hooks.json` na raiz do workspace ou o global `~/.gemini/config/hooks.json`. Os dois
+valem para o app, o IDE e o CLI (`agy`); hooks em `~/.gemini/antigravity-cli/settings.json` não são
+lidos. O formato é diferente: cada entrada tem um nome, e só os eventos de ferramenta levam
+`matcher`.
+
+```json
+{
+  "arca": {
+    "SessionStart": [
+      { "type": "command", "command": "arca ping --agent antigravity", "timeout": 5 },
+      { "type": "command", "command": "arca context --agent antigravity --format antigravity", "timeout": 5 }
+    ],
+    "PreInvocation": [
+      { "type": "command", "command": "arca ping --agent antigravity", "timeout": 5 },
+      { "type": "command", "command": "arca context --agent antigravity --format antigravity", "timeout": 5 }
+    ],
+    "PostToolUse": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "arca ping --agent antigravity", "timeout": 5 }] }
+    ],
+    "Stop": [{ "type": "command", "command": "arca ping --agent antigravity", "timeout": 5 }]
+  }
+}
+```
+
+Os hooks aparecem em Customizations › Hooks no painel do agente (app e IDE) e em `/hooks` no CLI.
+O Antigravity não tem evento de fim de sessão nem de "esperando você" no meio da resposta: a sessão
+fica "esperando" depois do `Stop` e vira "possivelmente parada" quando passa a janela de atividade.
+
+## Tempo dos agentes
+
+O `arca ping` também registra, no PC, os períodos em que cada sessão trabalhou ou esperou você. Os
+gráficos (desktop e celular) mostram, por projeto e por semana, as horas de cada um, o tempo mediano
+até a resposta e quantas decisões foram respondidas.
+
+- O trabalho termina no último sinal quando o silêncio passa da janela de "ativo agora"
+  (`arca config active-window`). Uma chamada de ferramenta mais longa que a janela não conta.
+- São horas de agente: dois agentes ao mesmo tempo somam. No total, cada espera conta no máximo 2
+  horas; a mediana usa o tempo inteiro.
+- O registro começa nesta versão e fica por 400 dias, mesmo que o projeto seja apagado. O celular
+  recebe pela sincronização. Nada disso aparece no MCP.
 
 ## Cota dos agentes
 
@@ -192,7 +349,7 @@ arca board --width 50             # abaixo de 72 colunas (ex.: Termux) as coluna
 ## Servidor MCP
 
 `arca mcp` é um servidor MCP (stdio) com as ferramentas `project_for_cwd`, `list_projects`,
-`list_tasks`, `add_task`, `edit_task`, `move_task`, `done_task`, `delete_task`, `suggest_change`,
+`list_tasks`, `get_task` (com as notas), `add_task`, `edit_task`, `move_task`, `done_task`, `link_tasks`, `unlink_tasks`, `delete_task`, `suggest_change`,
 `list_suggestions`, `set_working_task` e `report_activity`.
 Todas operam por **id** e passam pela política do projeto, aplicada no servidor:
 
@@ -209,10 +366,16 @@ Uma violação devolve um erro de ferramenta com o motivo (ex.: "Tarefa #12 cria
 política OWN ..."). `list_tasks` informa em `can_modify` o que o agente pode alterar. Tarefas criadas
 por agentes vão para a estante por padrão e ficam com `created_by = agent:<nome>`.
 
-Registro no Claude Code:
+`list_tasks` com `ready: true` devolve só as tarefas não concluídas e sem bloqueio aberto, e `blocked_by` traz os
+ids do que bloqueia cada uma. `link_tasks` exige poder alterar as duas tarefas. Uma tarefa que só depende de outra
+de projeto privado aparece como pronta, porque o agente não pode saber que a outra existe.
+
+Registro em cada agente:
 
 ```sh
 claude mcp add --scope user arca -- arca mcp --agent claude-code
+codex mcp add arca -- arca mcp --agent codex
+agy mcp add arca -- arca mcp --agent antigravity
 ```
 
 Toda chamada de ferramenta conta como sinal de vida. Ela vai para a sessão dos hooks do mesmo
@@ -235,9 +398,7 @@ sessão própria, encerrada quando ele fecha. `report_activity` informa um estad
   para separar o que cada um criou, não para impedir que um processo se passe por outro. Qualquer
   processo do seu usuário também lê o banco SQLite diretamente. O `cwd` informado precisa ser um
   caminho absoluto. Em Linux e macOS o arquivo do banco é criado com permissão 0600.
-- **Instalação.** Cada release publica `SHA256SUMS` com os hashes da CLI e do APK; confira antes de
-  registrar o `arca mcp` num agente (`sha256sum -c SHA256SUMS --ignore-missing`). Para compilar,
-  prefira `cargo install --locked --git https://github.com/mastrien/arca4agents --tag vX.Y.Z arca`.
+- **Instalação e atualização.** Cada release publica `SHA256SUMS` com os hashes da CLI e do APK; o `arca update` confere o SHA-256 automaticamente antes de substituir o executável (e valida `<binário> --version`). Se preferir conferir à mão, use `sha256sum -c SHA256SUMS --ignore-missing`, ou compile com `cargo install --locked --git https://github.com/mastrien/arca4agents --tag vX.Y.Z arca`.
 
 ### Sugestões
 
@@ -248,9 +409,16 @@ Quando a política não deixa o agente mexer numa tarefa, ele pode propor a muda
 arca suggestions          # pendentes (--all inclui as resolvidas)
 arca approve 3
 arca reject 4
+arca reject 5 -m "ainda vou usar essa tarefa"   # motivo opcional
 ```
 
-O `list` avisa quando há sugestões pendentes, e o `board` as mostra no fim.
+O motivo da rejeição é opcional. Ele sincroniza com os outros aparelhos e volta para o agente em
+`list_suggestions` (campo `rejection_reason`), para ele não repetir a mesma proposta. No desktop e no
+celular, "Rejeitar" abre o campo do motivo antes de confirmar.
+
+O `list` avisa quando há sugestões pendentes, e o `board` as mostra no fim. Nos apps, o painel de
+sugestões segue o filtro de projeto do quadro: com um projeto escolhido, aparecem só as sugestões
+das tarefas dele.
 
 ## Sincronização na rede de casa
 
@@ -274,6 +442,17 @@ O tráfego é HTTP sem criptografia, protegido por um token. Isso basta na rede 
 exponha a porta na internet. No primeiro `arca serve`, o Windows pede para liberar o firewall
 (redes privadas).
 
+### Avisos no celular
+
+Em **Mais › Avisos**, o app do Android passa a notificar quando um agente começa a esperar você ou
+pede uma decisão, mesmo com o app fechado.
+
+- O Android sincroniza a cada 15 minutos ou mais, só no Wi-Fi. Fora de casa ou com o PC desligado,
+  nada acontece, e o aviso chega quando o celular voltar a alcançar o PC.
+- Cada espera avisa uma vez, e o aviso some quando ela se resolve. O que já estava pendente ao ligar a
+  opção não avisa. Com o app na tela, também não.
+- O aviso mostra só o agente e o projeto, porque pode aparecer com a tela bloqueada.
+
 ## Apps e releases
 
 - **Desktop (Tauri):** [`apps/desktop`](apps/desktop). **Celular (Flutter):** [`apps/mobile`](apps/mobile).
@@ -282,6 +461,9 @@ exponha a porta na internet. No primeiro `arca serve`, o Windows pede para liber
   no Android, o sistema pede uma confirmação.
 
 Para publicar uma versão:
+
+1. Atualize o [`CHANGELOG.md`](CHANGELOG.md) (ele alimenta a tela de novidades dos apps e o texto do release no GitHub).
+2. Rode:
 
 ```sh
 python scripts/version.py 0.5.0     # acerta Cargo, Tauri, package.json e pubspec
@@ -299,7 +481,14 @@ repositório e **precisam de backup**: sem elas, os apps instalados deixam de ac
 ```
 crates/arca-core   núcleo (banco, migrations, rollover, política, sugestões, sync); não imprime nada
 crates/arca-cli    binário `arca` (CLI, MCP, hooks)
+site/              landing page (HTML, CSS e JS sem build), publicada no GitHub Pages
 ```
+
+A landing page é estática: abra `site/index.html` no navegador para ver. O workflow `pages.yml`
+publica a pasta a cada push em `main` que mexa nela (em Settings › Pages, a fonte precisa ser
+"GitHub Actions"). A imagem de prévia de link `site/og.png` sai de `scripts/og/og.html`; para
+gerá-la de novo, rode `bash scripts/og/render.sh` (usa o Chrome ou o Edge em modo headless).
+As novidades e a versão no topo da página são escritas à mão: atualize-as junto com cada release.
 
 ```sh
 cargo test

@@ -21,4 +21,5 @@ alvos Rust do Android (`rustup target add aarch64-linux-android armv7-linux-andr
 flutter_rust_bridge_codegen generate   # depois de mudar rust/src/api
 flutter run                            # celular conectado (USB/Wi-Fi) ou `-d windows`
 flutter build apk --release
+flutter test                           # sem celular e sem compilar o núcleo
 ```

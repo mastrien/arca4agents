@@ -23,13 +23,16 @@ pub fn agent_author(name: &str) -> String {
   format!("{AGENT_PREFIX}{name}")
 }
 
-/// Estado correspondente a cada evento de hook do Claude Code.
+/// Estado correspondente a cada evento de hook do Claude Code, do Codex e do Antigravity.
 pub fn state_for_hook_event(event: &str) -> Option<SessionState> {
   match event {
     // PostToolUse cobre a volta ao trabalho depois de uma pergunta ou pedido de permissão,
     // que disparam Notification (WAITING) mas não UserPromptSubmit.
-    "SessionStart" | "UserPromptSubmit" | "PostToolUse" => Some(SessionState::Working),
-    "Stop" | "Notification" => Some(SessionState::Waiting),
+    // PreInvocation (Antigravity) roda antes de cada chamada ao modelo: é o mais perto de um
+    // UserPromptSubmit que ele tem.
+    "SessionStart" | "UserPromptSubmit" | "PostToolUse" | "PreInvocation" => Some(SessionState::Working),
+    // PermissionRequest e Interrupt são do Codex.
+    "Stop" | "Notification" | "PermissionRequest" | "Interrupt" => Some(SessionState::Waiting),
     "SessionEnd" => Some(SessionState::Ended),
     _ => None,
   }
@@ -46,10 +49,52 @@ pub struct Ping<'a> {
   pub task: Option<i64>,
 }
 
+/// JSON que o agente manda ao hook no stdin (ou `Null`). O Antigravity manda os mesmos dados em
+/// camelCase (`conversationId`, `hookEventName`, `transcriptPath`); por isso cada campo também é
+/// procurado pelo nome dele.
+#[derive(Clone, Copy)]
+pub struct HookInput<'a>(pub &'a serde_json::Value);
+
+/// De quem é o hook: agente, pasta (já normalizada) e sessão.
+pub struct HookSession {
+  pub agent: String,
+  pub cwd: String,
+  pub session_id: String,
+}
+
+impl HookInput<'_> {
+  pub fn field(&self, name: &str) -> Option<String> {
+    let alias = match name {
+      "session_id" => "conversationId",
+      "hook_event_name" => "hookEventName",
+      "transcript_path" => "transcriptPath",
+      other => other,
+    };
+    [name, alias].into_iter()
+      .find_map(|key| self.0.get(key).and_then(|v| v.as_str()))
+      .filter(|v| !v.is_empty())
+      .map(str::to_string)
+  }
+
+  /// Argumentos explícitos vencem o JSON do hook.
+  pub fn session(&self, agent: Option<&str>, session: Option<&str>, cwd: Option<&str>) -> Result<HookSession> {
+    let agent = agent_name(agent).unwrap_or_else(|| "unknown".to_string());
+    let cwd = match cwd.map(str::to_string).or_else(|| self.field("cwd")) {
+      Some(cwd) => paths::normalize(&cwd)?,
+      None => paths::normalize(&std::env::current_dir()?.to_string_lossy())?,
+    };
+    let session_id = session.map(str::to_string)
+      .or_else(|| self.field("session_id"))
+      .unwrap_or_else(|| format!("manual:{agent}:{cwd}"));
+    Ok(HookSession { agent, cwd, session_id })
+  }
+}
+
 /// Registra o sinal de vida. `hook_input` é o JSON do hook (`session_id`, `cwd`,
 /// `hook_event_name`), ou `Null`. Eventos que não mudam o estado são ignorados.
 pub fn record_ping(db: &Database, ping: Ping, hook_input: &serde_json::Value) -> Result<()> {
-  let field = |name: &str| hook_input.get(name).and_then(|v| v.as_str()).map(str::to_string);
+  let hook = HookInput(hook_input);
+  let field = |name: &str| hook.field(name);
 
   let state = match ping.state {
     Some(state) => state,
@@ -62,14 +107,7 @@ pub fn record_ping(db: &Database, ping: Ping, hook_input: &serde_json::Value) ->
     },
   };
 
-  let agent = agent_name(ping.agent).unwrap_or_else(|| "unknown".to_string());
-  let cwd = match ping.cwd.map(str::to_string).or_else(|| field("cwd")) {
-    Some(cwd) => paths::normalize(&cwd)?,
-    None => paths::normalize(&std::env::current_dir()?.to_string_lossy())?,
-  };
-  let session_id = ping.session.map(str::to_string)
-    .or_else(|| field("session_id"))
-    .unwrap_or_else(|| format!("manual:{agent}:{cwd}"));
+  let HookSession { agent, cwd, session_id } = hook.session(ping.agent, ping.session, ping.cwd)?;
 
   let project_id = db.project_for_path(&cwd)?;
   db.upsert_session(&session_id, &agent, project_id, &cwd, state)?;
@@ -229,6 +267,16 @@ pub fn activity(session: &Session, now: NaiveDateTime, window: ActiveWindow) -> 
   }
 }
 
+/// Janela (em dias) para mostrar sessões por padrão na seção "Agentes".
+pub const RECENT_SESSION_DAYS: i64 = 7;
+
+/// Verdadeiro se `last_seen_at` estiver dentro da janela padrão de 7 dias (`< 7 dias` antes de `now`).
+/// Datas inválidas ou futuras são tratadas como recentes para não ocultar sessões por erro de relógio/formato.
+pub fn is_within_recent_days(last_seen_at: &str, now: NaiveDateTime) -> bool {
+  dates::parse_datetime(last_seen_at)
+    .is_none_or(|t| now - t < chrono::Duration::days(RECENT_SESSION_DAYS))
+}
+
 /// Sessões abertas e as encerradas nas últimas 24h (ou todas com `all`), da mais recente à mais antiga.
 pub fn recent_sessions(db: &Database, all: bool, now: NaiveDateTime) -> Result<Vec<Session>> {
   Ok(db.get_sessions()?.into_iter()
@@ -237,6 +285,28 @@ pub fn recent_sessions(db: &Database, all: bool, now: NaiveDateTime) -> Result<V
         || dates::parse_datetime(&s.last_seen_at).is_some_and(|t| (now - t).num_hours() < 24)
     })
     .collect())
+}
+
+/// Nomes distintos de agentes com sessão aberta (`state <> 'ENDED'`) lidos diretamente em modo
+/// somente leitura, sem rodar migrations nem criar o banco se ainda não existir.
+pub fn active_agents_readonly(db_path: &std::path::Path) -> Vec<String> {
+  if !db_path.is_file() {
+    return Vec::new();
+  }
+  let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+  let Ok(conn) = rusqlite::Connection::open_with_flags(db_path, flags) else {
+    return Vec::new();
+  };
+  let _ = conn.busy_timeout(std::time::Duration::from_millis(500));
+  let Ok(mut stmt) = conn.prepare(
+    "SELECT DISTINCT agent FROM agent_sessions WHERE state <> 'ENDED' ORDER BY agent",
+  ) else {
+    return Vec::new();
+  };
+  stmt.query_map([], |r| r.get::<_, String>(0))
+    .ok()
+    .map(|rows| rows.filter_map(Result::ok).collect())
+    .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -252,6 +322,26 @@ mod tests {
     assert_eq!(state_for_hook_event("Notification"), Some(SessionState::Waiting));
     assert_eq!(state_for_hook_event("SessionEnd"), Some(SessionState::Ended));
     assert_eq!(state_for_hook_event("PreToolUse"), None);
+    // Codex
+    assert_eq!(state_for_hook_event("PermissionRequest"), Some(SessionState::Waiting));
+    assert_eq!(state_for_hook_event("Interrupt"), Some(SessionState::Waiting));
+    // Antigravity
+    assert_eq!(state_for_hook_event("PreInvocation"), Some(SessionState::Working));
+    assert_eq!(state_for_hook_event("PostInvocation"), None);
+  }
+
+  #[test]
+  fn ping_reads_antigravity_camel_case_input() {
+    let db = Database::open_in_memory().unwrap();
+    let input = serde_json::json!({
+      "conversationId": "ec33ebf9", "cwd": "/tmp/agy", "hookEventName": "Stop",
+      "workspacePaths": ["/tmp/agy"], "fullyIdle": true,
+    });
+    record_ping(&db, Ping { agent: Some("antigravity"), ..Default::default() }, &input).unwrap();
+    let session = db.get_sessions().unwrap().remove(0);
+    assert_eq!(session.session_id, "ec33ebf9");
+    assert_eq!(session.state, SessionState::Waiting);
+    assert!(session.cwd.ends_with("/tmp/agy"));
   }
 
   #[test]
@@ -343,5 +433,42 @@ mod tests {
     session.project_window = Some(30);
     assert_eq!(activity(&session, later, window), Activity::Working);
     assert_eq!(activity(&session, later, ActiveWindow { forced: Some(5), default: 10 }), Activity::PossiblyStopped);
+  }
+
+  #[test]
+  fn classifies_recent_seven_day_cutoff() {
+    let base = dates::parse_datetime("2026-04-01 12:00:00").unwrap();
+    assert!(is_within_recent_days("2026-04-01 12:00:00", base));
+    assert!(is_within_recent_days("2026-03-25 12:00:01", base));
+    assert!(!is_within_recent_days("2026-03-25 12:00:00", base));
+    assert!(!is_within_recent_days("2026-03-20 12:00:00", base));
+    // Data inválida ou futura não oculta sessão silenciosamente.
+    assert!(is_within_recent_days("invalida", base));
+    assert!(is_within_recent_days("2026-04-02 12:00:00", base));
+  }
+
+  #[test]
+  fn active_agents_readonly_reads_open_sessions_without_creating_or_migrating() {
+    let dir = std::env::temp_dir().join(format!("arca-ro-agents-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let missing = dir.join("missing.db");
+    assert!(active_agents_readonly(&missing).is_empty());
+    assert!(!missing.exists(), "leitura somente-leitura não deve criar o banco");
+
+    let db_path = dir.join("arca.db");
+    {
+      let db = Database::init(&db_path).unwrap();
+      db.upsert_session("s1", "claude-code", None, "/a", SessionState::Working).unwrap();
+      db.upsert_session("s2", "antigravity", None, "/b", SessionState::Waiting).unwrap();
+      db.upsert_session("s3", "codex", None, "/c", SessionState::Ended).unwrap();
+      // Simula banco já migrado por versão futura (user_version alto).
+      db.conn().pragma_update(None, "user_version", 999).unwrap();
+    }
+    assert_eq!(
+      active_agents_readonly(&db_path),
+      vec!["antigravity".to_string(), "claude-code".to_string()],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
   }
 }

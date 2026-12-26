@@ -63,5 +63,7 @@ flutter {
 }
 
 dependencies {
+    // Sincronização com o app fechado, para avisar quando um agente espera o usuário.
+    implementation("androidx.work:work-runtime:2.11.2")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }

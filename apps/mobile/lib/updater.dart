@@ -11,8 +11,9 @@ class AppUpdate {
   final String version;
   final String apkUrl;
   final String? sha256;
+  final String? body;
 
-  AppUpdate(this.version, this.apkUrl, this.sha256);
+  AppUpdate(this.version, this.apkUrl, this.sha256, [this.body]);
 
   static const _latest = 'https://api.github.com/repos/mastrien/arca4agents/releases/latest';
 
@@ -33,7 +34,13 @@ class AppUpdate {
       if (apk == null) return null;
       // O GitHub informa o sha256 de cada arquivo ("sha256:<hex>"); assim o APK baixado é conferido.
       final digest = apk['digest'] as String?;
-      return AppUpdate(latest, apk['browser_download_url'], digest?.startsWith('sha256:') == true ? digest!.substring(7) : null);
+      final body = (release['body'] as String?)?.trim();
+      return AppUpdate(
+        latest,
+        apk['browser_download_url'],
+        digest?.startsWith('sha256:') == true ? digest!.substring(7) : null,
+        body == null || body.isEmpty ? null : body,
+      );
     } catch (_) {
       return null;
     }

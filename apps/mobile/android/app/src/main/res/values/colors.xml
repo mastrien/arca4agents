@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="arca_widget_surface">#FFFFFF</color>
+    <color name="arca_widget_recessed">#E6E8E3</color>
+    <color name="arca_widget_line">#E1E4DF</color>
+    <color name="arca_widget_text">#1B1F1D</color>
+    <color name="arca_widget_text2">#3D433F</color>
+    <color name="arca_widget_muted">#5A615C</color>
+    <color name="arca_widget_accent">#17654F</color>
+    <color name="arca_widget_accent_tint">#E2F0EA</color>
+    <color name="arca_widget_ok">#1F8A63</color>
+    <color name="arca_widget_attention">#8A4209</color>
+    <color name="arca_widget_attention_dot">#C2691B</color>
+    <color name="arca_widget_attention_tint">#FCEFDF</color>
+    <color name="arca_widget_idle">#8A918C</color>
+</resources>

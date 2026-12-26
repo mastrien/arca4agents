@@ -1,7 +1,8 @@
 //! Regras do que um agente pode fazer com as tarefas (seção 3.3 do spec).
 //! Aplicadas no servidor MCP, não só nas instruções do prompt.
 
-use crate::persistence::{Policy, Task};
+use crate::decisions::Decision;
+use crate::persistence::{Database, Policy, Task};
 
 /// Política efetiva de uma tarefa ou projeto: sem projeto vale `OWN`.
 pub fn effective(project_policy: Option<Policy>) -> Policy {
@@ -48,6 +49,24 @@ pub fn can_delete(policy: Policy, agent_author: &str, task: &Task) -> Result<(),
   ))
 }
 
+/// A tarefa é invisível para os agentes? Vale para projeto privado e, com o padrão privado ligado,
+/// para tarefa sem projeto.
+pub fn is_task_hidden(task: &Task, private_default: bool) -> bool {
+  if task.project_id.is_some() { task.project_private } else { private_default }
+}
+
+/// A decisão é invisível para os agentes? Mesma regra das tarefas, e também some a que está ligada
+/// a uma tarefa oculta.
+pub fn is_decision_hidden(db: &Database, d: &Decision, private_default: bool) -> anyhow::Result<bool> {
+  if d.project_id.is_some() && db.is_project_private(d.project_id)? {
+    return Ok(true);
+  }
+  if d.project_id.is_none() && private_default {
+    return Ok(true);
+  }
+  Ok(d.task_id.and_then(|id| db.get_task(id).ok()).is_some_and(|task| is_task_hidden(&task, private_default)))
+}
+
 fn describe_project(name: Option<&str>) -> String {
   match name {
     Some(name) => format!("projeto '{name}'"),
@@ -67,6 +86,7 @@ mod tests {
   fn task(created_by: &str) -> Task {
     Task {
       id: 7,
+      uuid: String::new(),
       title: "x".into(),
       daily: false,
       status: Status::Shelf,
@@ -76,7 +96,13 @@ mod tests {
       project_id: Some(1),
       project_name: Some("arca".into()),
       project_policy: Some(Policy::Own),
+      project_private: false,
       created_by: created_by.into(),
+      repeat_every_days: None,
+      repeat_anchor: None,
+      carted_at: None,
+      notes: None,
+      updated_at: String::new(),
     }
   }
 
