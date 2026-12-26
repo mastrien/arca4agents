@@ -38,7 +38,7 @@ jobs:
           command: check advisories bans sources
 
   flutter:
-    name: Flutter (análise)
+    name: Flutter (análise e testes)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -51,6 +51,8 @@ jobs:
           flutter-version: 3.44.0
       - run: flutter pub get
       - run: flutter analyze
+      # O núcleo em Rust é trocado por um de mentira (`RustLib.initMock`), então não precisa compilar.
+      - run: flutter test
 
   desktop-frontend:
     name: Desktop (telas)

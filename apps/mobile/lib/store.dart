@@ -237,6 +237,7 @@ class ArcaStore extends StoreCore
     if (syncing || peers.isEmpty) return;
     syncing = true;
     notifyListeners();
+    String? failure;
     try {
       final results = jsonDecode(await arca.syncNow()) as List;
       final failed = results.where((r) => r['ok'] != true).toList();
@@ -247,16 +248,18 @@ class ArcaStore extends StoreCore
         lastSyncMessage = 'Sincronizado às $time';
       } else {
         lastSyncMessage = 'Sem conexão com o PC ($time)';
-        if (!quiet) error = failed.map((r) => '${r['peer']}: ${r['error']}').join('\n');
+        failure = failed.map((r) => '${r['peer']}: ${r['error']}').join('\n');
       }
       await attention.afterSync(results, visible: _visible);
     } catch (e) {
       lastSyncOk = false;
-      if (!quiet) error = '$e';
+      failure = '$e';
     } finally {
       syncing = false;
       await loadPeers();
       await reload();
+      // Só depois de reler o quadro, que limpa o erro anterior.
+      if (!quiet && failure != null) reportError(failure);
     }
   }
 
