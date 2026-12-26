@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<!-- Fonte da imagem de prévia de link (site/og.png). Gere de novo com scripts/og/render.sh. -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Arca for Agents — prévia de link</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600;700&display=swap">
+<style>
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body { box-sizing: border-box; padding: 64px 72px; background: #f3f4f1; color: #1b1f1c; font-family: "IBM Plex Sans", system-ui, sans-serif; display: flex; gap: 56px; align-items: center; }
+  .text { flex: 1 1 0; display: flex; flex-direction: column; gap: 28px; }
+  .brand { display: flex; align-items: center; gap: 14px; font-size: 30px; font-weight: 600; }
+  .brand span { font-weight: 400; color: #5a615c; }
+  h1 { margin: 0; font-size: 60px; line-height: 1.05; letter-spacing: -0.02em; font-weight: 700; }
+  p { margin: 0; font-size: 24px; color: #3d4440; }
+  .pill { align-self: flex-start; font-family: "IBM Plex Mono", monospace; font-size: 18px; color: #0f4a39; background: #e2f0ea; border: 1px solid #9fc7b6; padding: 6px 14px; border-radius: 999px; }
+  .card { flex: none; width: 360px; display: flex; flex-direction: column; gap: 12px; background: #fff; border: 1px solid #e1e4df; border-radius: 20px; padding: 22px; box-shadow: 0 24px 48px -24px rgba(20, 23, 21, 0.3); }
+  .label { font-size: 14px; font-weight: 600; color: #0f4a39; }
+  .task { border: 1px solid #e1e4df; border-radius: 10px; padding: 12px 14px; font-size: 18px; display: flex; flex-direction: column; gap: 6px; }
+  .task.on { border-color: #9fc7b6; background: #e2f0ea; }
+  .tag { align-self: flex-start; font-size: 14px; color: #3b4aa0; background: #e9ecfa; border-radius: 6px; padding: 2px 8px; }
+  .agent { display: flex; align-items: center; gap: 10px; font-size: 16px; padding-top: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #c2691b; }
+  code { font-family: "IBM Plex Mono", monospace; }
+</style>
+</head>
+<body>
+  <div class="text">
+    <div class="brand"><img src="../../site/icon.svg" width="56" height="56" alt="">Arca <span>for Agents</span></div>
+    <h1>Anote no caminho. Entregue ao agente em casa.</h1>
+    <p>Tarefas do celular ao terminal, com o painel dos seus agentes de IA.</p>
+    <span class="pill">Windows · Linux · Android · CLI</span>
+  </div>
+  <div class="card">
+    <span class="label">CARRINHO</span>
+    <div class="task">#12 Escrever proposta</div>
+    <div class="task on">#41 Exportar o board em Markdown<span class="tag">claude-code trabalhando</span></div>
+    <div class="agent"><span class="dot"></span><code>codex</code><span style="color:#8a4209">esperando você</span></div>
+  </div>
+</body>
+</html>

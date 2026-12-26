@@ -1,24 +1,53 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
+import 'attention.dart';
+import 'home_widget.dart';
 import 'models.dart';
 import 'src/rust/api/arca.dart' as arca;
+import 'store/date_actions.dart';
+import 'store/decision_actions.dart';
+import 'store/project_actions.dart';
+import 'store/settings_actions.dart';
+import 'store/stats_reads.dart';
+import 'store/store_core.dart';
+import 'store/task_actions.dart';
+import 'theme.dart';
 
 /// Estado do app: board atual, filtros e sincronização. Toda escrita passa pelo núcleo em Rust.
-class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
+class ArcaStore extends StoreCore
+    with WidgetsBindingObserver, TaskActions, DecisionActions, ProjectActions, DateActions, SettingsActions, StatsReads {
+  final HomeWidgetBridge widgetBridge;
+
+  final AttentionBridge attention;
+
+  ArcaStore({HomeWidgetBridge? widgetBridge, this.attention = const AttentionBridge()})
+      : widgetBridge = widgetBridge ?? HomeWidgetBridge();
+
   Board? board;
   DatesOverview? dates;
   String? project;
   String authors = 'all';
-  String? error;
 
   List<Peer> peers = [];
   bool syncing = false;
   String? lastSyncMessage;
   /// Resultado da última tentativa: `null` antes da primeira.
   bool? lastSyncOk;
+  bool hasUnreadChangelog = false;
+  ThemeMode themeMode = ThemeMode.system;
+
+  /// Avisar pelo sistema quando um agente espera o usuário. Só no Android.
+  bool notifyAttention = false;
+  /// Por que a opção acima não ficou ligada.
+  String? attentionProblem;
+  bool get canNotify => Platform.isAndroid;
+
+  static const _notPermitted =
+      'O Android não deixou o Arca notificar. Libere as notificações do Arca nas configurações do sistema e ligue de novo.';
 
   Timer? _timer;
 
@@ -29,8 +58,75 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     await reload();
     await loadPeers();
+    await _refreshChangelogBadge();
+    await _loadThemeMode();
+    await loadAttention();
     unawaited(sync(quiet: true));
     _timer = Timer.periodic(syncEvery, (_) => sync(quiet: true));
+  }
+
+  Future<void> _loadThemeMode() async {
+    try {
+      themeMode = parseThemeMode(await arca.themeMode());
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (themeMode == mode) return;
+    final previous = themeMode;
+    themeMode = mode;
+    notifyListeners();
+    try {
+      themeMode = parseThemeMode(await arca.setThemeMode(mode: themeModeToWire(mode)));
+      error = null;
+      notifyListeners();
+    } catch (e) {
+      themeMode = previous;
+      error = '$e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadAttention() async {
+    try {
+      notifyAttention = await arca.attentionEnabled();
+      await _checkAttentionPermission();
+      await _scheduleAttention();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> setNotifyAttention(bool on) async {
+    attentionProblem = null;
+    if (on && !await attention.requestPermission()) {
+      attentionProblem = _notPermitted;
+      notifyListeners();
+      return;
+    }
+    if (await run(() => arca.setAttentionEnabled(enabled: on))) {
+      notifyAttention = on;
+      await _scheduleAttention();
+      notifyListeners();
+    }
+  }
+
+  /// A permissão pode ser retirada nas configurações do sistema com a opção ligada.
+  Future<void> _checkAttentionPermission() async {
+    if (!notifyAttention || await attention.permitted()) return;
+    await arca.setAttentionEnabled(enabled: false);
+    notifyAttention = false;
+    attentionProblem = _notPermitted;
+  }
+
+  Future<void> _scheduleAttention() => attention.schedule(notifyAttention && peers.isNotEmpty);
+
+  Future<void> _refreshChangelogBadge() async {
+    try {
+      final view = await changelog();
+      hasUnreadChangelog = view.hasUnread;
+      notifyListeners();
+    } catch (_) {}
   }
 
   @override
@@ -45,9 +141,17 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     // Ao voltar para o app (ex.: chegou em casa), sincroniza e relê o board.
     if (state == AppLifecycleState.resumed) {
       unawaited(sync(quiet: true));
+      if (notifyAttention) unawaited(loadAttention());
     }
   }
 
+  /// O app está na tela. Fechado, mas ainda na memória, ele segue sincronizando e precisa avisar.
+  bool get _visible => switch (WidgetsBinding.instance.lifecycleState) {
+        AppLifecycleState.hidden || AppLifecycleState.paused || AppLifecycleState.detached => false,
+        _ => true,
+      };
+
+  @override
   Future<void> reload() async {
     try {
       final results = await Future.wait([
@@ -57,23 +161,19 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
       board = Board.fromJson(jsonDecode(results[0]));
       dates = DatesOverview.fromJson(jsonDecode(results[1]));
       error = null;
+      unawaited(_syncHomeWidgets());
     } catch (e) {
       error = '$e';
     }
     notifyListeners();
   }
 
-  /// Executa uma ação, mostra o erro (se houver) e relê o board.
-  Future<bool> run(Future<void> Function() action) async {
+  Future<void> _syncHomeWidgets() async {
     try {
-      await action();
-      error = null;
-      await reload();
-      return true;
-    } catch (e) {
-      error = '$e';
-      notifyListeners();
-      return false;
+      final snapshotBoard = (project == null && authors == 'all') ? board! : await boardAll();
+      await widgetBridge.syncFromBoard(snapshotBoard);
+    } catch (_) {
+      // Widget nunca pode interromper o fluxo principal do app.
     }
   }
 
@@ -87,118 +187,15 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     reload();
   }
 
-  Future<bool> addTask({required String title, String? due, String? project, bool daily = false, String status = 'CART'}) =>
-      run(() => arca.addTask(input: jsonEncode({'title': title, 'due': due, 'project': project, 'daily': daily, 'status': status})));
+  Future<ChangelogView> changelog() async => ChangelogView.fromJson(jsonDecode(await arca.changelog()));
 
-  Future<bool> editTask(int id, {String? title, String? due, String? project, bool? daily}) => run(() => arca.editTask(
-      id: id, changes: jsonEncode({'title': title, 'due': due ?? '', 'project': project ?? '', 'daily': daily})));
-
-  Future<bool> moveTask(int id, String status) => run(() => arca.moveTask(id: id, status: status));
-  Future<bool> deleteTask(int id) => run(() => arca.deleteTask(id: id));
-  Future<bool> approve(int id) => run(() => arca.approveSuggestion(id: id));
-  Future<bool> reject(int id) => run(() => arca.rejectSuggestion(id: id));
-  Future<bool> addProject(String name, String policy) => run(() => arca.addProject(name: name, policy: policy));
-  Future<bool> setPolicy(int id, String policy) => run(() => arca.editProject(id: id, changes: jsonEncode({'policy': policy})));
-  Future<bool> setMuted(int id, bool muted) => run(() => arca.editProject(id: id, changes: jsonEncode({'muted': muted})));
-  Future<bool> deleteProject(int id) => run(() => arca.deleteProject(id: id));
-
-  Future<bool> addBirthday({
-    required String name,
-    String? group,
-    required int month,
-    required int day,
-    int? year,
-    String? note,
-  }) =>
-      run(
-        () => arca.addBirthday(
-          input: jsonEncode({
-            'name': name,
-            'group': ?group,
-            'month': month,
-            'day': day,
-            'year': ?year,
-            'note': ?note,
-          }),
-        ),
-      );
-
-  Future<bool> editBirthday(
-    int id, {
-    String? name,
-    String? group,
-    int? month,
-    int? day,
-    int? year,
-    String? note,
-  }) =>
-      run(
-        () => arca.editBirthday(
-          id: id,
-          changes: jsonEncode({
-            'name': ?name,
-            'group': ?group,
-            'month': ?month,
-            'day': ?day,
-            'year': ?year,
-            'note': ?note,
-          }),
-        ),
-      );
-
-  Future<bool> deleteBirthday(int id) => run(() => arca.deleteBirthday(id: id));
-
-  Future<bool> addTrackedDate({
-    required String title,
-    required String date,
-    String? project,
-    String? note,
-  }) =>
-      run(
-        () => arca.addTrackedDate(
-          input: jsonEncode({
-            'title': title,
-            'date': date,
-            'project': ?project,
-            'note': ?note,
-          }),
-        ),
-      );
-
-  Future<bool> editTrackedDate(
-    int id, {
-    String? title,
-    String? date,
-    String? project,
-    String? note,
-  }) =>
-      run(
-        () => arca.editTrackedDate(
-          id: id,
-          changes: jsonEncode({
-            'title': ?title,
-            'date': ?date,
-            'project': ?project,
-            'note': ?note,
-          }),
-        ),
-      );
-
-  Future<bool> deleteTrackedDate(int id) => run(() => arca.deleteTrackedDate(id: id));
-
-  Future<List<HistoryView>> history() async =>
-      (jsonDecode(await arca.history()) as List).map((e) => HistoryView.fromJson(e)).toList();
-
-  Future<List<StatusSnapshot>> statusSnapshots() async =>
-      (jsonDecode(await arca.statusSnapshots()) as List).map((e) => StatusSnapshot.fromJson(e)).toList();
-
-  /// Cotas que os gráficos deste aparelho não mostram (agente ou `agente|janela`).
-  Future<List<String>> usageHidden() async => List<String>.from(jsonDecode(await arca.usageHidden()));
-  Future<List<String>> setUsageHidden(List<String> keys) async =>
-      List<String>.from(jsonDecode(await arca.setUsageHidden(keys: jsonEncode(keys))));
-
-  Future<List<UsageSample>> usageSamples(int days) async =>
-      (jsonDecode(await arca.usageSamples(days: days)) as List).map((e) => UsageSample.fromJson(e)).toList();
+  Future<void> markChangelogSeen([String? version]) async {
+    await arca.markChangelogSeen(version: version);
+    if (hasUnreadChangelog) {
+      hasUnreadChangelog = false;
+      notifyListeners();
+    }
+  }
 
   /// Board sem filtro de projeto nem de autor, para os gráficos.
   Future<Board> boardAll() async => Board.fromJson(jsonDecode(await arca.board(project: null, authors: 'all')));
@@ -219,6 +216,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     try {
       await arca.pair(code: code);
       await loadPeers();
+      await _scheduleAttention();
       await sync();
       return true;
     } catch (e) {
@@ -231,6 +229,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> unpair(String device) async {
     await run(() => arca.unpair(device: device));
     await loadPeers();
+    await _scheduleAttention();
   }
 
   /// `quiet`: falhas (ex.: fora de casa) não viram mensagem de erro, só ficam em `lastSyncMessage`.
@@ -238,6 +237,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     if (syncing || peers.isEmpty) return;
     syncing = true;
     notifyListeners();
+    String? failure;
     try {
       final results = jsonDecode(await arca.syncNow()) as List;
       final failed = results.where((r) => r['ok'] != true).toList();
@@ -248,16 +248,24 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
         lastSyncMessage = 'Sincronizado às $time';
       } else {
         lastSyncMessage = 'Sem conexão com o PC ($time)';
-        if (!quiet) error = failed.map((r) => '${r['peer']}: ${r['error']}').join('\n');
+        failure = failed.map((r) => '${r['peer']}: ${r['error']}').join('\n');
       }
+      await attention.afterSync(results, visible: _visible);
     } catch (e) {
       lastSyncOk = false;
-      if (!quiet) error = '$e';
+      failure = '$e';
     } finally {
       syncing = false;
       await loadPeers();
       await reload();
+      // Só depois de reler o quadro, que limpa o erro anterior.
+      if (!quiet && failure != null) reportError(failure);
     }
+  }
+
+  void reportError(String message) {
+    error = message;
+    notifyListeners();
   }
 
   void clearError() {
