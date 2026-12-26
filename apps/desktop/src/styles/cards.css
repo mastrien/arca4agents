@@ -1,0 +1,121 @@
+/* ---------- Cartões ---------- */
+
+.card {
+  --card-bg: var(--surface);
+  position: relative;
+  background: var(--card-bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: grab;
+}
+
+.column.shelf .card {
+  --card-bg: var(--recessed-card);
+  padding: 11px 13px;
+}
+
+.card.working {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-tint);
+}
+
+.card-title {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.column.shelf .card-title {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--text-2);
+}
+
+.position {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  padding-top: 2px;
+  min-width: 10px;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.column.cart .meta,
+.column.cart .working-strip,
+.column.cart .actions {
+  margin-left: 20px;
+}
+
+.expired {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.column.cart .expired {
+  margin-left: 20px;
+}
+
+.expired-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-color: var(--danger);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.meta-project,
+.meta-daily,
+.meta-age {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.meta-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--recessed);
+  line-height: 1.4;
+}
+
+.meta-streak.is-active {
+  color: var(--attention);
+  background: var(--attention-tint);
+}
+
+.meta-streak.is-active svg {
+  color: var(--attention-dot);
+  fill: var(--attention-dot);
+}
+
+.done-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}

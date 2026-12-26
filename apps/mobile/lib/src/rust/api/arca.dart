@@ -8,6 +8,25 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `json`, `with_db`
 
+Future<String> decisions({String? project, required bool includeAll}) => RustLib
+    .instance
+    .api
+    .crateApiArcaDecisions(project: project, includeAll: includeAll);
+
+Future<String> decision({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaDecision(id: id);
+
+Future<String> resolveDecision({
+  required PlatformInt64 id,
+  required String input,
+}) => RustLib.instance.api.crateApiArcaResolveDecision(id: id, input: input);
+
+Future<String> reopenDecision({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaReopenDecision(id: id);
+
+Future<void> deleteDecision({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaDeleteDecision(id: id);
+
 Future<String> datesOverview({PlatformInt64? maxDays}) =>
     RustLib.instance.api.crateApiArcaDatesOverview(maxDays: maxDays);
 
@@ -59,8 +78,9 @@ Future<void> deleteTask({required PlatformInt64 id}) =>
 Future<void> approveSuggestion({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiArcaApproveSuggestion(id: id);
 
-Future<void> rejectSuggestion({required PlatformInt64 id}) =>
-    RustLib.instance.api.crateApiArcaRejectSuggestion(id: id);
+/// `reason`: motivo opcional, que o agente lê em `list_suggestions`.
+Future<void> rejectSuggestion({required PlatformInt64 id, String? reason}) =>
+    RustLib.instance.api.crateApiArcaRejectSuggestion(id: id, reason: reason);
 
 Future<String> history() => RustLib.instance.api.crateApiArcaHistory();
 
@@ -78,9 +98,62 @@ Future<String> themeMode() => RustLib.instance.api.crateApiArcaThemeMode();
 Future<String> setThemeMode({required String mode}) =>
     RustLib.instance.api.crateApiArcaSetThemeMode(mode: mode);
 
+/// Grava a ordem da estante e do carrinho neste aparelho (`oldest`, `newest` ou `due`).
+Future<String> setTaskSort({required String sort}) =>
+    RustLib.instance.api.crateApiArcaSetTaskSort(sort: sort);
+
+/// Limite do carrinho em todos os aparelhos: 1 a 99, ou nulo para desligar.
+Future<void> setCartLimit({PlatformInt64? limit}) =>
+    RustLib.instance.api.crateApiArcaSetCartLimit(limit: limit);
+
+/// Tempo de vida no carrinho em todos os aparelhos: 1 a 365 dias, ou nulo para desligar.
+Future<void> setCartLifetime({PlatformInt64? days}) =>
+    RustLib.instance.api.crateApiArcaSetCartLifetime(days: days);
+
+/// Ao ligar, devolve o aviso de quantas tarefas já passaram do prazo.
+Future<String?> setCartAutoReturn({required bool enabled}) =>
+    RustLib.instance.api.crateApiArcaSetCartAutoReturn(enabled: enabled);
+
+/// Prazo da revisão da estante em todos os aparelhos: 1 a 52 semanas.
+Future<void> setReviewWeeks({required PlatformInt64 weeks}) =>
+    RustLib.instance.api.crateApiArcaSetReviewWeeks(weeks: weeks);
+
+/// JSON de `[BlockerOption]`: as tarefas que podem bloquear esta.
+Future<String> blockerOptions({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaBlockerOptions(id: id);
+
+/// JSON de `[ReviewItem]`. Começa a revisão e esconde o aviso por uma semana.
+Future<String> startReview() => RustLib.instance.api.crateApiArcaStartReview();
+
+/// "Manter na estante": a tarefa sai da revisão por mais um prazo.
+Future<void> keepOnShelf({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaKeepOnShelf(id: id);
+
+/// "Mais dias": recomeça a contagem do tempo de vida.
+Future<void> keepTask({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaKeepTask(id: id);
+
+/// Desfaz um `move_task`, com o `carted_at` que a tarefa tinha antes.
+Future<void> restoreTask({
+  required PlatformInt64 id,
+  required String status,
+  String? cartedAt,
+}) => RustLib.instance.api.crateApiArcaRestoreTask(
+  id: id,
+  status: status,
+  cartedAt: cartedAt,
+);
+
+/// JSON de `CartOverflow` (ou `null`) depois que a tarefa `id` entrou no carrinho.
+Future<String> cartOverflow({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiArcaCartOverflow(id: id);
+
 /// Fotos diárias de estante/carrinho (`[{date, shelf, cart}]`), para os gráficos.
 Future<String> statusSnapshots() =>
     RustLib.instance.api.crateApiArcaStatusSnapshots();
+
+/// Horas de trabalho e de espera dos agentes por projeto e semana (`AgentTime`), recebidas do PC.
+Future<String> agentTime() => RustLib.instance.api.crateApiArcaAgentTime();
 
 /// Leituras de cota dos agentes dos últimos `days` dias (`[UsageSample]`), recebidas do PC.
 Future<String> usageSamples({required PlatformInt64 days}) =>
@@ -96,7 +169,18 @@ Future<String> setUsageHidden({required String keys}) =>
 Future<PlatformInt64> addProject({
   required String name,
   required String policy,
-}) => RustLib.instance.api.crateApiArcaAddProject(name: name, policy: policy);
+  bool? private,
+}) => RustLib.instance.api.crateApiArcaAddProject(
+  name: name,
+  policy: policy,
+  private: private,
+);
+
+Future<bool> privateDefault() =>
+    RustLib.instance.api.crateApiArcaPrivateDefault();
+
+Future<bool> setPrivateDefault({required bool enabled}) =>
+    RustLib.instance.api.crateApiArcaSetPrivateDefault(enabled: enabled);
 
 Future<void> editProject({
   required PlatformInt64 id,
@@ -113,6 +197,18 @@ Future<void> setDeviceName({required String name}) =>
 /// Pareia com o PC a partir do conteúdo do QR code. Devolve o `Peer` em JSON.
 Future<String> pair({required String code}) =>
     RustLib.instance.api.crateApiArcaPair(code: code);
+
+/// Se este celular avisa quando um agente espera o usuário.
+Future<bool> attentionEnabled() =>
+    RustLib.instance.api.crateApiArcaAttentionEnabled();
+
+Future<void> setAttentionEnabled({required bool enabled}) =>
+    RustLib.instance.api.crateApiArcaSetAttentionEnabled(enabled: enabled);
+
+/// O que avisar depois de uma sincronização (`attention::Updates` em JSON). Marca tudo como avisado.
+/// `visible`: o app está na tela, então nada é avisado.
+Future<String> attentionUpdates({required bool visible}) =>
+    RustLib.instance.api.crateApiArcaAttentionUpdates(visible: visible);
 
 /// Servidores pareados (`Vec<Peer>` em JSON).
 Future<String> peers() => RustLib.instance.api.crateApiArcaPeers();

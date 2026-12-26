@@ -1,0 +1,106 @@
+/* ---------- Versão e colunas com rolagem ---------- */
+
+.version {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Os cards ficam num corpo próprio, para a coluna poder rolar só a lista. O espaço entre os
+   cards é o mesmo de antes (o gap da coluna). */
+.column-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  /* Reserva a faixa da barra de rolagem: aparecer ou sumir não mexe na largura dos cards. */
+  scrollbar-gutter: stable;
+  /* Respiro para o anel de foco e a sombra dos cards não serem cortados pela rolagem. */
+  margin: -4px -6px -4px -4px;
+  padding: 4px 2px 4px 4px;
+}
+
+/* Corpo dos cards do painel lateral: mesma rolagem das colunas. */
+.panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  margin: -4px -6px -4px -4px;
+  padding: 4px 2px 4px 4px;
+}
+
+/* Telas estreitas (colunas empilhadas): cada coluna rola a partir de 70% da altura da janela. */
+.column-body,
+.panel-body {
+  max-height: 70vh;
+}
+
+/* Telas largas e com altura suficiente: o quadro ocupa a altura da janela. Cada coluna cresce
+   com o conteúdo até o fim da tela e então rola por dentro; o painel lateral também. */
+@media (min-width: 1200px) and (min-height: 600px) {
+  .app.board-view {
+    height: 100vh;
+    min-height: 0;
+  }
+
+  .app.board-view .content {
+    min-height: 0;
+  }
+
+  .app.board-view .layout {
+    flex: 1 1 auto;
+    min-height: 320px;
+    flex-wrap: nowrap;
+    align-items: stretch;
+  }
+
+  .app.board-view .columns {
+    min-height: 0;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+
+  .app.board-view .column {
+    max-height: 100%;
+    min-height: 120px;
+  }
+
+  .app.board-view .column-body {
+    max-height: none;
+    flex: 0 1 auto;
+  }
+
+  /* O painel lateral divide a altura disponível meio a meio entre Agentes e Sugestões;
+     quando um dos cards está vazio, fica compacto para o outro aproveitar o espaço. */
+  .app.board-view .side {
+    min-height: 0;
+  }
+
+  .app.board-view .side > .panel {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  .app.board-view .side > .panel.is-empty {
+    flex: 0 0 auto;
+  }
+
+  .app.board-view .side > .panel > .panel-head {
+    flex: none;
+  }
+
+  .app.board-view .side > .panel > .panel-body {
+    max-height: none;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  .app.board-view .side > .panel.is-empty > .panel-body {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+}

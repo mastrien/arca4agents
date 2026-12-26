@@ -96,6 +96,6 @@ O cliente guarda os dois cursores por servidor pareado.
 
 ## 6. Em aberto
 
-1. Notificações no celular (ex.: "agente esperando você") — fora do MVP.
+1. Notificações no celular (ex.: "agente esperando você") — feitas pela sincronização em segundo plano, só na rede de casa. Avisar fora dela (ntfy) — decidido que não, por enquanto.
 2. Sincronizar também fora de casa (Tailscale etc.) — decidido que não, por enquanto.
 3. Merge por campo em vez de por linha, se conflitos virarem um problema na prática.

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { PARTY_HAT_PATHS } from "./Dates";
+import { PARTY_HAT_PATHS, SETTINGS_PATHS } from "./ui/icons";
 
 export type PaletteGroup = "Criar e focar" | "Ir para" | "Filtrar quadro" | "Aparência" | "Projetos" | "Tarefas ativas";
 
@@ -17,7 +17,9 @@ export type PaletteIconName =
   | "notes"
   | "sun"
   | "moon"
-  | "monitor";
+  | "monitor"
+  | "decision"
+  | "settings";
 
 export interface PaletteCommand {
   id: string;
@@ -142,6 +144,16 @@ const PALETTE_ICONS: Record<PaletteIconName, React.ReactNode> = {
       <path d="M8 21h8M12 17v4" />
     </>
   ),
+  decision: (
+    <>
+      <path d="M12 3v18" />
+      <path d="M8 21h8" />
+      <path d="M5 7h14" />
+      <path d="M2 15l3-8 3 8a3.5 3.5 0 0 1-6 0Z" />
+      <path d="M16 15l3-8 3 8a3.5 3.5 0 0 1-6 0Z" />
+    </>
+  ),
+  settings: SETTINGS_PATHS,
 };
 
 function OptionIcon({ icon }: { icon: PaletteIconName }) {
