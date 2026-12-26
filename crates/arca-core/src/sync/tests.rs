@@ -157,6 +157,29 @@ fn peers_and_token() {
   assert!(update_peer_cursors(&db, "outro", "a", "b").is_err());
 }
 
+/// O servidor e a tela abrem o banco novo por conexões diferentes e podem chegar juntos.
+#[test]
+fn simultaneous_connections_create_a_single_token() {
+  let dir = std::env::temp_dir().join(format!("arca-token-test-{}", uuid::Uuid::new_v4()));
+  std::fs::create_dir_all(&dir).unwrap();
+  let connections: Vec<Database> = (0..8).map(|_| Database::init(dir.join("pc.db")).unwrap()).collect();
+  let start = std::sync::Barrier::new(connections.len());
+  let tokens: std::collections::BTreeSet<String> = std::thread::scope(|scope| {
+    let threads: Vec<_> = connections.into_iter()
+      .map(|db| {
+        let start = &start;
+        scope.spawn(move || {
+          start.wait();
+          server_token(&db).unwrap()
+        })
+      })
+      .collect();
+    threads.into_iter().map(|thread| thread.join().unwrap()).collect()
+  });
+  assert_eq!(tokens.len(), 1);
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn carted(db: &Database, uuid: &str) -> Option<String> {
   db.conn().query_row("SELECT carted_at FROM tasks WHERE uuid = ?1", params![uuid], |r| r.get(0)).unwrap()
 }

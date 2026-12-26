@@ -60,12 +60,11 @@ pub enum Event {
 pub fn serve(db: Database, bind: &str, port: u16, stop: Arc<AtomicBool>, mut on_event: impl FnMut(Event)) -> Result<()> {
   let server = tiny_http::Server::http((bind, port))
     .map_err(|e| anyhow::anyhow!("Não foi possível escutar em {bind}:{port}: {e}"))?;
-  let token = sync::server_token(&db)?;
 
   while !stop.load(Ordering::Relaxed) {
     let Some(request) = server.recv_timeout(Duration::from_millis(300))? else { continue };
     let _ = db.rollover_if_needed(dates::today());
-    let (response, event) = handle(&db, &token, request_parts(request));
+    let (response, event) = handle(&db, request_parts(request));
     if let Some(event) = event {
       on_event(event);
     }
@@ -117,7 +116,12 @@ fn error_body(message: &str) -> String {
   serde_json::json!({ "error": message }).to_string()
 }
 
-fn handle(db: &Database, token: &str, mut parts: Parts) -> (Reply, Option<Event>) {
+fn handle(db: &Database, mut parts: Parts) -> (Reply, Option<Event>) {
+  // Lido a cada pedido: trocar o token vale na hora, sem reiniciar o servidor.
+  let token = match sync::server_token(db) {
+    Ok(token) => token,
+    Err(error) => return failure(parts.request, &error),
+  };
   if parts.auth.as_deref() != Some(format!("Bearer {token}").as_str()) {
     let reply = Reply { request: parts.request, status: 401, body: error_body("token inválido; pareie de novo") };
     return (reply, Some(Event::Rejected { reason: "token inválido".into() }));
@@ -126,11 +130,13 @@ fn handle(db: &Database, token: &str, mut parts: Parts) -> (Reply, Option<Event>
   let request = parts.request;
   match result {
     Ok((body, event)) => (Reply { request, status: 200, body }, event),
-    Err(error) => {
-      let message = format!("{error:#}");
-      (Reply { request, status: 400, body: error_body(&message) }, Some(Event::Rejected { reason: message }))
-    }
+    Err(error) => failure(request, &error),
   }
+}
+
+fn failure(request: Request, error: &anyhow::Error) -> (Reply, Option<Event>) {
+  let message = format!("{error:#}");
+  (Reply { request, status: 400, body: error_body(&message) }, Some(Event::Rejected { reason: message }))
 }
 
 /// Corpo da resposta e o evento para quem mostra o servidor.
