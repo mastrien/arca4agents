@@ -8,20 +8,25 @@ use crate::persistence::Database;
 
 pub const META_SYNC_TOKEN: &str = "sync_token";
 
-/// Token que os clientes pareados precisam enviar. Criado na primeira vez.
+/// Token que os clientes pareados precisam enviar. Criado na primeira vez; se o servidor e a tela
+/// chegarem juntos, vale o primeiro que gravou, para os dois.
 pub fn server_token(db: &Database) -> Result<String> {
   if let Some(token) = db.get_meta(META_SYNC_TOKEN)? {
     return Ok(token);
   }
-  let token = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+  db.conn().execute("INSERT OR IGNORE INTO app_meta (key, value) VALUES (?1, ?2)", params![META_SYNC_TOKEN, new_token()])?;
+  db.get_meta(META_SYNC_TOKEN)?.context("token de sincronização não foi gravado")
+}
+
+/// Troca o token, desfazendo todos os pareamentos. Vale na hora, mesmo com o servidor no ar.
+pub fn rotate_server_token(db: &Database) -> Result<String> {
+  let token = new_token();
   db.set_meta(META_SYNC_TOKEN, &token)?;
   Ok(token)
 }
 
-/// Troca o token, desfazendo todos os pareamentos.
-pub fn rotate_server_token(db: &Database) -> Result<String> {
-  db.conn().execute("DELETE FROM app_meta WHERE key = ?1", params![META_SYNC_TOKEN])?;
-  server_token(db)
+fn new_token() -> String {
+  format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Finge o `agy usage --json`.
+echo '{"status":"SUCCESS","data":{"groups":[{"name":"Gemini","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.25}]}]}}'

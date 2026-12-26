@@ -1,0 +1,8 @@
+#!/bin/sh
+# Finge o `codex app-server`: responde ao `initialize` e ao `account/rateLimits/read`.
+read -r _initialize
+echo '{"id":1,"result":{}}'
+read -r _initialized
+read -r _rate_limits
+echo '{"method":"uma/notificacao"}'
+echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":37,"windowDurationMins":300}}}}'
