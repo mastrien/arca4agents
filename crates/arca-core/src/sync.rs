@@ -1421,6 +1421,13 @@ mod tests {
     assert_eq!(on_pc.state, crate::persistence::SuggestionState::Rejected);
     assert_eq!(on_pc.rejection_reason.as_deref(), Some("ainda vou usar"));
 
+    // Rejeitada antes de chegar ao outro aparelho: o motivo vai junto na primeira cópia (INSERT).
+    let late = pc.add_suggestion(id, "agent:codex", crate::persistence::SuggestionAction::Done, &serde_json::json!({}), None).unwrap();
+    crate::suggestions::reject(&pc, late, Some("não está pronta")).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    let copy = phone.get_suggestions(false).unwrap().into_iter().find(|x| x.rejection_reason.as_deref() == Some("não está pronta"));
+    assert_eq!(copy.map(|x| x.state), Some(crate::persistence::SuggestionState::Rejected));
+
     // Sem motivo, o campo não vai no JSON; e um JSON sem ele (versão anterior) ainda é lido.
     let row: SuggestionRow = serde_json::from_str(r#"{"uuid":"u","task_uuid":"t","created_by":"agent:x","action":"DONE","payload":"{}",
       "reason":null,"state":"REJECTED","created_at":null,"resolved_at":null,"sync_clock":"c"}"#).unwrap();
