@@ -3,6 +3,7 @@
 pub mod persistence;
 pub mod db_path_solver;
 pub mod dates;
+pub mod recurrence;
 pub mod paths;
 pub mod policy;
 pub mod agents;

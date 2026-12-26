@@ -1,8 +1,10 @@
 //! Sugestões de agentes (decisão 5): o agente propõe, só o usuário aplica.
 
 use anyhow::{bail, Result};
+use serde_json::Value;
 
 use crate::dates;
+use crate::recurrence::ScheduleChange;
 use crate::persistence::{Database, Status, Suggestion, SuggestionAction, SuggestionState, TaskEdit};
 
 fn pending(db: &Database, id: i64) -> Result<Suggestion> {
@@ -28,68 +30,38 @@ fn apply(db: &Database, suggestion: &Suggestion) -> Result<()> {
       };
       db.change_task_status(id, to)
     }
-    SuggestionAction::Edit => {
-      let current = db.get_task(id)?;
-      let today = dates::today();
-      let mut daily = payload.get("daily").and_then(|v| v.as_bool());
-      let mut due_date = match payload.get("due") {
-        None => None,
-        Some(serde_json::Value::Null) => Some(None),
-        Some(v) => Some(Some(dates::parse_due(v.as_str().unwrap_or_default(), today)?)),
-      };
-      let project_id = match payload.get("project") {
-        None => None,
-        Some(serde_json::Value::Null) => Some(None),
-        Some(v) => Some(Some(db.project_id(v.as_str().unwrap_or_default())?)),
-      };
-      let raw_repeat = match payload.get("repeat_every_days") {
-        None => None,
-        Some(serde_json::Value::Null) => Some(None),
-        Some(v) => match v.as_i64() {
-          Some(0) => Some(None),
-          Some(n) => Some(Some(dates::validate_repeat_days(n)?)),
-          None => bail!("Intervalo periódico inválido na sugestão: {v:?}"),
-        },
-      };
-      let parsed_anchor = match payload.get("repeat_anchor") {
-        None => None,
-        Some(serde_json::Value::Null) => None,
-        Some(v) => Some(dates::parse_due(v.as_str().unwrap_or_default(), today)?),
-      };
+    SuggestionAction::Edit => apply_edit(db, id, payload),
+  }
+}
 
-      if daily == Some(true) && matches!(raw_repeat, Some(Some(_))) {
-        bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
-      }
+fn apply_edit(db: &Database, task_id: i64, payload: &Value) -> Result<()> {
+  let current = db.get_task(task_id)?;
+  let today = dates::today();
+  let parse_date = |v: &Value| dates::parse_due(v.as_str().unwrap_or_default(), today);
+  let due = clearable(payload, "due", parse_date)?;
+  let project_id = clearable(payload, "project", |v| db.project_id(v.as_str().unwrap_or_default()))?;
+  let every = clearable(payload, "repeat_every_days", |v| match v.as_i64() {
+    Some(0) => Ok(0),
+    Some(days) => dates::validate_repeat_days(days),
+    None => bail!("Intervalo periódico inválido na sugestão: {v:?}"),
+  })?.map(|days| days.filter(|d| *d != 0));
+  let start = clearable(payload, "repeat_anchor", parse_date)?.flatten();
+  let daily = payload.get("daily").and_then(Value::as_bool);
+  let schedule = ScheduleChange { daily, every, start, due }.resolve(&current, today)?;
+  db.edit_task(task_id, TaskEdit {
+    title: payload.get("title").and_then(Value::as_str),
+    project_id,
+    notes: payload.get("notes").map(Value::as_str),
+    ..schedule
+  })
+}
 
-      let mut repeat_every_days = raw_repeat;
-      let mut repeat_anchor = None;
-      if daily == Some(true) {
-        repeat_every_days = Some(None);
-        repeat_anchor = Some(None);
-      } else if let Some(Some(interval)) = raw_repeat {
-        let anchor = parsed_anchor.or(current.repeat_anchor).unwrap_or(today);
-        daily = Some(false);
-        repeat_anchor = Some(Some(anchor));
-        due_date = Some(Some(dates::next_periodic_on_or_after(anchor, interval, today)));
-      } else if matches!(raw_repeat, Some(None)) {
-        repeat_anchor = Some(None);
-      } else if let Some(anchor) = parsed_anchor
-        && let Some(interval) = current.repeat_every_days
-      {
-        repeat_anchor = Some(Some(anchor));
-        due_date = Some(Some(dates::next_periodic_on_or_after(anchor, interval, today)));
-      }
-
-      db.edit_task(id, TaskEdit {
-        title: payload.get("title").and_then(|v| v.as_str()),
-        daily,
-        due_date,
-        project_id,
-        repeat_every_days,
-        repeat_anchor,
-        notes: payload.get("notes").map(|v| v.as_str()),
-      })
-    }
+/// Campo ausente: `None`. `null`: `Some(None)`, que limpa. Com valor: o resultado de `parse`.
+fn clearable<T>(payload: &Value, field: &str, parse: impl FnOnce(&Value) -> Result<T>) -> Result<Option<Option<T>>> {
+  match payload.get(field) {
+    None => Ok(None),
+    Some(Value::Null) => Ok(Some(None)),
+    Some(value) => Ok(Some(Some(parse(value)?))),
   }
 }
 
@@ -134,42 +106,44 @@ pub fn describe(suggestion: &Suggestion) -> String {
       Some("SHELF") => "mover para a estante".to_string(),
       _ => "mover".to_string(),
     },
-    SuggestionAction::Edit => {
-      let mut changes = Vec::new();
-      if let Some(title) = payload.get("title").and_then(|v| v.as_str()) {
-        changes.push(format!("título → '{title}'"));
-      }
-      match payload.get("due") {
-        Some(serde_json::Value::Null) => changes.push("sem prazo".to_string()),
-        Some(due) => changes.push(format!("prazo → {}", due.as_str().unwrap_or("?"))),
-        None => {}
-      }
-      if let Some(daily) = payload.get("daily").and_then(|v| v.as_bool()) {
-        changes.push(if daily { "tornar diária" } else { "deixar de ser diária" }.to_string());
-      }
-      match payload.get("project") {
-        Some(serde_json::Value::Null) => changes.push("sem projeto".to_string()),
-        Some(project) => changes.push(format!("projeto → {}", project.as_str().unwrap_or("?"))),
-        None => {}
-      }
-      match payload.get("repeat_every_days") {
-        Some(serde_json::Value::Null) => changes.push("sem repetição periódica".to_string()),
-        Some(days) if days.as_i64() == Some(0) => changes.push("sem repetição periódica".to_string()),
-        Some(days) => changes.push(format!("repetir a cada {} dias", days.as_i64().unwrap_or(0))),
-        None => {}
-      }
-      if let Some(anchor) = payload.get("repeat_anchor").and_then(|v| v.as_str()) {
-        changes.push(format!("início → {anchor}"));
-      }
-      // Sem o texto: este resumo também vai para a trilha de auditoria. Quem mostra usa `proposed_notes`.
-      match payload.get("notes") {
-        Some(serde_json::Value::Null) => changes.push("sem notas".to_string()),
-        Some(_) => changes.push("notas novas".to_string()),
-        None => {}
-      }
-      format!("editar ({})", changes.join(", "))
-    }
+    SuggestionAction::Edit => format!("editar ({})", describe_edit(payload).join(", ")),
   }
+}
+
+fn describe_edit(payload: &Value) -> Vec<String> {
+  let mut changes = Vec::new();
+  if let Some(title) = payload.get("title").and_then(|v| v.as_str()) {
+    changes.push(format!("título → '{title}'"));
+  }
+  match payload.get("due") {
+    Some(Value::Null) => changes.push("sem prazo".to_string()),
+    Some(due) => changes.push(format!("prazo → {}", due.as_str().unwrap_or("?"))),
+    None => {}
+  }
+  if let Some(daily) = payload.get("daily").and_then(|v| v.as_bool()) {
+    changes.push(if daily { "tornar diária" } else { "deixar de ser diária" }.to_string());
+  }
+  match payload.get("project") {
+    Some(Value::Null) => changes.push("sem projeto".to_string()),
+    Some(project) => changes.push(format!("projeto → {}", project.as_str().unwrap_or("?"))),
+    None => {}
+  }
+  match payload.get("repeat_every_days") {
+    Some(Value::Null) => changes.push("sem repetição periódica".to_string()),
+    Some(days) if days.as_i64() == Some(0) => changes.push("sem repetição periódica".to_string()),
+    Some(days) => changes.push(format!("repetir a cada {} dias", days.as_i64().unwrap_or(0))),
+    None => {}
+  }
+  if let Some(anchor) = payload.get("repeat_anchor").and_then(|v| v.as_str()) {
+    changes.push(format!("início → {anchor}"));
+  }
+  // Sem o texto: este resumo também vai para a trilha de auditoria. Quem mostra usa `proposed_notes`.
+  match payload.get("notes") {
+    Some(Value::Null) => changes.push("sem notas".to_string()),
+    Some(_) => changes.push("notas novas".to_string()),
+    None => {}
+  }
+  changes
 }
 
 #[cfg(test)]

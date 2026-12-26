@@ -106,20 +106,26 @@ pub fn pending(
   let mut found: Vec<(String, Decision)> = Vec::new();
   for d in db.list_decisions(project_id, Some(DecisionState::Decided))? {
     let Some(decided_at) = d.decided_at.clone() else { continue };
-    if d.created_by != author || d.project_id != project_id
-      || dates::parse_datetime(&decided_at).is_none_or(|t| t < since)
-      || policy::is_decision_hidden(db, &d, private_default)?
-      || db.was_decision_delivered(&session.session_id, d.id, &decided_at)?
+    if d.created_by == author && d.project_id == project_id
+      && dates::parse_datetime(&decided_at).is_some_and(|t| t >= since)
+      && !policy::is_decision_hidden(db, &d, private_default)?
+      && !db.was_decision_delivered(&session.session_id, d.id, &decided_at)?
     {
-      continue;
+      found.push((decided_at, d));
     }
-    found.push((decided_at, d));
   }
   if found.is_empty() {
     return Ok(None);
   }
   found.sort_by(|(a, x), (b, y)| a.cmp(b).then(x.id.cmp(&y.id)));
 
+  let (output, delivered) = fit_in_limit(found, format);
+  Ok(Some(Context { output, session_id: session.session_id, delivered }))
+}
+
+/// Escreve o que couber no limite de caracteres: decisões inteiras primeiro e, das que sobram, só o
+/// id. Devolve o texto e as decisões citadas nele.
+fn fit_in_limit(found: Vec<(String, Decision)>, format: ContextFormat) -> (String, Vec<(i64, String)>) {
   let fits = |items: &[String], left_out: &[i64], more: bool| {
     encode(&compose(items, left_out, more), format).chars().count() <= MAX_CONTEXT_CHARS
   };
@@ -146,8 +152,7 @@ pub fn pending(
     }
     delivered.push((id, decided_at));
   }
-  let output = encode(&compose(&items, &left_out, left_out.len() < total), format);
-  Ok(Some(Context { output, session_id: session.session_id, delivered }))
+  (encode(&compose(&items, &left_out, left_out.len() < total), format), delivered)
 }
 
 pub fn mark_delivered(db: &Database, context: &Context) -> Result<()> {

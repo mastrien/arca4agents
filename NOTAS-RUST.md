@@ -13,7 +13,7 @@ Os exemplos "depois" estão no código atual.
 3. **`render_shelf` imprimia "Cart".** Era um copiar/colar sem ajustar o título.
 4. **`check` não era transacional.** Se o processo morresse no meio do loop, o histórico podia ganhar
    linhas de tarefas que continuavam no carrinho, e o próximo `check` as registraria de novo. Operações
-   que precisam acontecer juntas vão numa transação (veja `persistence.rs::archive_done`).
+   que precisam acontecer juntas vão numa transação (veja `persistence/rollover.rs::archive_done`).
 5. **Os pragmas eram aplicados depois das migrations**, e não havia `busy_timeout`. Com vários processos
    escrevendo no banco (CLI + hooks), um deles recebe `SQLITE_BUSY` em vez de esperar.
 
