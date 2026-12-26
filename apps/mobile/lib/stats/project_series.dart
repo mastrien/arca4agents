@@ -15,15 +15,15 @@ class ProjectSeries {
   const ProjectSeries(this.key, this.label, this.kind, this.color, this.total);
 }
 
-class _ProjectBucket {
+class ProjectBucket {
   final String label, tip;
   final Map<String, int> counts; // chave da série → concluídas no período
-  const _ProjectBucket(this.label, this.tip, this.counts);
+  const ProjectBucket(this.label, this.tip, this.counts);
 }
 
 class ProjectChart {
   final List<ProjectSeries> series;
-  final List<_ProjectBucket> buckets;
+  final List<ProjectBucket> buckets;
   const ProjectChart(this.series, this.buckets);
 }
 
@@ -90,5 +90,5 @@ ProjectChart buildProjectChart(List<DoneEntry> entries, DateTime today, Granular
     final k = seriesOf(e.project);
     counts[k] = (counts[k] ?? 0) + 1;
   }
-  return ProjectChart(series, [for (final p in ps) _ProjectBucket(p.label, p.tip, byPeriod[p.key] ?? const {})]);
+  return ProjectChart(series, [for (final p in ps) ProjectBucket(p.label, p.tip, byPeriod[p.key] ?? const {})]);
 }

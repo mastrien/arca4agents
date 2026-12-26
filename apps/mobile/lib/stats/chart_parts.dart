@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../theme.dart';
 import '../ui/common.dart';
+import 'periods.dart';
 import 'stats_data.dart';
 
 String percent(int part, int total) {
@@ -231,5 +232,27 @@ class RankedRow extends StatelessWidget {
         ),
       ),
     ]);
+  }
+}
+
+class GranularityPicker extends StatelessWidget {
+  final Granularity value;
+  final ValueChanged<Granularity> onChanged;
+
+  const GranularityPicker({super.key, required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return SegmentedButton<Granularity>(
+    showSelectedIcon: false,
+    style: const ButtonStyle(visualDensity: VisualDensity.compact),
+    segments: const [
+      ButtonSegment(value: Granularity.day, label: Text('Dia')),
+      ButtonSegment(value: Granularity.week, label: Text('Semana')),
+      ButtonSegment(value: Granularity.month, label: Text('Mês')),
+    ],
+    selected: {value},
+    onSelectionChanged: (s) => onChanged(s.first),
+  );
   }
 }

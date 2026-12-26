@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../store.dart';
 
-/// Formulário de tarefa: cria (sem `task`) ou edita.
 /// Escolhe uma tarefa para bloquear `id`. As que acabaram de sair da lista (`before`) podem voltar.
 Future<Blocker?> chooseBlocker(BuildContext context, ArcaStore store, int id, List<Blocker> before, List<Blocker> chosen) async {
   final List<Blocker> options;

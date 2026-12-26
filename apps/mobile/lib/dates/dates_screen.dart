@@ -36,7 +36,6 @@ class _DatesScreenState extends State<DatesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.arca;
     final overview = widget.store.dates;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -48,41 +47,7 @@ class _DatesScreenState extends State<DatesScreen> {
           SyncButton(store: widget.store),
         ]),
       ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(color: c.recessed, borderRadius: BorderRadius.circular(12)),
-          child: Row(children: [
-            for (final (key, label) in [('upcoming', 'Próximas datas'), ('birthdays', 'Aniversários')])
-              Expanded(
-                child: GestureDetector(
-                  onTap: () => widget.onTab(key),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    height: 38,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: widget.tab == key ? c.surface : Colors.transparent,
-                      borderRadius: BorderRadius.circular(9),
-                      boxShadow: widget.tab == key
-                          ? [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 2, offset: const Offset(0, 1))]
-                          : null,
-                    ),
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: widget.tab == key ? FontWeight.w600 : FontWeight.w500,
-                        color: widget.tab == key ? c.text : c.muted,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ]),
-        ),
-      ),
+      _Tabs(selected: widget.tab, onTab: widget.onTab),
       Expanded(
         child: overview == null
             ? const Center(child: CircularProgressIndicator())
@@ -151,39 +116,8 @@ class _DatesScreenState extends State<DatesScreen> {
             ),
           )
         else
-          for (final (title, items) in sections) ...[
-            Padding(
-              padding: const EdgeInsets.only(top: 6, bottom: 6, left: 4),
-              child: Text(
-                '$title (${items.length})',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: c.muted),
-              ),
-            ),
-            Panel(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(children: [
-                for (var i = 0; i < items.length; i++) ...[
-                  if (i > 0) Divider(height: 1, color: c.lineSoft),
-                  UpcomingRow(
-                    item: items[i],
-                    onTap: () {
-                      final item = items[i];
-                      if (item.kind == 'event') {
-                        showTrackedDateSheet(context, widget.store, existing: item);
-                      } else if (item.kind == 'birthday') {
-                        final b = overview.birthdays.where((x) => x.id == item.id).firstOrNull;
-                        if (b != null) showBirthdaySheet(context, widget.store, existing: b);
-                      }
-                    },
-                    onCompleteTask: items[i].kind == 'task'
-                        ? () => widget.store.moveTask(items[i].id, 'DONE')
-                        : null,
-                  ),
-                ],
-              ]),
-            ),
-            const SizedBox(height: 8),
-          ],
+          for (final (title, items) in sections)
+            ..._section(context, '$title (${items.length})', [for (final item in items) _upcomingRow(context, overview, item)]),
       ],
     );
   }
@@ -251,44 +185,119 @@ class _DatesScreenState extends State<DatesScreen> {
             ),
           )
         else if (_byDate)
-          Panel(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Column(children: [
-              for (var i = 0; i < visible.length; i++) ...[
-                if (i > 0) Divider(height: 1, color: c.lineSoft),
-                BirthdayRow(
-                  item: visible[i],
-                  showGroup: true,
-                  onTap: () => showBirthdaySheet(context, widget.store, existing: visible[i]),
-                ),
-              ],
-            ]),
-          )
+          _RowsPanel(rows: [for (final b in visible) _birthdayRow(context, b, showGroup: true)])
         else
-          for (final entry in groupSections) ...[
-            Padding(
-              padding: const EdgeInsets.only(top: 6, bottom: 6, left: 4),
-              child: Text(
-                '${entry.key.toUpperCase()} (${entry.value.length})',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: c.muted),
+          for (final entry in groupSections)
+            ..._section(
+              context,
+              '${entry.key.toUpperCase()} (${entry.value.length})',
+              [for (final b in entry.value) _birthdayRow(context, b, showGroup: false)],
+            ),
+      ],
+    );
+  }
+
+  Widget _upcomingRow(BuildContext context, DatesOverview overview, UpcomingItemView item) {
+    return UpcomingRow(
+      item: item,
+      onTap: () {
+        if (item.kind == 'event') {
+          showTrackedDateSheet(context, widget.store, existing: item);
+        } else if (item.kind == 'birthday') {
+          final b = overview.birthdays.where((x) => x.id == item.id).firstOrNull;
+          if (b != null) showBirthdaySheet(context, widget.store, existing: b);
+        }
+      },
+      onCompleteTask: item.kind == 'task'
+          ? () => widget.store.moveTask(item.id, 'DONE')
+          : null,
+    );
+  }
+
+  Widget _birthdayRow(BuildContext context, BirthdayView birthday, {required bool showGroup}) => BirthdayRow(
+        item: birthday,
+        showGroup: showGroup,
+        onTap: () => showBirthdaySheet(context, widget.store, existing: birthday),
+      );
+}
+
+/// O título de um grupo de datas e o painel com as linhas dele.
+List<Widget> _section(BuildContext context, String title, List<Widget> rows) => [
+    Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 6, left: 4),
+      child: Text(
+        title,
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: context.arca.muted),
+      ),
+    ),
+    _RowsPanel(rows: rows),
+    const SizedBox(height: 8),
+  ];
+
+class _Tabs extends StatelessWidget {
+  final String selected;
+  final ValueChanged<String> onTab;
+
+  const _Tabs({required this.selected, required this.onTab});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.arca;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(color: c.recessed, borderRadius: BorderRadius.circular(12)),
+        child: Row(children: [
+          for (final (key, label) in [('upcoming', 'Próximas datas'), ('birthdays', 'Aniversários')])
+            Expanded(
+              child: GestureDetector(
+                onTap: () => onTab(key),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 150),
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: selected == key ? c.surface : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    boxShadow: selected == key
+                        ? [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 2, offset: const Offset(0, 1))]
+                        : null,
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: selected == key ? FontWeight.w600 : FontWeight.w500,
+                      color: selected == key ? c.text : c.muted,
+                    ),
+                  ),
+                ),
               ),
             ),
-            Panel(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(children: [
-                for (var i = 0; i < entry.value.length; i++) ...[
-                  if (i > 0) Divider(height: 1, color: c.lineSoft),
-                  BirthdayRow(
-                    item: entry.value[i],
-                    showGroup: false,
-                    onTap: () => showBirthdaySheet(context, widget.store, existing: entry.value[i]),
-                  ),
-                ],
-              ]),
-            ),
-            const SizedBox(height: 8),
-          ],
-      ],
+        ]),
+      ),
+    );
+  }
+}
+
+/// Linhas separadas por um fio, num painel só.
+class _RowsPanel extends StatelessWidget {
+  final List<Widget> rows;
+
+  const _RowsPanel({required this.rows});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.arca;
+    return Panel(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(children: [
+        for (final (i, row) in rows.indexed) ...[
+          if (i > 0) Divider(height: 1, color: c.lineSoft),
+          row,
+        ],
+      ]),
     );
   }
 }

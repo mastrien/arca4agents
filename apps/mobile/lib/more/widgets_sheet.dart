@@ -39,41 +39,48 @@ Future<void> openWidgetsSheet(BuildContext context, ArcaStore store) {
             style: TextStyle(fontSize: 13, color: c.muted),
           ),
           const SizedBox(height: 16),
-          Panel(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Arca — Carrinho', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 4),
-              Text(
-                'Mostra até 5 tarefas do carrinho com sequência das diárias, prazos e atalho + para adicionar.',
-                style: TextStyle(fontSize: 13, color: c.text2),
-              ),
-              const SizedBox(height: 10),
-              FilledButton.tonalIcon(
-                onPressed: () => pin(sheetContext, 'cart'),
-                icon: const Icon(Icons.add_to_home_screen, size: 18),
-                label: const Text('Adicionar à tela inicial'),
-              ),
-            ]),
+          _WidgetCard(
+            title: 'Arca — Carrinho',
+            description: 'Mostra até 5 tarefas do carrinho com sequência das diárias, prazos e atalho + para adicionar.',
+            onAdd: () => pin(sheetContext, 'cart'),
           ),
           const SizedBox(height: 10),
-          Panel(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Arca — Agentes e resumo', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 4),
-              Text(
-                'Faixa de atenção, contadores clicáveis (Carrinho, Feito, Datas, Agentes) e sessões recentes.',
-                style: TextStyle(fontSize: 13, color: c.text2),
-              ),
-              const SizedBox(height: 10),
-              FilledButton.tonalIcon(
-                onPressed: () => pin(sheetContext, 'agents'),
-                icon: const Icon(Icons.add_to_home_screen, size: 18),
-                label: const Text('Adicionar à tela inicial'),
-              ),
-            ]),
+          _WidgetCard(
+            title: 'Arca — Agentes e resumo',
+            description: 'Faixa de atenção, contadores clicáveis (Carrinho, Feito, Datas, Agentes) e sessões recentes.',
+            onAdd: () => pin(sheetContext, 'agents'),
           ),
         ]),
       );
     },
   );
+}
+
+class _WidgetCard extends StatelessWidget {
+  final String title;
+  final String description;
+  final VoidCallback onAdd;
+
+  const _WidgetCard({required this.title, required this.description, required this.onAdd});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.arca;
+    return Panel(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 4),
+        Text(
+          description,
+          style: TextStyle(fontSize: 13, color: c.text2),
+        ),
+        const SizedBox(height: 10),
+        FilledButton.tonalIcon(
+          onPressed: onAdd,
+          icon: const Icon(Icons.add_to_home_screen, size: 18),
+          label: const Text('Adicionar à tela inicial'),
+        ),
+      ]),
+    );
+  }
 }

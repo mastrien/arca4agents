@@ -57,12 +57,7 @@ class _DecisionDetailScreenState extends State<DecisionDetailScreen> {
       final d = await widget.store.getDecision(widget.decisionId);
       if (!mounted) return;
       setState(() {
-        _detail = d;
-        _selected
-          ..clear()
-          ..addAll(d.selectedOptions);
-        _notesController.text = d.notes ?? '';
-        _editing = false;
+        _show(d);
         _loading = false;
       });
     } catch (e) {
@@ -94,7 +89,34 @@ class _DecisionDetailScreenState extends State<DecisionDetailScreen> {
     });
   }
 
-  Future<void> _resolve({bool? approved}) async {
+  /// Mostra a decisão com a resposta gravada no formulário e fora da edição.
+  void _show(DecisionView d) {
+    _detail = d;
+    _fillForm(d);
+    _editing = false;
+  }
+
+  void _fillForm(DecisionView d) {
+    _selected
+      ..clear()
+      ..addAll(d.selectedOptions);
+    _notesController.text = d.notes ?? '';
+  }
+
+  Future<void> _resolve({bool? approved}) => _save((d) {
+        final notes = _notesController.text.trim();
+        return widget.store.resolveDecision(
+          d.id,
+          selectedOptions: d.kind == 'ALTERNATIVES' ? List<String>.from(_selected) : const [],
+          approved: d.kind == 'APPROVAL' ? approved : null,
+          notes: notes.isEmpty ? null : notes,
+        );
+      });
+
+  // O núcleo apaga a resposta ao reabrir, então o formulário volta vazio.
+  Future<void> _reopen() => _save((d) => widget.store.reopenDecision(d.id));
+
+  Future<void> _save(Future<DecisionView> Function(DecisionView) action) async {
     final d = _detail;
     if (d == null) return;
     setState(() {
@@ -102,21 +124,10 @@ class _DecisionDetailScreenState extends State<DecisionDetailScreen> {
       _error = null;
     });
     try {
-      final notes = _notesController.text.trim();
-      final updated = await widget.store.resolveDecision(
-        d.id,
-        selectedOptions: d.kind == 'ALTERNATIVES' ? List<String>.from(_selected) : const [],
-        approved: d.kind == 'APPROVAL' ? approved : null,
-        notes: notes.isEmpty ? null : notes,
-      );
+      final updated = await action(d);
       if (!mounted) return;
       setState(() {
-        _detail = updated;
-        _selected
-          ..clear()
-          ..addAll(updated.selectedOptions);
-        _notesController.text = updated.notes ?? '';
-        _editing = false;
+        _show(updated);
         _saving = false;
       });
     } catch (e) {
@@ -128,37 +139,13 @@ class _DecisionDetailScreenState extends State<DecisionDetailScreen> {
     }
   }
 
-  Future<void> _reopen() async {
+  void _startEditing() {
     final d = _detail;
     if (d == null) return;
     setState(() {
-      _saving = true;
-      _error = null;
+      _fillForm(d);
+      _editing = true;
     });
-    try {
-      final updated = await widget.store.reopenDecision(d.id);
-      if (!mounted) return;
-      setState(() {
-        _detail = updated;
-        _selected.clear();
-        _notesController.clear();
-        _editing = false;
-        _saving = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = '$e';
-        _saving = false;
-      });
-    }
-  }
-
-  String _optionLabel(DecisionView d, String optId) {
-    for (final o in d.options) {
-      if (o.id == optId) return o.label;
-    }
-    return optId;
   }
 
   Future<void> _confirmDelete() async {
@@ -214,34 +201,7 @@ class _DecisionDetailScreenState extends State<DecisionDetailScreen> {
                           child: Text(_error!, style: TextStyle(color: c.attention)),
                         ),
                       ),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        StateBadge(state: d.state),
-                        KindBadge(
-                          text: d.kind == 'APPROVAL'
-                              ? 'Aprovar ou rejeitar'
-                              : d.allowMultiple
-                                  ? 'Múltipla escolha'
-                                  : 'Escolha única',
-                          color: c.text2,
-                          background: c.recessed,
-                        ),
-                        if (d.project != null)
-                          KindBadge(text: '@${d.project}', color: c.text2, background: c.recessed),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Text(d.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Aberta por ${d.agent ?? d.createdBy} · ${d.createdLabel}'
-                      '${d.decidedLabel != null ? ' · respondida ${d.decidedLabel}' : ''}'
-                      '${d.taskId != null ? ' · tarefa #${d.taskId}' : ''}',
-                      style: TextStyle(fontSize: 12.5, color: c.muted),
-                    ),
+                    ..._header(context, d),
                     if (d.context != null && d.context!.isNotEmpty) ...[
                       const SizedBox(height: 16),
                       Panel(
@@ -268,71 +228,7 @@ class _DecisionDetailScreenState extends State<DecisionDetailScreen> {
                     ],
                     if (d.state == 'DECIDED' && !_editing) ...[
                       const SizedBox(height: 16),
-                      Panel(
-                        color: c.accentTint,
-                        border: c.accentLine,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text('DECISÃO REGISTRADA', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: c.accent)),
-                            const SizedBox(height: 8),
-                            if (d.kind == 'APPROVAL')
-                              Text(
-                                d.approved == true ? 'Aprovada' : 'Rejeitada',
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
-                                  color: d.approved == true ? c.ok : const Color(0xFFA3261F),
-                                ),
-                              )
-                            else if (d.selectedOptions.isNotEmpty)
-                              for (final optId in d.selectedOptions)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 4),
-                                  child: Text(
-                                    '• ${_optionLabel(d, optId)}',
-                                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                                  ),
-                                )
-                            else
-                              Text('Resposta livre via anotações', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.accent)),
-                            if (d.notes != null && d.notes!.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(8)),
-                                child: Text(d.notes!, style: TextStyle(color: c.text2)),
-                              ),
-                            ],
-                            const SizedBox(height: 12),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton(
-                                    onPressed: _saving
-                                        ? null
-                                        : () => setState(() {
-                                              _selected
-                                                ..clear()
-                                                ..addAll(d.selectedOptions);
-                                              _notesController.text = d.notes ?? '';
-                                              _editing = true;
-                                            }),
-                                    child: const Text('Editar decisão'),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: OutlinedButton(
-                                    onPressed: _saving ? null : _reopen,
-                                    child: const Text('Reabrir'),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
+                      _RecordedDecision(decision: d, onEdit: _saving ? null : _startEditing, onReopen: _saving ? null : _reopen),
                     ],
                     if (d.state == 'CANCELLED') ...[
                       const SizedBox(height: 16),
@@ -341,110 +237,244 @@ class _DecisionDetailScreenState extends State<DecisionDetailScreen> {
                         child: Text('Esta decisão foi cancelada pelo agente.', style: TextStyle(color: c.muted)),
                       ),
                     ],
-                    if (showForm) ...[
-                      const SizedBox(height: 16),
-                      if (d.kind == 'ALTERNATIVES') ...[
-                        SectionTitle(
-                          d.allowMultiple ? 'Alternativas (múltipla escolha)' : 'Alternativas (escolha única ou anotações)',
-                        ),
-                        for (final opt in d.options) ...[
-                          InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: _saving ? null : () => _toggleOption(opt, d.allowMultiple),
-                            child: Panel(
-                              color: _selected.contains(opt.id) ? c.accentTint : c.surface,
-                              border: _selected.contains(opt.id) ? c.accent : c.line,
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Icon(
-                                    d.allowMultiple
-                                        ? (_selected.contains(opt.id) ? Icons.check_box : Icons.check_box_outline_blank)
-                                        : (_selected.contains(opt.id) ? Icons.radio_button_checked : Icons.radio_button_off),
-                                    color: _selected.contains(opt.id) ? c.accent : c.muted,
-                                    size: 20,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Expanded(
-                                              child: Text(opt.label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-                                            ),
-                                            if (opt.recommended)
-                                              KindBadge(text: 'Recomendada', color: c.accent, background: c.accentTint),
-                                          ],
-                                        ),
-                                        if (opt.description != null && opt.description!.isNotEmpty) ...[
-                                          const SizedBox(height: 4),
-                                          Text(opt.description!, style: TextStyle(fontSize: 13, color: c.muted)),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                      ],
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: _notesController,
-                        maxLines: 4,
-                        minLines: 3,
-                        decoration: InputDecoration(
-                          labelText: 'Anotações',
-                          hintText: d.kind == 'ALTERNATIVES'
-                              ? 'Justificativa ou resposta alternativa livre…'
-                              : 'Observações opcionais para o agente…',
-                          border: const OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      if (d.kind == 'APPROVAL')
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton(
-                                onPressed: _saving ? null : () => _resolve(approved: false),
-                                child: const Text('Rejeitar'),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: FilledButton(
-                                onPressed: _saving ? null : () => _resolve(approved: true),
-                                child: const Text('Aprovar'),
-                              ),
-                            ),
-                          ],
-                        )
-                      else
-                        ListenableBuilder(
-                          listenable: _notesController,
-                          builder: (_, _) {
-                            final canSubmit = _selected.isNotEmpty || _notesController.text.trim().isNotEmpty;
-                            return FilledButton(
-                              onPressed: (_saving || !canSubmit) ? null : () => _resolve(),
-                              child: const Text('Registrar decisão'),
-                            );
-                          },
-                        ),
-                      if (_editing) ...[
-                        const SizedBox(height: 8),
-                        TextButton(
-                          onPressed: _saving ? null : () => setState(() => _editing = false),
-                          child: const Text('Cancelar edição'),
-                        ),
-                      ],
-                    ],
+                    if (showForm) ..._form(d),
                   ],
                 ),
+    );
+  }
+
+  List<Widget> _header(BuildContext context, DecisionView d) {
+    final c = context.arca;
+    return [
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          StateBadge(state: d.state),
+          KindBadge(
+            text: d.kind == 'APPROVAL'
+                ? 'Aprovar ou rejeitar'
+                : d.allowMultiple
+                    ? 'Múltipla escolha'
+                    : 'Escolha única',
+            color: c.text2,
+            background: c.recessed,
+          ),
+          if (d.project != null)
+            KindBadge(text: '@${d.project}', color: c.text2, background: c.recessed),
+        ],
+      ),
+      const SizedBox(height: 10),
+      Text(d.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 6),
+      Text(
+        'Aberta por ${d.agent ?? d.createdBy} · ${d.createdLabel}'
+        '${d.decidedLabel != null ? ' · respondida ${d.decidedLabel}' : ''}'
+        '${d.taskId != null ? ' · tarefa #${d.taskId}' : ''}',
+        style: TextStyle(fontSize: 12.5, color: c.muted),
+      ),
+    ];
+  }
+
+  List<Widget> _form(DecisionView d) => [
+        const SizedBox(height: 16),
+        if (d.kind == 'ALTERNATIVES') ...[
+          SectionTitle(
+            d.allowMultiple ? 'Alternativas (múltipla escolha)' : 'Alternativas (escolha única ou anotações)',
+          ),
+          for (final opt in d.options) ...[
+            _OptionCard(
+              option: opt,
+              allowMultiple: d.allowMultiple,
+              selected: _selected.contains(opt.id),
+              onTap: _saving ? null : () => _toggleOption(opt, d.allowMultiple),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ],
+        const SizedBox(height: 8),
+        TextField(
+          controller: _notesController,
+          maxLines: 4,
+          minLines: 3,
+          decoration: InputDecoration(
+            labelText: 'Anotações',
+            hintText: d.kind == 'ALTERNATIVES'
+                ? 'Justificativa ou resposta alternativa livre…'
+                : 'Observações opcionais para o agente…',
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (d.kind == 'APPROVAL') _approvalButtons() else _submitButton(),
+        if (_editing) ...[
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: _saving ? null : () => setState(() => _editing = false),
+            child: const Text('Cancelar edição'),
+          ),
+        ],
+      ];
+
+  Widget _approvalButtons() => Row(
+    children: [
+      Expanded(
+        child: OutlinedButton(
+          onPressed: _saving ? null : () => _resolve(approved: false),
+          child: const Text('Rejeitar'),
+        ),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: FilledButton(
+          onPressed: _saving ? null : () => _resolve(approved: true),
+          child: const Text('Aprovar'),
+        ),
+      ),
+    ],
+  );
+
+  Widget _submitButton() => ListenableBuilder(
+    listenable: _notesController,
+    builder: (_, _) {
+      final canSubmit = _selected.isNotEmpty || _notesController.text.trim().isNotEmpty;
+      return FilledButton(
+        onPressed: (_saving || !canSubmit) ? null : () => _resolve(),
+        child: const Text('Registrar decisão'),
+      );
+    },
+  );
+}
+
+class _RecordedDecision extends StatelessWidget {
+  final DecisionView decision;
+  final VoidCallback? onEdit;
+  final VoidCallback? onReopen;
+
+  const _RecordedDecision({required this.decision, required this.onEdit, required this.onReopen});
+
+  String _optionLabel(String optId) {
+    for (final o in decision.options) {
+      if (o.id == optId) return o.label;
+    }
+    return optId;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.arca;
+    return Panel(
+      color: c.accentTint,
+      border: c.accentLine,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('DECISÃO REGISTRADA', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: c.accent)),
+          const SizedBox(height: 8),
+          if (decision.kind == 'APPROVAL')
+            Text(
+              decision.approved == true ? 'Aprovada' : 'Rejeitada',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                color: decision.approved == true ? c.ok : const Color(0xFFA3261F),
+              ),
+            )
+          else if (decision.selectedOptions.isNotEmpty)
+            for (final optId in decision.selectedOptions)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  '• ${_optionLabel(optId)}',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+              )
+          else
+            Text('Resposta livre via anotações', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.accent)),
+          if (decision.notes != null && decision.notes!.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(8)),
+              child: Text(decision.notes!, style: TextStyle(color: c.text2)),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: onEdit,
+                  child: const Text('Editar decisão'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: onReopen,
+                  child: const Text('Reabrir'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OptionCard extends StatelessWidget {
+  final DecisionOption option;
+  final bool allowMultiple;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  const _OptionCard({required this.option, required this.allowMultiple, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.arca;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Panel(
+        color: selected ? c.accentTint : c.surface,
+        border: selected ? c.accent : c.line,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              allowMultiple
+                  ? (selected ? Icons.check_box : Icons.check_box_outline_blank)
+                  : (selected ? Icons.radio_button_checked : Icons.radio_button_off),
+              color: selected ? c.accent : c.muted,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(option.label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+                      ),
+                      if (option.recommended)
+                        KindBadge(text: 'Recomendada', color: c.accent, background: c.accentTint),
+                    ],
+                  ),
+                  if (option.description != null && option.description!.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(option.description!, style: TextStyle(fontSize: 13, color: c.muted)),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
