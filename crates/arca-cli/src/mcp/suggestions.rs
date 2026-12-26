@@ -127,12 +127,12 @@ impl ArcaServer {
 fn suggestion_json(s: &Suggestion) -> Value {
   json!({
     "suggestion_id": s.id,
-      "task_id": s.task_id,
-      "task_title": shorten(&s.task_title, MAX_TITLE),
-      "summary": crate::suggestions::describe(s),
-      "reason": s.reason.as_deref().map(|r| shorten(r, MAX_REASON)),
-      "state": s.state.as_str(),
-      "rejection_reason": s.rejection_reason.as_deref().map(|r| shorten(r, MAX_REASON)),
-      "created_at": s.created_at,
+    "task_id": s.task_id,
+    "task_title": shorten(&s.task_title, MAX_TITLE),
+    "summary": crate::suggestions::describe(s),
+    "reason": s.reason.as_deref().map(|r| shorten(r, MAX_REASON)),
+    "state": s.state.as_str(),
+    "rejection_reason": s.rejection_reason.as_deref().map(|r| shorten(r, MAX_REASON)),
+    "created_at": s.created_at,
   })
 }
