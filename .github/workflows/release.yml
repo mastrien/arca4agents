@@ -59,7 +59,7 @@ jobs:
           releaseName: Arca for Agents ${{ github.ref_name }}
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
 
       - name: CLI
         shell: bash
@@ -113,7 +113,7 @@ jobs:
           releaseName: Arca for Agents ${{ github.ref_name }}
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
 
       - name: CLI (Linux)
         run: |
