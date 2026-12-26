@@ -13,4 +13,4 @@ npm run tauri build    # instalador em ../../target/release/bundle
 `ARCA_DB=<arquivo>` abre outro banco (útil para testes). O servidor de sync fica ligado por padrão
 (porta 7377); ele pode ser desligado na janela "Sincronização", e a escolha fica salva no banco.
 
-O backend (`src-tauri/src/lib.rs`) só expõe comandos finos sobre `arca_core::api`; a lógica fica no núcleo.
+O backend (`src-tauri/src/commands/`) só expõe comandos finos sobre `arca_core::api`; a lógica fica no núcleo.

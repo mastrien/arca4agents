@@ -184,40 +184,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.arca;
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) {
         final board = store.board;
-        final attention = agentsAttentionCount(board);
         return Scaffold(
           body: SafeArea(
             bottom: false,
             child: Column(
               children: [
                 if (update != null)
-                  Notice(
-                    text: updateStatus ?? 'Nova versão ${update!.version} disponível.',
-                    onTap: () => openChangelog(
-                      context,
-                      store,
-                      availableUpdate: update,
-                      onInstallUpdate: updateStatus == null ? installUpdate : null,
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => openChangelog(
-                          context,
-                          store,
-                          availableUpdate: update,
-                          onInstallUpdate: updateStatus == null ? installUpdate : null,
-                        ),
-                        child: const Text('Novidades'),
-                      ),
-                      TextButton(onPressed: () => setState(() => update = null), child: const Text('Depois')),
-                      TextButton(onPressed: updateStatus == null ? installUpdate : null, child: Text('Atualizar', style: TextStyle(color: c.accent, fontWeight: FontWeight.w600))),
-                    ],
-                  ),
+                  _updateNotice(context, update!),
                 if (store.error != null)
                   Notice(
                     text: store.error!,
@@ -227,84 +204,112 @@ class _HomeScreenState extends State<HomeScreen> {
                 Expanded(
                   child: board == null
                       ? const Center(child: CircularProgressIndicator())
-                      : switch (section) {
-                          0 => TasksScreen(
-                              store: store,
-                              board: board,
-                              list: list,
-                              onList: (v) => setState(() => list = v),
-                              onAttention: () => setState(() => section = 2),
-                              onOpenDates: () => setState(() => section = 1),
-                            ),
-                          1 => DatesScreen(
-                              store: store,
-                              board: board,
-                              tab: datesTab,
-                              onTab: (v) => setState(() => datesTab = v),
-                            ),
-                          2 => AgentsScreen(store: store, board: board),
-                          _ => MoreScreen(
-                              store: store,
-                              availableUpdate: update,
-                              onInstallUpdate: update != null && updateStatus == null ? installUpdate : null,
-                            ),
-                        },
+                      : _section(board),
                 ),
               ],
             ),
           ),
-          floatingActionButton: (section == 0 || section == 1) && board != null
-              ? FloatingActionButton(
-                  tooltip: section == 0
-                      ? 'Nova tarefa'
-                      : (datesTab == 'birthdays' ? 'Novo aniversário' : 'Nova data'),
-                  onPressed: () {
-                    if (section == 0) {
-                      showTaskSheet(context, store);
-                    } else if (datesTab == 'birthdays') {
-                      showBirthdaySheet(context, store);
-                    } else {
-                      showTrackedDateSheet(context, store);
-                    }
-                  },
-                  child: const Icon(Icons.add, size: 26),
-                )
-              : null,
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: section,
-            onDestinationSelected: (i) => setState(() => section = i),
-            height: 68,
-            destinations: [
-              const NavigationDestination(icon: Icon(Icons.format_list_bulleted), label: 'Tarefas'),
-              NavigationDestination(
-                icon: Badge(
-                  isLabelVisible: board != null && board.upcomingSoon.any((i) => i.dueState == 'overdue' || i.dueState == 'today'),
-                  backgroundColor: c.attentionDot,
-                  child: const Icon(Icons.event_outlined),
-                ),
-                label: 'Datas',
-              ),
-              NavigationDestination(
-                icon: Badge(
-                  isLabelVisible: attention > 0,
-                  backgroundColor: c.attentionDot,
-                  label: Text('$attention'),
-                  child: const Icon(Icons.smart_toy_outlined),
-                ),
-                label: 'Agentes',
-              ),
-              NavigationDestination(
-                icon: Badge(
-                  isLabelVisible: store.hasUnreadChangelog,
-                  backgroundColor: c.attentionDot,
-                  child: const Icon(Icons.more_horiz),
-                ),
-                label: 'Mais',
-              ),
-            ],
-          ),
+          floatingActionButton: (section == 0 || section == 1) && board != null ? _addButton(context) : null,
+          bottomNavigationBar: _navigationBar(context, board),
         );
       },
+    );
+  }
+
+  Widget _updateNotice(BuildContext context, AppUpdate update) {
+    final c = context.arca;
+    final install = updateStatus == null ? installUpdate : null;
+    void openNews() => openChangelog(context, store, availableUpdate: update, onInstallUpdate: install);
+    return Notice(
+      text: updateStatus ?? 'Nova versão ${update.version} disponível.',
+      onTap: openNews,
+      actions: [
+        TextButton(
+          onPressed: openNews,
+          child: const Text('Novidades'),
+        ),
+        TextButton(onPressed: () => setState(() => this.update = null), child: const Text('Depois')),
+        TextButton(onPressed: install, child: Text('Atualizar', style: TextStyle(color: c.accent, fontWeight: FontWeight.w600))),
+      ],
+    );
+  }
+
+  Widget _section(Board board) => switch (section) {
+        0 => TasksScreen(
+            store: store,
+            board: board,
+            list: list,
+            onList: (v) => setState(() => list = v),
+            onAttention: () => setState(() => section = 2),
+            onOpenDates: () => setState(() => section = 1),
+          ),
+        1 => DatesScreen(
+            store: store,
+            board: board,
+            tab: datesTab,
+            onTab: (v) => setState(() => datesTab = v),
+          ),
+        2 => AgentsScreen(store: store, board: board),
+        _ => MoreScreen(
+            store: store,
+            availableUpdate: update,
+            onInstallUpdate: update != null && updateStatus == null ? installUpdate : null,
+          ),
+      };
+
+  Widget _addButton(BuildContext context) {
+    return FloatingActionButton(
+        tooltip: section == 0
+            ? 'Nova tarefa'
+            : (datesTab == 'birthdays' ? 'Novo aniversário' : 'Nova data'),
+        onPressed: () {
+          if (section == 0) {
+            showTaskSheet(context, store);
+          } else if (datesTab == 'birthdays') {
+            showBirthdaySheet(context, store);
+          } else {
+            showTrackedDateSheet(context, store);
+          }
+        },
+        child: const Icon(Icons.add, size: 26),
+      );
+  }
+
+  Widget _navigationBar(BuildContext context, Board? board) {
+    final c = context.arca;
+    final attention = agentsAttentionCount(board);
+    return NavigationBar(
+      selectedIndex: section,
+      onDestinationSelected: (i) => setState(() => section = i),
+      height: 68,
+      destinations: [
+        const NavigationDestination(icon: Icon(Icons.format_list_bulleted), label: 'Tarefas'),
+        NavigationDestination(
+          icon: Badge(
+            isLabelVisible: board != null && board.upcomingSoon.any((i) => i.dueState == 'overdue' || i.dueState == 'today'),
+            backgroundColor: c.attentionDot,
+            child: const Icon(Icons.event_outlined),
+          ),
+          label: 'Datas',
+        ),
+        NavigationDestination(
+          icon: Badge(
+            isLabelVisible: attention > 0,
+            backgroundColor: c.attentionDot,
+            label: Text('$attention'),
+            child: const Icon(Icons.smart_toy_outlined),
+          ),
+          label: 'Agentes',
+        ),
+        NavigationDestination(
+          icon: Badge(
+            isLabelVisible: store.hasUnreadChangelog,
+            backgroundColor: c.attentionDot,
+            child: const Icon(Icons.more_horiz),
+          ),
+          label: 'Mais',
+        ),
+      ],
     );
   }
 }

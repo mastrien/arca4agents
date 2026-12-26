@@ -1,0 +1,154 @@
+/* ---------- Patch notes / Novidades ---------- */
+
+.version-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--recessed-card);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.version-btn:hover {
+  border-color: var(--muted);
+  color: var(--text);
+}
+
+.version-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--attention-dot);
+  flex: none;
+}
+
+.changelog-update {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-tint);
+  color: var(--text);
+}
+
+.changelog-update-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.changelog-update-body {
+  margin: 6px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.changelog-update-line {
+  margin: 0;
+}
+
+.changelog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.changelog-release {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: var(--recessed-card);
+}
+
+.changelog-release.is-current {
+  border-color: var(--accent-line);
+  background: color-mix(in srgb, var(--accent-tint) 36%, var(--surface));
+}
+
+.changelog-release-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.changelog-release-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.changelog-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.changelog-badge.current {
+  background: var(--accent-tint);
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+}
+
+.changelog-badge.new {
+  background: var(--attention-tint);
+  color: var(--attention);
+  border: 1px solid var(--attention-line);
+}
+
+.changelog-badge.upcoming {
+  background: var(--line-soft);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.changelog-items {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.changelog-lead {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.changelog-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--line-soft);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.changelog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}

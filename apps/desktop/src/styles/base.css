@@ -1,0 +1,105 @@
+/* Arca4agents: fundo neutro, verde-petróleo para o carrinho e as ações, âmbar só para o que
+   pede atenção, índigo para o que foi criado por agentes. */
+
+:root {
+  --ground: #f3f4f1;
+  --surface: #ffffff;
+  --recessed: #e9ebe6;
+  --recessed-card: #fafaf8;
+  --line: #e1e4df;
+  --line-soft: #eef0ec;
+  --text: #1b1f1d;
+  --text-2: #3d433f;
+  --muted: #5a615c;
+  --accent: #17654f;
+  --accent-strong: #0f4a39;
+  --accent-tint: #e2f0ea;
+  --accent-line: #9fc7b6;
+  --ok: #1f8a63;
+  --attention: #8a4209;
+  --attention-dot: #c2691b;
+  --attention-tint: #fcefdf;
+  --attention-line: #e8c9a8;
+  --agent: #3b4aa0;
+  --agent-tint: #e9ecfa;
+  --birthday: #b83280;
+  --birthday-tint: color-mix(in srgb, #b83280 14%, transparent);
+  --birthday-line: color-mix(in srgb, #b83280 32%, transparent);
+  --idle: #8a918c;
+  --others: #c3c8c3; /* fatia "outros" nos gráficos por projeto */
+  --danger: #a3261f;
+  --shadow: 0 1px 2px rgba(27, 31, 29, 0.05);
+
+  font-family: "IBM Plex Sans", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--text);
+  background: var(--ground);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --ground: #141715;
+  --surface: #1c201e;
+  --recessed: #181b19;
+  --recessed-card: #1f2321;
+  --line: #2d332f;
+  --line-soft: #252a27;
+  --text: #e8ebe7;
+  --text-2: #c5cbc6;
+  --muted: #9aa29c;
+  --accent: #5cc29b;
+  --accent-strong: #7fd6b3;
+  --accent-tint: #1d3229;
+  --accent-line: #2f5a49;
+  --ok: #5cc29b;
+  --attention: #f0b27a;
+  --attention-dot: #e08a3c;
+  --attention-tint: #3a2a1a;
+  --attention-line: #5c4026;
+  --agent: #a9b4f0;
+  --agent-tint: #262b45;
+  --birthday: #f48fb1;
+  --birthday-tint: color-mix(in srgb, #f48fb1 16%, transparent);
+  --birthday-line: color-mix(in srgb, #f48fb1 36%, transparent);
+  --idle: #6f7771;
+  --others: #454c47;
+  --danger: #f08b84;
+  --shadow: none;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+.mono {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 12px;
+}
+
+.loading {
+  flex: 1 1 auto;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}

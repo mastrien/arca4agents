@@ -8,10 +8,18 @@ import 'attention.dart';
 import 'home_widget.dart';
 import 'models.dart';
 import 'src/rust/api/arca.dart' as arca;
+import 'store/date_actions.dart';
+import 'store/decision_actions.dart';
+import 'store/project_actions.dart';
+import 'store/settings_actions.dart';
+import 'store/stats_reads.dart';
+import 'store/store_core.dart';
+import 'store/task_actions.dart';
 import 'theme.dart';
 
 /// Estado do app: board atual, filtros e sincronização. Toda escrita passa pelo núcleo em Rust.
-class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
+class ArcaStore extends StoreCore
+    with WidgetsBindingObserver, TaskActions, DecisionActions, ProjectActions, DateActions, SettingsActions, StatsReads {
   final HomeWidgetBridge widgetBridge;
 
   final AttentionBridge attention;
@@ -23,7 +31,6 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
   DatesOverview? dates;
   String? project;
   String authors = 'all';
-  String? error;
 
   List<Peer> peers = [];
   bool syncing = false;
@@ -144,6 +151,7 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
         _ => true,
       };
 
+  @override
   Future<void> reload() async {
     try {
       final results = await Future.wait([
@@ -169,20 +177,6 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Executa uma ação, mostra o erro (se houver) e relê o board.
-  Future<bool> run(Future<void> Function() action) async {
-    try {
-      await action();
-      error = null;
-      await reload();
-      return true;
-    } catch (e) {
-      error = '$e';
-      notifyListeners();
-      return false;
-    }
-  }
-
   void setProject(String? value) {
     project = value;
     reload();
@@ -193,243 +187,6 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
     reload();
   }
 
-  /// Id da tarefa criada, ou nulo se falhou (o erro fica em [error]).
-  Future<int?> addTask({
-    required String title,
-    String? due,
-    String? project,
-    bool daily = false,
-    String status = 'CART',
-    int? repeatEveryDays,
-    String? repeatAnchor,
-    String? notes,
-  }) async {
-    int? id;
-    await run(() async {
-      id = (await arca.addTask(
-        input: jsonEncode({
-          'title': title,
-          'due': due,
-          'project': project,
-          'daily': daily,
-          'status': status,
-          'repeat_every_days': ?repeatEveryDays,
-          if (repeatAnchor != null && repeatAnchor.isNotEmpty) 'repeat_anchor': repeatAnchor,
-          'notes': ?notes,
-        }),
-      ))
-          .toInt();
-    });
-    return id;
-  }
-
-  /// Aviso a mostrar depois que a tarefa [id] entrou no carrinho; nulo se está dentro do limite.
-  Future<CartOverflow?> cartOverflow(int id) async {
-    try {
-      final json = jsonDecode(await arca.cartOverflow(id: id));
-      return json == null ? null : CartOverflow.fromJson(json);
-    } catch (_) {
-      return null; // é só um aviso: a tarefa já entrou no carrinho
-    }
-  }
-
-  Future<bool> editTask(
-    int id, {
-    String? title,
-    String? due,
-    String? project,
-    bool? daily,
-    int? repeatEveryDays,
-    String? repeatAnchor,
-    String? notes,
-    List<int> addBlockers = const [],
-    List<int> removeBlockers = const [],
-  }) =>
-      run(() => arca.editTask(
-            id: id,
-            changes: jsonEncode({
-              'title': title,
-              'due': due ?? '',
-              'project': project ?? '',
-              'daily': daily,
-              'repeat_every_days': ?repeatEveryDays,
-              if (repeatAnchor != null && repeatAnchor.isNotEmpty) 'repeat_anchor': repeatAnchor,
-              'notes': ?notes,
-              'add_blockers': addBlockers,
-              'remove_blockers': removeBlockers,
-            }),
-          ));
-
-  /// Tarefas que podem bloquear `id`.
-  Future<List<Blocker>> blockerOptions(int id) async =>
-      [for (final b in jsonDecode(await arca.blockerOptions(id: id)) as List) Blocker.fromJson(b)];
-
-  Future<bool> moveTask(int id, String status) => run(() => arca.moveTask(id: id, status: status));
-  /// Desfaz um [moveTask]: a tarefa volta com a data de entrada no carrinho que tinha antes.
-  Future<bool> restoreTask(TaskView before) =>
-      run(() => arca.restoreTask(id: before.id, status: before.status, cartedAt: before.cartedAt));
-  Future<bool> keepTask(int id) => run(() => arca.keepTask(id: id));
-  Future<bool> setReviewWeeks(int weeks) => run(() => arca.setReviewWeeks(weeks: weeks));
-  Future<bool> keepOnShelf(int id) => run(() => arca.keepOnShelf(id: id));
-  /// Começa a revisão da estante, ou nulo se falhou (o erro fica em [error]).
-  Future<List<ReviewItem>?> startReview() async {
-    List<ReviewItem>? items;
-    await run(() async => items = (jsonDecode(await arca.startReview()) as List).map((e) => ReviewItem.fromJson(e)).toList());
-    return items;
-  }
-
-  Future<bool> deleteTask(int id) => run(() => arca.deleteTask(id: id));
-  Future<bool> approve(int id) => run(() => arca.approveSuggestion(id: id));
-  /// [reason]: motivo opcional, que o agente lê em `list_suggestions`.
-  Future<bool> reject(int id, {String? reason}) {
-    final r = reason?.trim();
-    return run(() => arca.rejectSuggestion(id: id, reason: r == null || r.isEmpty ? null : r));
-  }
-
-  Future<List<DecisionSummaryView>> listDecisions({String? project, bool includeAll = false}) async {
-    final raw = await arca.decisions(project: project, includeAll: includeAll);
-    return (jsonDecode(raw) as List).map((e) => DecisionSummaryView.fromJson(e as Map<String, dynamic>)).toList();
-  }
-
-  Future<DecisionView> getDecision(int id) async {
-    final raw = await arca.decision(id: id);
-    return DecisionView.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-  }
-
-  Future<DecisionView> resolveDecision(
-    int id, {
-    List<String> selectedOptions = const [],
-    bool? approved,
-    String? notes,
-  }) async {
-    final raw = await arca.resolveDecision(
-      id: id,
-      input: jsonEncode({
-        'selected_options': selectedOptions,
-        'approved': ?approved,
-        'notes': ?notes,
-      }),
-    );
-    final updated = DecisionView.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-    await reload();
-    return updated;
-  }
-
-  Future<DecisionView> reopenDecision(int id) async {
-    final raw = await arca.reopenDecision(id: id);
-    final updated = DecisionView.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-    await reload();
-    return updated;
-  }
-
-  Future<bool> deleteDecision(int id) => run(() => arca.deleteDecision(id: id));
-
-  Future<bool> addProject(String name, String policy, {bool? isPrivate}) =>
-      run(() => arca.addProject(name: name, policy: policy, private: isPrivate));
-  Future<bool> setPolicy(int id, String policy) => run(() => arca.editProject(id: id, changes: jsonEncode({'policy': policy})));
-  Future<bool> setMuted(int id, bool muted) => run(() => arca.editProject(id: id, changes: jsonEncode({'muted': muted})));
-  Future<bool> setPrivate(int id, bool isPrivate) => run(() => arca.editProject(id: id, changes: jsonEncode({'private': isPrivate})));
-  Future<bool> setPrivateDefault(bool enabled) => run(() => arca.setPrivateDefault(enabled: enabled));
-  Future<bool> setCartLimit(int? limit) => run(() => arca.setCartLimit(limit: limit));
-  Future<bool> setCartLifetime(int? days) => run(() => arca.setCartLifetime(days: days));
-
-  /// Ao ligar, devolve o aviso de quantas tarefas já passaram do prazo.
-  Future<String?> setCartAutoReturn(bool enabled) async {
-    String? notice;
-    await run(() async => notice = await arca.setCartAutoReturn(enabled: enabled));
-    return notice;
-  }
-
-  Future<bool> setTaskSort(String sort) => run(() => arca.setTaskSort(sort: sort));
-  Future<bool> deleteProject(int id) => run(() => arca.deleteProject(id: id));
-
-  Future<bool> addBirthday({
-    required String name,
-    String? group,
-    required int month,
-    required int day,
-    int? year,
-    String? note,
-  }) =>
-      run(
-        () => arca.addBirthday(
-          input: jsonEncode({
-            'name': name,
-            'group': ?group,
-            'month': month,
-            'day': day,
-            'year': ?year,
-            'note': ?note,
-          }),
-        ),
-      );
-
-  Future<bool> editBirthday(
-    int id, {
-    String? name,
-    String? group,
-    int? month,
-    int? day,
-    int? year,
-    String? note,
-  }) =>
-      run(
-        () => arca.editBirthday(
-          id: id,
-          changes: jsonEncode({
-            'name': ?name,
-            'group': ?group,
-            'month': ?month,
-            'day': ?day,
-            'year': ?year,
-            'note': ?note,
-          }),
-        ),
-      );
-
-  Future<bool> deleteBirthday(int id) => run(() => arca.deleteBirthday(id: id));
-
-  Future<bool> addTrackedDate({
-    required String title,
-    required String date,
-    String? project,
-    String? note,
-  }) =>
-      run(
-        () => arca.addTrackedDate(
-          input: jsonEncode({
-            'title': title,
-            'date': date,
-            'project': ?project,
-            'note': ?note,
-          }),
-        ),
-      );
-
-  Future<bool> editTrackedDate(
-    int id, {
-    String? title,
-    String? date,
-    String? project,
-    String? note,
-  }) =>
-      run(
-        () => arca.editTrackedDate(
-          id: id,
-          changes: jsonEncode({
-            'title': ?title,
-            'date': ?date,
-            'project': ?project,
-            'note': ?note,
-          }),
-        ),
-      );
-
-  Future<bool> deleteTrackedDate(int id) => run(() => arca.deleteTrackedDate(id: id));
-
-  Future<List<HistoryView>> history() async =>
-      (jsonDecode(await arca.history()) as List).map((e) => HistoryView.fromJson(e)).toList();
-
   Future<ChangelogView> changelog() async => ChangelogView.fromJson(jsonDecode(await arca.changelog()));
 
   Future<void> markChangelogSeen([String? version]) async {
@@ -439,19 +196,6 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
     }
   }
-
-  Future<List<StatusSnapshot>> statusSnapshots() async =>
-      (jsonDecode(await arca.statusSnapshots()) as List).map((e) => StatusSnapshot.fromJson(e)).toList();
-
-  Future<AgentTime> agentTime() async => AgentTime.fromJson(jsonDecode(await arca.agentTime()));
-
-  /// Cotas que os gráficos deste aparelho não mostram (agente ou `agente|janela`).
-  Future<List<String>> usageHidden() async => List<String>.from(jsonDecode(await arca.usageHidden()));
-  Future<List<String>> setUsageHidden(List<String> keys) async =>
-      List<String>.from(jsonDecode(await arca.setUsageHidden(keys: jsonEncode(keys))));
-
-  Future<List<UsageSample>> usageSamples(int days) async =>
-      (jsonDecode(await arca.usageSamples(days: days)) as List).map((e) => UsageSample.fromJson(e)).toList();
 
   /// Board sem filtro de projeto nem de autor, para os gráficos.
   Future<Board> boardAll() async => Board.fromJson(jsonDecode(await arca.board(project: null, authors: 'all')));

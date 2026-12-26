@@ -6,7 +6,7 @@ edition.workspace = true
 
 [[bin]]
 name = "arca"
-path = "src/main.rs"
+path = "src/bin/arca/main.rs"
 
 [dependencies]
 arca-core = { workspace = true, features = ["server", "client"] }
