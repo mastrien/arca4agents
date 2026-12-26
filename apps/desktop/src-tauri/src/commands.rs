@@ -7,3 +7,6 @@ pub(crate) mod settings;
 pub(crate) mod sync;
 pub(crate) mod tasks;
 pub(crate) mod usage;
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -25,3 +25,7 @@ tauri-plugin-dialog = "2"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+
+[dev-dependencies]
+arca-core = { workspace = true, features = ["client"] }
+tauri = { version = "2", features = ["test"] }
