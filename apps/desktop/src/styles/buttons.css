@@ -1,0 +1,101 @@
+/* ---------- Botões ---------- */
+
+button {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-2);
+  border-radius: 8px;
+  padding: 0 12px;
+  height: 34px;
+  cursor: pointer;
+  font-size: 13px;
+  white-space: nowrap;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button:disabled:hover {
+  border-color: var(--line);
+}
+
+button:hover {
+  border-color: var(--muted);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+:root[data-theme="dark"] button.primary {
+  color: #0d1a15;
+}
+
+button.primary:hover {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+button.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+button.warn {
+  border-color: var(--attention-line);
+  color: var(--attention);
+  font-weight: 500;
+}
+
+button.small {
+  height: 28px;
+  font-size: 12px;
+  padding: 0 10px;
+}
+
+button.icon {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+}
+
+button.icon:hover {
+  background: var(--line-soft);
+}
+
+button.icon.active {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+
+button.icon.tiny {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+}

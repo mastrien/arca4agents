@@ -1,0 +1,148 @@
+/* ---------- Datas e Aniversários ---------- */
+
+.upcoming-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: auto;
+  min-height: 48px;
+  margin: 0;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line, var(--line-soft));
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.upcoming-strip:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+}
+
+.upcoming-strip-label {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.upcoming-strip-items {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.upcoming-strip-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  gap: 8px;
+  width: max-content;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+  height: 0;
+  overflow: hidden;
+}
+
+.upcoming-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 13px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  max-width: 260px;
+}
+
+.upcoming-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.upcoming-chip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.upcoming-chip-due {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.upcoming-chip.due-overdue {
+  background: color-mix(in srgb, #dc3545 14%, transparent);
+}
+
+.upcoming-chip.due-overdue .upcoming-chip-due {
+  color: #d63939;
+  font-weight: 600;
+}
+
+.upcoming-chip.due-today {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.upcoming-chip.due-today .upcoming-chip-due {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.upcoming-chip.kind-birthday {
+  background: var(--birthday-tint);
+  border-color: var(--birthday-line);
+  color: var(--birthday);
+}
+
+.upcoming-chip.kind-birthday .upcoming-chip-icon,
+.upcoming-chip.kind-birthday .upcoming-chip-due {
+  color: var(--birthday);
+}
+
+.upcoming-chip.kind-birthday.due-today {
+  background: color-mix(in srgb, var(--birthday) 22%, transparent);
+  border-color: var(--birthday);
+}
+
+.upcoming-chip.kind-birthday.due-today .upcoming-chip-due {
+  color: var(--birthday);
+  font-weight: 700;
+}
+
+.upcoming-chip-more {
+  color: var(--muted);
+}
+
+.upcoming-strip-cta {
+  flex: none;
+  font-size: 13px;
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+}

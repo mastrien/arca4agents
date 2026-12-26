@@ -1,0 +1,102 @@
+.btn-ghost,
+.dates-page .btn-primary,
+.dates-page .btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dates-page .btn-primary {
+  border: none;
+  background: var(--accent);
+  color: #fff;
+}
+
+:root[data-theme="dark"] .dates-page .btn-primary {
+  color: #0d1a15;
+}
+
+.dates-page .btn-primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+button.btn-ghost,
+.btn-ghost {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+}
+
+button.btn-ghost:hover:not(:disabled),
+.btn-ghost:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.dates-page .btn-danger {
+  border: 1px solid color-mix(in srgb, #dc3545 35%, transparent);
+  background: transparent;
+  color: #d63939;
+  margin-right: auto;
+}
+
+.dates-page .btn-sm {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.dates-page .modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.42);
+}
+
+.dates-page .modal-backdrop > .dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(440px, calc(100vw - 32px));
+  margin: 0;
+  padding: 20px;
+  border-radius: 14px;
+  border: 1px solid var(--line, var(--line-soft));
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
+}
+
+.dates-page .dialog h3 {
+  margin: 0 0 2px;
+  font-size: 16px;
+}
+
+.dates-page .dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.dates-page .dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}

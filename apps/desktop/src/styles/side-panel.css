@@ -1,0 +1,169 @@
+/* ---------- Painel lateral ---------- */
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.panel p {
+  margin: 0;
+}
+
+.attention {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--attention-tint);
+  color: var(--attention);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.attention strong {
+  font-weight: 600;
+}
+
+.attention .dot {
+  width: 9px;
+  height: 9px;
+  background: var(--attention-dot);
+}
+
+.session-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.session-project {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  padding-bottom: 2px;
+}
+
+.session {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 0;
+  font-size: 13px;
+}
+
+.session + .session {
+  border-top: 1px solid var(--line-soft);
+}
+
+.session .dot {
+  margin-top: 5px;
+}
+
+.session-text {
+  min-width: 0;
+}
+
+.session-text strong {
+  font-weight: 600;
+}
+
+.session.working .dot {
+  background: var(--ok);
+}
+
+.session.working .state {
+  color: var(--accent);
+}
+
+.session.waiting .dot {
+  background: var(--attention-dot);
+}
+
+.session.waiting .state {
+  color: var(--attention);
+}
+
+.session.possibly_stopped .dot,
+.session.ended .dot {
+  border: 1.5px solid var(--idle);
+}
+
+.session.possibly_stopped .state,
+.session.ended .state {
+  color: var(--muted);
+}
+
+.sessions-older-divider {
+  margin: 10px 0 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.sessions-toggle {
+  margin-top: 8px;
+  align-self: flex-start;
+  flex-shrink: 0;
+  height: auto;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.sessions-toggle:hover {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.suggestion strong {
+  font-weight: 600;
+}
+
+.reason {
+  color: var(--text-2);
+  font-style: italic;
+}
+
+.task-notes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.history-notes {
+  flex-basis: 100%;
+}
+
+.suggestion .actions button {
+  height: 30px;
+  font-size: 12px;
+}
