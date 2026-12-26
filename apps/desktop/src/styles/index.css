@@ -1,0 +1,27 @@
+/* A ordem importa: regras de mesma especificidade valem pela última. */
+@import "./base.css";
+@import "./buttons.css";
+@import "./header.css";
+@import "./content.css";
+@import "./columns.css";
+@import "./cards.css";
+@import "./recurrence.css";
+@import "./side-panel.css";
+@import "./dialogs.css";
+@import "./sync.css";
+@import "./charts.css";
+@import "./agent-time.css";
+@import "./usage.css";
+@import "./sessions.css";
+@import "./column-scroll.css";
+@import "./scrollbars.css";
+@import "./upcoming-strip.css";
+@import "./dates.css";
+@import "./dates-dialogs.css";
+@import "./settings.css";
+@import "./command-palette.css";
+@import "./changelog.css";
+@import "./decisions.css";
+@import "./decision-detail.css";
+@import "./decision-form.css";
+@import "./suggestion-rejection.css";

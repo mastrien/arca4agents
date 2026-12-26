@@ -5,8 +5,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-rusqlite = { version = "0.31", features = ["bundled", "functions"] }
-rusqlite_migration = { version = "1", features = ["from-directory"] }
+rusqlite = { version = "0.43", features = ["bundled", "functions"] }
+rusqlite_migration = { version = "2.9", features = ["from-directory"] }
 include_dir = "0.7"
 directories = "5"
 anyhow.workspace = true

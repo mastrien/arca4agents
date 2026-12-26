@@ -177,3 +177,15 @@ Color projectColor(String name) {
   }
   return projectPalette[hash % projectPalette.length];
 }
+
+ThemeMode parseThemeMode(String? raw) => switch (raw?.trim().toLowerCase()) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
+
+String themeModeToWire(ThemeMode mode) => switch (mode) {
+      ThemeMode.light => 'light',
+      ThemeMode.dark => 'dark',
+      ThemeMode.system => 'system',
+    };
