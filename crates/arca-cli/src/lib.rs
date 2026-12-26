@@ -4,7 +4,7 @@ pub mod mcp;
 pub mod update;
 
 // O núcleo mora em `arca-core`; reexportado para manter os caminhos `crate::persistence` etc.
-pub use arca_core::{agents, db_path_solver, dates, decisions, paths, persistence, policy, suggestions};
+pub use arca_core::{agents, db_path_solver, dates, decisions, paths, persistence, policy, recurrence, suggestions};
 
 use anyhow::{bail, Context, Result};
 use chrono::Duration;
@@ -13,6 +13,7 @@ use std::io::{BufRead, IsTerminal, Read, Write};
 
 use crate::agents::ActiveWindow;
 use crate::persistence::{Authors, Database, NewTask, Policy, Status, Task, TaskEdit, TaskFilter, TaskSort, USER};
+use crate::recurrence::{ScheduleChange, ScheduleInput};
 use crate::render::ListStyle;
 
 
@@ -201,30 +202,19 @@ pub struct AddOptions<'a> {
 
 pub fn add(db: &Database, options: AddOptions) -> Result<()> {
   let today = dates::today();
-  if options.daily && options.every.is_some() {
-    bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
-  }
-  let (due_date, repeat_every_days, repeat_anchor) = match options.every {
-    Some(days) => {
-      let valid = dates::validate_repeat_days(days)?;
-      let anchor = match options.start {
-        Some(s) => dates::parse_due(s, today)?,
-        None => today,
-      };
-      (Some(dates::next_periodic_on_or_after(anchor, valid, today)), Some(valid), Some(anchor))
-    }
-    None => (options.due.map(|d| dates::parse_due(d, today)).transpose()?, None, None),
-  };
+  let schedule = ScheduleInput {
+    daily: options.daily, every: options.every, start: options.start, due: options.due,
+  }.resolve(today)?;
   let project_id = optional_project_id(db, options.project)?;
   let id = db.add_task(NewTask {
     title: options.title,
     daily: options.daily,
     status: if options.shelf { Status::Shelf } else { Status::Cart },
-    due_date,
+    due_date: schedule.due_date,
     project_id,
     created_by: USER,
-    repeat_every_days,
-    repeat_anchor,
+    repeat_every_days: schedule.repeat_every_days,
+    repeat_anchor: schedule.repeat_anchor,
     notes: options.notes,
   })?;
   println!("Tarefa #{id} adicionada {}.", if options.shelf { "à estante" } else { "ao carrinho" });
@@ -263,45 +253,22 @@ pub struct EditOptions<'a> {
 pub fn edit(db: &Database, id: i64, options: EditOptions) -> Result<()> {
   let today = dates::today();
   let current = db.get_task(id)?;
-  let mut due_date = clearable(options.due, |d| dates::parse_due(d, today))?;
-  let mut daily = options.daily;
-  let mut repeat_every_days = clearable(options.every, |v| {
+  let due = clearable(options.due, |d| dates::parse_due(d, today))?;
+  let every = clearable(options.every, |v| {
     let days: i64 = v.parse().map_err(|_| anyhow::anyhow!("Intervalo inválido: '{v}'. Use um número entre 2 e 3650 ou none"))?;
     dates::validate_repeat_days(days)
   })?;
-  let parsed_anchor = options.start.map(|s| dates::parse_due(s, today)).transpose()?;
-  let mut repeat_anchor: Option<Option<chrono::NaiveDate>> = None;
-
-  if options.daily == Some(true) && matches!(repeat_every_days, Some(Some(_))) {
-    bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
-  }
-  if options.daily == Some(true) {
-    repeat_every_days = Some(None);
-    repeat_anchor = Some(None);
-  } else if let Some(Some(days)) = repeat_every_days {
-    let anchor = parsed_anchor.or(current.repeat_anchor).unwrap_or(today);
-    daily = Some(false);
-    repeat_anchor = Some(Some(anchor));
-    due_date = Some(Some(dates::next_periodic_on_or_after(anchor, days, today)));
-  } else if matches!(repeat_every_days, Some(None)) {
-    repeat_anchor = Some(None);
-  } else if let Some(anchor) = parsed_anchor
-    && let Some(interval) = current.repeat_every_days
-  {
-    repeat_anchor = Some(Some(anchor));
-    due_date = Some(Some(dates::next_periodic_on_or_after(anchor, interval, today)));
-  } else if parsed_anchor.is_some() {
+  let start = options.start.map(|s| dates::parse_due(s, today)).transpose()?;
+  let repeats = options.daily == Some(true) || every.is_some() || current.repeat_every_days.is_some();
+  if start.is_some() && !repeats {
     bail!("--start só pode ser usado em tarefas periódicas (informe --every <dias>)");
   }
-
+  let schedule = ScheduleChange { daily: options.daily, every, start, due }.resolve(&current, today)?;
   let edit = TaskEdit {
     title: options.title,
-    daily,
-    due_date,
     project_id: clearable(options.project, |p| db.project_id(p))?,
-    repeat_every_days,
-    repeat_anchor,
     notes: options.notes.map(|n| (!n.eq_ignore_ascii_case("none")).then_some(n)),
+    ..schedule
   };
   db.edit_task(id, edit)?;
   println!("Tarefa #{id} atualizada.");
