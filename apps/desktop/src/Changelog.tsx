@@ -2,7 +2,7 @@ import { Fragment } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Update } from "@tauri-apps/plugin-updater";
 import { ChangelogView } from "./api";
-import { Dialog } from "./App";
+import { Dialog } from "./ui/Dialog";
 
 const RELEASES_URL = "https://github.com/mastrien/arca4agents/releases";
 

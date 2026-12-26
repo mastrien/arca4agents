@@ -1,0 +1,264 @@
+/* ---------- Repetição periódica ---------- */
+
+.addbar-periodic {
+  flex: 1 1 100%;
+  border-top: 1px solid var(--line-soft);
+  padding-top: 10px;
+}
+
+.addbar-recurrence button {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.recurrence-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.recurrence-picker.is-compact {
+  gap: 8px;
+}
+
+.recurrence-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recurrence-picker.is-compact .recurrence-head {
+  display: none;
+}
+
+.recurrence-label,
+.recurrence-sublabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.recurrence-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--recessed-card);
+  border: 1px solid var(--line-soft);
+}
+
+.recurrence-interval-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recurrence-interval-field {
+  display: inline-flex;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.recurrence-interval-field input[type="number"] {
+  width: 72px;
+  height: 32px;
+  padding: 0 8px;
+  text-align: center;
+}
+
+.recurrence-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.recurrence-chip,
+.recurrence-day {
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.recurrence-chip.active,
+.recurrence-day.active {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.recurrence-start-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recurrence-date-input {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.recurrence-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.recurrence-preview strong {
+  color: var(--text);
+}
+
+.due.overdue {
+  color: var(--attention);
+  font-weight: 600;
+}
+
+.due.today {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.id {
+  font-size: 11px;
+}
+
+.agent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--agent-tint);
+  color: var(--agent);
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px;
+}
+
+.working-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--accent-tint);
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.working-strip strong {
+  font-weight: 600;
+}
+
+.working-strip .dot {
+  width: 7px;
+  height: 7px;
+  background: var(--ok);
+  box-shadow: 0 0 0 3px rgba(31, 138, 99, 0.2);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+/* As ações aparecem por cima da faixa de baixo do cartão (metadados), sem mudar a altura dele.
+   A linha de metadados reserva a altura de um botão, então a camada nunca cobre o título. */
+.card .meta {
+  min-height: 28px;
+}
+
+.card .actions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 8px 14px 12px;
+  border-radius: 0 0 10px 10px;
+  background: linear-gradient(to bottom, transparent, var(--card-bg) 8px);
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s ease;
+}
+
+.column.cart .card .actions {
+  margin-left: 0;
+  padding-left: 34px;
+}
+
+.card:hover .actions,
+.card:focus-within .actions {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.card .actions button {
+  height: 28px;
+  font-size: 12px;
+  padding: 0 10px;
+  border-radius: 7px;
+}
+
+.done-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--line);
+  cursor: grab;
+}
+
+.done-row:last-child {
+  border-bottom: 0;
+}
+
+.done-row .check {
+  color: var(--ok);
+  padding-top: 2px;
+  display: inline-flex;
+}
+
+.done-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-2);
+}
+
+.done-row .reopen {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+  height: 24px;
+  font-size: 12px;
+  padding: 0 8px;
+}
+
+.done-row:hover .reopen,
+.done-row:focus-within .reopen {
+  opacity: 1;
+  pointer-events: auto;
+}

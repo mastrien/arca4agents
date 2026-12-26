@@ -1,4 +1,4 @@
-// Tipos e chamadas do backend (src-tauri/src/lib.rs → arca_core::api).
+// Tipos e chamadas do backend (src-tauri/src/commands/ → arca_core::api).
 import { invoke } from "@tauri-apps/api/core";
 
 export type Status = "SHELF" | "CART" | "DONE";

@@ -1,0 +1,124 @@
+.decision-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.decision-notes-field {
+  display: flex;
+  flex-direction: column;
+}
+
+.decision-notes-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--ground);
+  color: var(--text);
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.decision-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.decision-adr-card {
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-tint);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.decision-verdict {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.decision-verdict.approved {
+  color: var(--ok);
+}
+
+.decision-verdict.rejected {
+  color: var(--danger);
+}
+
+.decision-verdict.free {
+  color: var(--accent);
+}
+
+.decision-chosen-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.decision-adr-notes {
+  margin: 0;
+  white-space: pre-wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+}
+
+.decision-cancelled-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--line-soft);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.decision-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.decision-lightbox-card {
+  width: min(1040px, 95vw);
+  max-height: 92vh;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.decision-lightbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.decision-lightbox-body {
+  padding: 16px;
+  overflow: auto;
+  text-align: center;
+}
+
+.decision-lightbox-body img {
+  max-width: 100%;
+  max-height: 75vh;
+  object-fit: contain;
+}
