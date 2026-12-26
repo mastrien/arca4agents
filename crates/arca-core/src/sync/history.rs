@@ -35,7 +35,7 @@ pub(super) fn apply(tx: &Transaction, row: &HistoryRow) -> Result<bool> {
     return Ok(false);
   }
   let project_id = local_id(tx, &PROJECTS, row.project_uuid.as_deref())?;
-tx.execute(
+  tx.execute(
     "INSERT INTO task_history (task_history_title, task_history_is_daily, task_history_date, task_history_due_date,
         task_history_project_id, task_history_created_by, task_history_repeat_every_days, uuid, sync_clock,
         task_history_notes)
