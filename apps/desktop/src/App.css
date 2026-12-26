@@ -4165,3 +4165,15 @@ label.settings-row {
   object-fit: contain;
 }
 
+
+/* Motivo da rejeição de uma sugestão (opcional; o agente lê em list_suggestions). */
+.reject-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reject-form textarea {
+  font-size: 13px;
+  resize: vertical;
+}

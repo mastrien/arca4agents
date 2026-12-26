@@ -195,8 +195,8 @@ fn approve_suggestion(state: State<AppState>, id: i64) -> CmdResult<()> {
 }
 
 #[tauri::command]
-fn reject_suggestion(state: State<AppState>, id: i64) -> CmdResult<()> {
-  state.with_db(|db| api::reject_suggestion(db, id))
+fn reject_suggestion(state: State<AppState>, id: i64, reason: Option<String>) -> CmdResult<()> {
+  state.with_db(|db| api::reject_suggestion(db, id, reason.as_deref()))
 }
 
 #[tauri::command]

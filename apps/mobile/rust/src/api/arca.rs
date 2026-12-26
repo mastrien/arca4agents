@@ -122,8 +122,9 @@ pub fn approve_suggestion(id: i64) -> Result<()> {
   with_db(|db| api::approve_suggestion(db, id))
 }
 
-pub fn reject_suggestion(id: i64) -> Result<()> {
-  with_db(|db| api::reject_suggestion(db, id))
+/// `reason`: motivo opcional, que o agente lê em `list_suggestions`.
+pub fn reject_suggestion(id: i64, reason: Option<String>) -> Result<()> {
+  with_db(|db| api::reject_suggestion(db, id, reason.as_deref()))
 }
 
 pub fn history() -> Result<String> {

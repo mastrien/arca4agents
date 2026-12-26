@@ -480,7 +480,11 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
     cart,
     done,
     sessions,
-    suggestions: db.get_suggestions(true)?.iter().map(|s| suggestion_view(s, now)).collect(),
+    // Com um projeto escolhido, só as sugestões das tarefas dele.
+    suggestions: db.get_suggestions(true)?.iter()
+      .filter(|s| project.is_none() || s.project_id == project)
+      .map(|s| suggestion_view(s, now))
+      .collect(),
     pending_decisions: db.list_decisions(None, Some(DecisionState::Pending))?.iter().map(|d| decision_summary_view(d, now)).collect(),
     projects: db.get_projects()?.iter().map(project_view).collect(),
     upcoming_soon: collect_upcoming(db, today, project, Some(UPCOMING_SOON_DAYS))?,
@@ -696,8 +700,9 @@ pub fn approve_suggestion(db: &Database, id: i64) -> Result<()> {
   suggestions::approve(db, id).map(|_| ())
 }
 
-pub fn reject_suggestion(db: &Database, id: i64) -> Result<()> {
-  suggestions::reject(db, id).map(|_| ())
+/// `reason`: motivo opcional, que o agente lê em `list_suggestions`.
+pub fn reject_suggestion(db: &Database, id: i64, reason: Option<&str>) -> Result<()> {
+  suggestions::reject(db, id, reason).map(|_| ())
 }
 
 fn decision_summary_view(d: &Decision, now: chrono::NaiveDateTime) -> DecisionSummaryView {
@@ -1751,6 +1756,26 @@ mod tests {
     assert!(db.get_project(p_inherited).unwrap().private);
     edit_project(&db, p_inherited, &ProjectChanges { private: Some(false), ..Default::default() }).unwrap();
     assert!(!db.get_project(p_inherited).unwrap().private);
+  }
+
+  #[test]
+  fn board_suggestions_follow_the_project_filter() {
+    let db = Database::open_in_memory().unwrap();
+    let arca = db.add_project("arca", crate::persistence::Policy::Own).unwrap();
+    db.add_project("outro", crate::persistence::Policy::Own).unwrap();
+    let new = |title, project| db.add_task(crate::persistence::NewTask {
+      title, daily: false, status: Status::Shelf, due_date: None, project_id: project, created_by: USER, ..Default::default()
+    }).unwrap();
+    let in_arca = new("na arca", Some(arca));
+    let loose = new("sem projeto", None);
+    for task in [in_arca, loose] {
+      db.add_suggestion(task, "agent:claude", crate::persistence::SuggestionAction::Done, &serde_json::json!({}), None).unwrap();
+    }
+    let titles = |project: Option<&str>| board(&db, &BoardFilter { project: project.map(str::to_string), authors: None }).unwrap()
+      .suggestions.into_iter().map(|s| s.task_title).collect::<Vec<_>>();
+    assert_eq!(titles(None), ["na arca", "sem projeto"]);
+    assert_eq!(titles(Some("arca")), ["na arca"]);
+    assert!(titles(Some("outro")).is_empty());
   }
 
   #[test]

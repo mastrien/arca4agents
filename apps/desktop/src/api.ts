@@ -404,7 +404,8 @@ export const api = {
   moveTask: (id: number, status: Status) => invoke<void>("move_task", { id, status }),
   deleteTask: (id: number) => invoke<void>("delete_task", { id }),
   approve: (id: number) => invoke<void>("approve_suggestion", { id }),
-  reject: (id: number) => invoke<void>("reject_suggestion", { id }),
+  /** `reason`: motivo opcional, que o agente lê em `list_suggestions`. */
+  reject: (id: number, reason?: string) => invoke<void>("reject_suggestion", { id, reason: reason?.trim() || null }),
   decisions: (project?: string, includeAll = false) =>
     invoke<DecisionSummaryView[]>("decisions", { project: project ?? null, includeAll }),
   decision: (id: number) => invoke<DecisionView>("decision", { id }),

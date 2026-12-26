@@ -1263,11 +1263,12 @@ fn wire__crate__api__arca__reject_suggestion_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_id = <i64>::sse_decode(&mut deserializer);
+            let api_reason = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
-                        let output_ok = crate::api::arca::reject_suggestion(api_id)?;
+                        let output_ok = crate::api::arca::reject_suggestion(api_id, api_reason)?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )

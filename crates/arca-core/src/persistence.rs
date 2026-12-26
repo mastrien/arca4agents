@@ -406,6 +406,10 @@ pub struct Suggestion {
   pub reason: Option<String>,
   pub state: SuggestionState,
   pub created_at: String,
+  /// Projeto da tarefa (o quadro filtra as sugestões por ele).
+  pub project_id: Option<i64>,
+  /// Motivo que o usuário deu ao rejeitar, se deu.
+  pub rejection_reason: Option<String>,
 }
 
 /// Quais autores aparecem numa listagem.
@@ -1735,7 +1739,7 @@ impl Database {
   pub fn get_suggestions(&self, only_pending: bool) -> anyhow::Result<Vec<Suggestion>> {
     let mut stmt = self.conn.prepare(
       "SELECT s.suggestion_id, s.task_id, t.task_title, s.created_by, s.action, s.payload, s.reason,
-          s.state, s.created_at
+          s.state, s.created_at, t.project_id, s.rejection_reason
         FROM suggestions s JOIN tasks t ON t.task_id = s.task_id
         WHERE (?1 = 0 OR s.state = 'PENDING')
         ORDER BY s.suggestion_id ASC"
@@ -1751,6 +1755,8 @@ impl Database {
         reason: row.get(6)?,
         state: SuggestionState::parse(&row.get::<_, String>(7)?)?,
         created_at: row.get(8)?,
+        project_id: row.get(9)?,
+        rejection_reason: row.get(10)?,
       })
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(suggestions)
@@ -1761,10 +1767,12 @@ impl Database {
       .with_context(|| format!("Sugestão #{id} não encontrada (veja `arca suggestions`)"))
   }
 
-  pub fn resolve_suggestion(&self, id: i64, state: SuggestionState) -> anyhow::Result<()> {
+  /// `rejection_reason` só faz sentido com `Rejected`; nas outras fica `None`.
+  pub fn resolve_suggestion(&self, id: i64, state: SuggestionState, rejection_reason: Option<&str>) -> anyhow::Result<()> {
     self.conn.execute(
-      "UPDATE suggestions SET state = ?1, resolved_at = DATETIME('now', 'localtime') WHERE suggestion_id = ?2",
-      params![state.as_str(), id],
+      "UPDATE suggestions SET state = ?1, resolved_at = DATETIME('now', 'localtime'), rejection_reason = ?3
+        WHERE suggestion_id = ?2",
+      params![state.as_str(), id, rejection_reason],
     )?;
     Ok(())
   }
@@ -2178,7 +2186,7 @@ mod tests {
     assert_eq!(db.count_pending_suggestions().unwrap(), 1);
     assert_eq!(db.get_suggestion(s).unwrap().payload["to"], "SHELF");
 
-    db.resolve_suggestion(s, SuggestionState::Rejected).unwrap();
+    db.resolve_suggestion(s, SuggestionState::Rejected, None).unwrap();
     assert_eq!(db.count_pending_suggestions().unwrap(), 0);
     assert!(db.get_suggestions(true).unwrap().is_empty());
     assert_eq!(db.get_suggestions(false).unwrap()[0].state, SuggestionState::Rejected);

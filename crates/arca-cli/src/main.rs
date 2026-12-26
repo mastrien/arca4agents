@@ -297,7 +297,12 @@ enum Commands {
     /// Apply a change proposed by an agent
     Approve { id: i64 },
     /// Discard a change proposed by an agent
-    Reject { id: i64 },
+    Reject {
+        id: i64,
+        /// Why (optional); the agent reads it in `list_suggestions`
+        #[arg(long, short = 'm')]
+        reason: Option<String>,
+    },
     /// Board view: Shelf | Cart | Done today, plus agent activity
     Board {
         /// Only tasks of this project
@@ -840,7 +845,7 @@ fn run(action: Commands) -> anyhow::Result<()> {
         Commands::Suggestions {all} => arca::list_suggestions(&db, all),
         Commands::Log {agent, limit} => arca::agent_log(&db, agent.as_deref(), limit),
         Commands::Approve {id} => arca::approve(&db, id),
-        Commands::Reject {id} => arca::reject(&db, id),
+        Commands::Reject {id, reason} => arca::reject(&db, id, reason.as_deref()),
         Commands::Agents {all, window} => arca::agents(&db, all, window),
         Commands::Config {action} => match action {
             ConfigCommands::ActiveWindow {minutes} => arca::config_active_window(&db, minutes),

@@ -119,6 +119,9 @@ pub struct SuggestionRow {
   pub created_at: Option<String>,
   pub resolved_at: Option<String>,
   pub sync_clock: String,
+  /// Motivo da rejeição. Ausente para quem ainda não conhece o campo (migration 24).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub rejection_reason: Option<String>,
 }
 
 /// Uma tarefa que bloqueia outra (ver `links.rs`). Nunca muda depois de criada.
@@ -342,13 +345,15 @@ pub fn changes_since(db: &Database, since: &str, exclude_device: Option<&str>, i
   }
 
   let mut stmt = conn.prepare(
-    "SELECT s.uuid, t.uuid, s.created_by, s.action, s.payload, s.reason, s.state, s.created_at, s.resolved_at, s.sync_clock
+    "SELECT s.uuid, t.uuid, s.created_by, s.action, s.payload, s.reason, s.state, s.created_at, s.resolved_at, s.sync_clock,
+        s.rejection_reason
       FROM suggestions s JOIN tasks t ON t.task_id = s.task_id
       WHERE (s.sync_clock > ?1 OR s.sync_clock IN (SELECT sync_clock FROM sync_arrivals WHERE arrived_at > ?1)) ORDER BY s.sync_clock",
   )?;
   for row in stmt.query_map(params![since], |r| Ok(SuggestionRow {
     uuid: r.get(0)?, task_uuid: r.get(1)?, created_by: r.get(2)?, action: r.get(3)?, payload: r.get(4)?,
     reason: r.get(5)?, state: r.get(6)?, created_at: r.get(7)?, resolved_at: r.get(8)?, sync_clock: r.get(9)?,
+    rejection_reason: r.get(10)?,
   }))? {
     let row = row?;
     if keep(&row.sync_clock) { set.suggestions.push(row); }
@@ -754,20 +759,21 @@ pub fn apply(db: &Database, set: &ChangeSet, accept_sessions: bool) -> Result<Ap
       Some((id, _)) => {
         tx.execute(
           "UPDATE suggestions SET task_id = ?1, created_by = ?2, action = ?3, payload = ?4, reason = ?5, state = ?6,
-              resolved_at = ?7, sync_clock = ?8
+              resolved_at = ?7, sync_clock = ?8, rejection_reason = ?10
             WHERE suggestion_id = ?9",
           params![task_id, row.created_by, row.action, row.payload, row.reason, row.state, row.resolved_at,
-            row.sync_clock, id],
+            row.sync_clock, id, row.rejection_reason],
         )?;
         true
       }
       None if deleted_after(&tx, "suggestion", &row.uuid, &row.sync_clock)? => false,
       None => {
         tx.execute(
-          "INSERT INTO suggestions (task_id, created_by, action, payload, reason, state, created_at, resolved_at, uuid, sync_clock)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, DATETIME('now', 'localtime')), ?8, ?9, ?10)",
+          "INSERT INTO suggestions (task_id, created_by, action, payload, reason, state, created_at, resolved_at, uuid, sync_clock,
+              rejection_reason)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, DATETIME('now', 'localtime')), ?8, ?9, ?10, ?11)",
           params![task_id, row.created_by, row.action, row.payload, row.reason, row.state, row.created_at,
-            row.resolved_at, row.uuid, row.sync_clock],
+            row.resolved_at, row.uuid, row.sync_clock, row.rejection_reason],
         )?;
         true
       }
@@ -1397,6 +1403,36 @@ mod tests {
     sync(&phone, &pc, &mut cursors);
     assert_eq!(pc.get_suggestion(s).unwrap().state, crate::persistence::SuggestionState::Approved);
     assert_eq!(pc.get_task(id).unwrap().status, Status::Done);
+  }
+
+  #[test]
+  fn rejection_reason_syncs_and_old_peers_still_parse() {
+    let pc = Database::open_in_memory().unwrap();
+    let phone = Database::open_in_memory().unwrap();
+    let mut cursors = Cursors::default();
+    let id = add(&pc, "Tarefa", None);
+    let s = pc.add_suggestion(id, "agent:codex", crate::persistence::SuggestionAction::Delete, &serde_json::json!({}), None).unwrap();
+    sync(&phone, &pc, &mut cursors);
+
+    let on_phone = phone.get_suggestions(true).unwrap().remove(0);
+    crate::suggestions::reject(&phone, on_phone.id, Some("ainda vou usar")).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    let on_pc = pc.get_suggestion(s).unwrap();
+    assert_eq!(on_pc.state, crate::persistence::SuggestionState::Rejected);
+    assert_eq!(on_pc.rejection_reason.as_deref(), Some("ainda vou usar"));
+
+    // Rejeitada antes de chegar ao outro aparelho: o motivo vai junto na primeira cópia (INSERT).
+    let late = pc.add_suggestion(id, "agent:codex", crate::persistence::SuggestionAction::Done, &serde_json::json!({}), None).unwrap();
+    crate::suggestions::reject(&pc, late, Some("não está pronta")).unwrap();
+    sync(&phone, &pc, &mut cursors);
+    let copy = phone.get_suggestions(false).unwrap().into_iter().find(|x| x.rejection_reason.as_deref() == Some("não está pronta"));
+    assert_eq!(copy.map(|x| x.state), Some(crate::persistence::SuggestionState::Rejected));
+
+    // Sem motivo, o campo não vai no JSON; e um JSON sem ele (versão anterior) ainda é lido.
+    let row: SuggestionRow = serde_json::from_str(r#"{"uuid":"u","task_uuid":"t","created_by":"agent:x","action":"DONE","payload":"{}",
+      "reason":null,"state":"REJECTED","created_at":null,"resolved_at":null,"sync_clock":"c"}"#).unwrap();
+    assert_eq!(row.rejection_reason, None);
+    assert!(!serde_json::to_string(&row).unwrap().contains("rejection_reason"));
   }
 
   #[test]

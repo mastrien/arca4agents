@@ -7,6 +7,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check, Update } from "@tauri-apps/plugin-updater";
 import {
   api,
+  type SuggestionView,
   Authors,
   BlockerOption,
   Board,
@@ -1590,28 +1591,80 @@ function Suggestions({ board, run }: { board: Board; run: Run }) {
       <div className="panel-body">
         {board.suggestions.length === 0 && <p className="muted">Nada esperando você.</p>}
         {board.suggestions.map((s) => (
-          <div key={s.id} className="suggestion">
-            <div>
-              <strong>{s.agent}</strong> propõe <strong>{s.summary}</strong> #{s.task_id} {s.task_title}
-            </div>
-            {s.reason && <div className="reason">“{s.reason}”</div>}
-            {s.notes && (
-              <div>
-                <span className="muted small">Notas propostas</span>
-                <div className="task-notes">{s.notes}</div>
-              </div>
-            )}
-            <div className="actions always">
-              <button className="primary" onClick={() => run(() => api.approve(s.id))}>
-                Aprovar
-              </button>
-              <button onClick={() => run(() => api.reject(s.id))}>Rejeitar</button>
-              <span className="muted small">{s.created_label}</span>
-            </div>
-          </div>
+          <SuggestionCard key={s.id} s={s} run={run} />
         ))}
       </div>
     </section>
+  );
+}
+
+/** Tamanho máximo do motivo da rejeição (`MAX_REJECTION_REASON` no núcleo). */
+const MAX_REJECTION_REASON = 500;
+
+function SuggestionCard({ s, run }: { s: SuggestionView; run: Run }) {
+  // "Rejeitar" abre o campo do motivo; o motivo é opcional e o agente o lê em `list_suggestions`.
+  const [rejecting, setRejecting] = useState(false);
+  const [reason, setReason] = useState("");
+  const reject = () => run(() => api.reject(s.id, reason));
+  return (
+    <div className="suggestion">
+      <div>
+        <strong>{s.agent}</strong> propõe <strong>{s.summary}</strong> #{s.task_id} {s.task_title}
+      </div>
+      {s.reason && <div className="reason">“{s.reason}”</div>}
+      {s.notes && (
+        <div>
+          <span className="muted small">Notas propostas</span>
+          <div className="task-notes">{s.notes}</div>
+        </div>
+      )}
+      {rejecting ? (
+        <form
+          className="reject-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void reject();
+          }}
+        >
+          <label className="muted small" htmlFor={`reject-${s.id}`}>
+            Motivo da rejeição (opcional, o agente vê)
+          </label>
+          <textarea
+            id={`reject-${s.id}`}
+            autoFocus
+            rows={2}
+            maxLength={MAX_REJECTION_REASON}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                void reject();
+              } else if (e.key === "Escape") {
+                e.stopPropagation();
+                setRejecting(false);
+              }
+            }}
+          />
+          <div className="actions always">
+            <button type="submit" className="danger">
+              Rejeitar
+            </button>
+            <button type="button" onClick={() => setRejecting(false)}>
+              Cancelar
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="actions always">
+          <button className="primary" onClick={() => run(() => api.approve(s.id))}>
+            Aprovar
+          </button>
+          <button onClick={() => setRejecting(true)}>Rejeitar</button>
+          <span className="muted small">{s.created_label}</span>
+        </div>
+      )}
+    </div>
   );
 }
 

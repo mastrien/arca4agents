@@ -98,13 +98,23 @@ pub fn approve(db: &Database, id: i64) -> Result<Suggestion> {
   let suggestion = pending(db, id)?;
   apply(db, &suggestion)?;
   // Se a sugestão era apagar, a linha dela já saiu junto com a tarefa.
-  db.resolve_suggestion(id, SuggestionState::Approved)?;
+  db.resolve_suggestion(id, SuggestionState::Approved, None)?;
   Ok(suggestion)
 }
 
-pub fn reject(db: &Database, id: i64) -> Result<Suggestion> {
+/// Tamanho máximo do motivo da rejeição, em caracteres (o mesmo do motivo da sugestão no MCP).
+pub const MAX_REJECTION_REASON: usize = 500;
+
+/// Rejeita, com um motivo opcional para o agente ler. Motivo vazio ou só com espaços conta como nenhum.
+pub fn reject(db: &Database, id: i64, reason: Option<&str>) -> Result<Suggestion> {
+  let reason = reason.map(str::trim).filter(|r| !r.is_empty());
+  if let Some(r) = reason
+    && r.chars().count() > MAX_REJECTION_REASON
+  {
+    bail!("O motivo da rejeição passa de {MAX_REJECTION_REASON} caracteres");
+  }
   let suggestion = pending(db, id)?;
-  db.resolve_suggestion(id, SuggestionState::Rejected)?;
+  db.resolve_suggestion(id, SuggestionState::Rejected, reason)?;
   Ok(suggestion)
 }
 
@@ -184,8 +194,14 @@ mod tests {
     assert!(approve(&db, edit).is_err(), "não aprova duas vezes");
 
     let move_ = db.add_suggestion(id, "agent:claude-code", SuggestionAction::Move, &serde_json::json!({"to": "SHELF"}), None).unwrap();
-    reject(&db, move_).unwrap();
+    reject(&db, move_, Some("  ainda estou usando  ")).unwrap();
     assert_eq!(db.get_task(id).unwrap().status, Status::Cart);
+    assert_eq!(db.get_suggestion(move_).unwrap().rejection_reason.as_deref(), Some("ainda estou usando"));
+    let blank = db.add_suggestion(id, "agent:claude-code", SuggestionAction::Done, &serde_json::json!({}), None).unwrap();
+    assert!(reject(&db, blank, Some(&"x".repeat(MAX_REJECTION_REASON + 1))).is_err(), "motivo longo demais");
+    assert_eq!(db.get_suggestion(blank).unwrap().state, SuggestionState::Pending);
+    reject(&db, blank, Some("   ")).unwrap();
+    assert_eq!(db.get_suggestion(blank).unwrap().rejection_reason, None);
 
     // Sugestão periódica ajusta âncora e due_date; conflito daily+periódica é recusado; daily limpa periodicidade.
     let today = dates::today();
