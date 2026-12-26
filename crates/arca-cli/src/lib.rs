@@ -686,7 +686,7 @@ pub fn board(db: &Database, options: BoardOptions) -> Result<()> {
   if !pending.is_empty() {
     println!("\n{}", format!("Sugestões pendentes ({})", pending.len()).bold());
     render::render_suggestions(&pending, now);
-    println!("{}", "arca approve <n> / arca reject <n>".dimmed());
+    println!("{}", "arca approve <n> / arca reject <n> [-m motivo]".dimmed());
   }
   Ok(())
 }
@@ -721,8 +721,8 @@ pub fn approve(db: &Database, id: i64) -> Result<()> {
   Ok(())
 }
 
-pub fn reject(db: &Database, id: i64) -> Result<()> {
-  let suggestion = suggestions::reject(db, id)?;
+pub fn reject(db: &Database, id: i64, reason: Option<&str>) -> Result<()> {
+  let suggestion = suggestions::reject(db, id, reason)?;
   println!("{} {} #{} {}", "Rejeitada:".red(), suggestions::describe(&suggestion), suggestion.task_id, suggestion.task_title);
   Ok(())
 }

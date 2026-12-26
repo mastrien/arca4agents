@@ -280,7 +280,11 @@ class ArcaStore extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<bool> deleteTask(int id) => run(() => arca.deleteTask(id: id));
   Future<bool> approve(int id) => run(() => arca.approveSuggestion(id: id));
-  Future<bool> reject(int id) => run(() => arca.rejectSuggestion(id: id));
+  /// [reason]: motivo opcional, que o agente lê em `list_suggestions`.
+  Future<bool> reject(int id, {String? reason}) {
+    final r = reason?.trim();
+    return run(() => arca.rejectSuggestion(id: id, reason: r == null || r.isEmpty ? null : r));
+  }
 
   Future<List<DecisionSummaryView>> listDecisions({String? project, bool includeAll = false}) async {
     final raw = await arca.decisions(project: project, includeAll: includeAll);

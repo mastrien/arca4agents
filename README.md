@@ -409,9 +409,16 @@ Quando a política não deixa o agente mexer numa tarefa, ele pode propor a muda
 arca suggestions          # pendentes (--all inclui as resolvidas)
 arca approve 3
 arca reject 4
+arca reject 5 -m "ainda vou usar essa tarefa"   # motivo opcional
 ```
 
-O `list` avisa quando há sugestões pendentes, e o `board` as mostra no fim.
+O motivo da rejeição é opcional. Ele sincroniza com os outros aparelhos e volta para o agente em
+`list_suggestions` (campo `rejection_reason`), para ele não repetir a mesma proposta. No desktop e no
+celular, "Rejeitar" abre o campo do motivo antes de confirmar.
+
+O `list` avisa quando há sugestões pendentes, e o `board` as mostra no fim. Nos apps, o painel de
+sugestões segue o filtro de projeto do quadro: com um projeto escolhido, aparecem só as sugestões
+das tarefas dele.
 
 ## Sincronização na rede de casa
 

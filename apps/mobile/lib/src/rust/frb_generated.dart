@@ -168,7 +168,10 @@ abstract class RustLibApi extends BaseApi {
 
   Future<bool> crateApiArcaPrivateDefault();
 
-  Future<void> crateApiArcaRejectSuggestion({required PlatformInt64 id});
+  Future<void> crateApiArcaRejectSuggestion({
+    required PlatformInt64 id,
+    String? reason,
+  });
 
   Future<String> crateApiArcaReopenDecision({required PlatformInt64 id});
 
@@ -1220,12 +1223,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "private_default", argNames: []);
 
   @override
-  Future<void> crateApiArcaRejectSuggestion({required PlatformInt64 id}) {
+  Future<void> crateApiArcaRejectSuggestion({
+    required PlatformInt64 id,
+    String? reason,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_i_64(id, serializer);
+          sse_encode_opt_String(reason, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1238,14 +1245,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiArcaRejectSuggestionConstMeta,
-        argValues: [id],
+        argValues: [id, reason],
         apiImpl: this,
       ),
     );
   }
 
   TaskConstMeta get kCrateApiArcaRejectSuggestionConstMeta =>
-      const TaskConstMeta(debugName: "reject_suggestion", argNames: ["id"]);
+      const TaskConstMeta(
+        debugName: "reject_suggestion",
+        argNames: ["id", "reason"],
+      );
 
   @override
   Future<String> crateApiArcaReopenDecision({required PlatformInt64 id}) {

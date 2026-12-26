@@ -78,8 +78,9 @@ Future<void> deleteTask({required PlatformInt64 id}) =>
 Future<void> approveSuggestion({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiArcaApproveSuggestion(id: id);
 
-Future<void> rejectSuggestion({required PlatformInt64 id}) =>
-    RustLib.instance.api.crateApiArcaRejectSuggestion(id: id);
+/// `reason`: motivo opcional, que o agente lê em `list_suggestions`.
+Future<void> rejectSuggestion({required PlatformInt64 id, String? reason}) =>
+    RustLib.instance.api.crateApiArcaRejectSuggestion(id: id, reason: reason);
 
 Future<String> history() => RustLib.instance.api.crateApiArcaHistory();
 

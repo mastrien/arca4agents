@@ -1005,7 +1005,7 @@ impl ArcaServer {
     to_text(value)
   }
 
-  #[tool(description = "Lista as sugestões feitas por este agente e se o usuário já aprovou ou rejeitou.")]
+  #[tool(description = "Lista as sugestões feitas por este agente e se o usuário já aprovou ou rejeitou. Em rejection_reason vem o motivo da rejeição, quando o usuário deu um: leve-o em conta nas próximas sugestões.")]
   fn list_suggestions(&self, Parameters(p): Parameters<ListSuggestionsParams>) -> ToolResult {
     let mine = self.with_db(|db| {
       let private_default = db.private_by_default()?;
@@ -1031,6 +1031,7 @@ impl ArcaServer {
           "summary": crate::suggestions::describe(&s),
           "reason": s.reason.as_deref().map(|r| shorten(r, MAX_REASON)),
           "state": s.state.as_str(),
+          "rejection_reason": s.rejection_reason.as_deref().map(|r| shorten(r, MAX_REASON)),
           "created_at": s.created_at,
         }));
       }
@@ -1506,6 +1507,14 @@ mod tests {
 
     let mine: Value = serde_json::from_str(&server.list_suggestions(Parameters(ListSuggestionsParams { only_pending: None })).unwrap()).unwrap();
     assert_eq!(mine.as_array().unwrap().len(), 1);
+    assert_eq!(mine[0]["rejection_reason"], Value::Null);
+
+    // O motivo da rejeição volta para o agente.
+    let id = mine[0]["suggestion_id"].as_i64().unwrap();
+    server.with_db(|db| crate::suggestions::reject(db, id, Some("a banca mudou a data"))).unwrap();
+    let mine: Value = serde_json::from_str(&server.list_suggestions(Parameters(ListSuggestionsParams { only_pending: None })).unwrap()).unwrap();
+    assert_eq!(mine[0]["state"], SuggestionState::Rejected.as_str());
+    assert_eq!(mine[0]["rejection_reason"], "a banca mudou a data");
   }
 
   #[test]

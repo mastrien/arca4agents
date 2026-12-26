@@ -352,6 +352,9 @@ pub fn render_suggestions(suggestions: &[Suggestion], now: NaiveDateTime) {
     if let Some(reason) = &suggestion.reason {
       println!("    {} {}", "motivo:".dimmed(), reason);
     }
+    if let Some(reason) = &suggestion.rejection_reason {
+      println!("    {} {}", "rejeitada porque:".dimmed(), reason);
+    }
     if let Some(notes) = suggestions::proposed_notes(suggestion) {
       println!("    {}", "notas propostas:".dimmed());
       print_indented(notes);
