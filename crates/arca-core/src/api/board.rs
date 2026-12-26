@@ -1,12 +1,13 @@
 //! O quadro: tudo o que a tela principal mostra.
 
 use anyhow::Result;
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::{agents, dates, suggestions};
 use crate::agents::{ActiveWindow, Activity};
 use crate::decisions::DecisionState;
-use crate::persistence::{Authors, Database, Session, Status, Suggestion, TaskFilter};
+use crate::persistence::{Authors, Database, Session, Status, Suggestion, Task, TaskFilter};
 use super::dates::{UPCOMING_SOON_DAYS, UpcomingItemView, collect_upcoming};
 use super::decisions::{DecisionSummaryView, decision_summary_view};
 use super::format::{agent_of, ago};
@@ -135,6 +136,42 @@ fn parse_authors(value: Option<&str>) -> Authors {
   }
 }
 
+#[derive(Default)]
+struct Columns {
+  shelf: Vec<TaskView>,
+  cart: Vec<TaskView>,
+  done: Vec<TaskView>,
+}
+
+impl Columns {
+  /// Separa as tarefas (já ordenadas) por coluna e numera como o `arca list` faz.
+  fn build(db: &Database, tasks: Vec<Task>, sessions: &[Session], authors: Authors, today: NaiveDate) -> Result<Self> {
+    let streaks = db.daily_streaks(&tasks, today)?;
+    let lifetime = db.cart_lifetime()?;
+    let blockers = db.blockers()?;
+
+    let mut columns = Self::default();
+    // O carrinho do `arca list` conta também as concluídas.
+    let mut position = 0;
+    for task in tasks {
+      let streak = streaks.get(&task.id).copied().unwrap_or(0);
+      let mut view = task_view(&task, today, sessions, streak, lifetime, blockers.get(&task.id).map_or(&[], Vec::as_slice));
+      if task.status != Status::Shelf {
+        view.position = (authors == Authors::User && task.status == Status::Cart).then_some(position);
+        position += 1;
+      }
+      match task.status {
+        Status::Shelf => columns.shelf.push(view),
+        Status::Cart => columns.cart.push(view),
+        Status::Done => columns.done.push(view),
+      }
+    }
+    // "Feito hoje" não segue a escolha: diárias no topo e ordem de id.
+    columns.done.sort_by_key(|t| (!t.daily, t.id));
+    Ok(columns)
+  }
+}
+
 /// Tudo o que a tela principal mostra. Faz a virada do dia antes, se for preciso.
 pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
   let today = dates::today();
@@ -147,29 +184,7 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
 
   let authors = parse_authors(filter.authors.as_deref());
   let tasks = db.get_tasks_sorted(TaskFilter { project_id: project, authors })?;
-  let streaks = db.daily_streaks(&tasks, today)?;
-
-  let lifetime = db.cart_lifetime()?;
-  let blockers = db.blockers()?;
-
-  let (mut shelf, mut cart, mut done) = (Vec::new(), Vec::new(), Vec::new());
-  // O carrinho do `arca list` conta também as concluídas.
-  let mut position = 0;
-  for task in tasks {
-    let streak = streaks.get(&task.id).copied().unwrap_or(0);
-    let mut view = task_view(&task, today, &all_sessions, streak, lifetime, blockers.get(&task.id).map_or(&[], Vec::as_slice));
-    if task.status != Status::Shelf {
-      view.position = (authors == Authors::User && task.status == Status::Cart).then_some(position);
-      position += 1;
-    }
-    match task.status {
-      Status::Shelf => shelf.push(view),
-      Status::Cart => cart.push(view),
-      Status::Done => done.push(view),
-    }
-  }
-  // "Feito hoje" não segue a escolha: diárias no topo e ordem de id.
-  done.sort_by_key(|t| (!t.daily, t.id));
+  let columns = Columns::build(db, tasks, &all_sessions, authors, today)?;
 
   let project_name = project.map(|id| db.get_project(id)).transpose()?.map(|p| p.name);
   let sessions = all_sessions.iter()
@@ -180,9 +195,9 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
   let cart_usage = db.cart_usage()?;
   Ok(Board {
     today: today.to_string(),
-    shelf,
-    cart,
-    done,
+    shelf: columns.shelf,
+    cart: columns.cart,
+    done: columns.done,
     sessions,
     // Com um projeto escolhido, só as sugestões das tarefas dele.
     suggestions: db.get_suggestions(true)?.iter()
@@ -197,7 +212,7 @@ pub fn board(db: &Database, filter: &BoardFilter) -> Result<Board> {
     task_sort: db.task_sort()?.as_str().to_string(),
     cart_count: cart_usage.count,
     cart_limit: cart_usage.limit,
-    cart_lifetime: lifetime.map(|l| l.days),
+    cart_lifetime: db.cart_lifetime()?.map(|l| l.days),
     cart_auto_return: db.cart_auto_return()?,
     review_count: db.review_notice(today)?,
     review_weeks: db.review_weeks()?,

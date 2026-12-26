@@ -9,7 +9,6 @@ mod tests;
 
 use anyhow::{Result, bail};
 use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
-use std::collections::HashSet;
 
 use crate::persistence::Database;
 
@@ -23,7 +22,7 @@ pub use validation::{
   MAX_OPTION_DESC, MAX_OPTION_LABEL, MAX_TITLE, detect_image_mime, load_image_from_path,
   validate_image_bytes, validate_mermaid_text, validate_options,
 };
-use validation::{normalize_label, validate_len};
+use validation::{optional_text, validate_len};
 
 const DECISION_SELECT: &str = "SELECT d.decision_id, COALESCE(d.uuid, ''), d.title, d.context, d.kind,
     d.allow_multiple, d.options_json, d.state, d.selected_options_json, d.approved, d.notes,
@@ -73,6 +72,51 @@ fn decision_from_row(row: &Row) -> rusqlite::Result<Decision> {
   })
 }
 
+/// Anexo já conferido, pronto para gravar.
+struct ValidAttachment<'a> {
+  kind: AttachmentKind,
+  label: Option<String>,
+  mime: &'static str,
+  text: Option<String>,
+  blob: Option<&'a [u8]>,
+}
+
+impl<'a> ValidAttachment<'a> {
+  fn new(input: &'a NewAttachment) -> Result<Self> {
+    let label = optional_text(input.label.as_deref(), MAX_OPTION_LABEL, "O rótulo do anexo")?;
+    match input.kind {
+      AttachmentKind::Mermaid => {
+        let text = input.content_text.as_deref().ok_or_else(|| anyhow::anyhow!("Anexo Mermaid sem código."))?;
+        let text = validate_mermaid_text(text)?;
+        Ok(Self { kind: input.kind, label, mime: "text/vnd.mermaid", text: Some(text), blob: None })
+      }
+      AttachmentKind::Image => {
+        let blob = input.content_blob.as_ref().ok_or_else(|| anyhow::anyhow!("Anexo de imagem sem conteúdo."))?;
+        let mime = validate_image_bytes(blob)?;
+        Ok(Self { kind: input.kind, label, mime, text: None, blob: Some(blob) })
+      }
+    }
+  }
+}
+
+/// As opções escolhidas, sem repetição e na ordem em que vieram.
+fn selected_options(decision: &Decision, raw_ids: &[String]) -> Result<Vec<String>> {
+  let mut selected: Vec<String> = Vec::new();
+  for raw_id in raw_ids {
+    let opt_id = raw_id.trim();
+    if !decision.options.iter().any(|o| o.id == opt_id) {
+      bail!("Opção inválida para a decisão #{}: {opt_id}", decision.id);
+    }
+    if !selected.iter().any(|s| s == opt_id) {
+      selected.push(opt_id.to_string());
+    }
+  }
+  if !decision.allow_multiple && selected.len() > 1 {
+    bail!("Esta decisão aceita apenas uma alternativa.");
+  }
+  Ok(selected)
+}
+
 impl Database {
   pub fn create_decision(&self, input: &NewDecision) -> Result<i64> {
     let title = input.title.trim();
@@ -81,14 +125,7 @@ impl Database {
     }
     validate_len(title, MAX_TITLE, "O título da decisão")?;
 
-    let context = match input.context.map(str::trim).filter(|s| !s.is_empty()) {
-      None => None,
-      Some(c) => {
-        validate_len(c, MAX_CONTEXT, "O contexto da decisão")?;
-        Some(c.to_string())
-      }
-    };
-
+    let context = optional_text(input.context, MAX_CONTEXT, "O contexto da decisão")?;
     let (allow_multiple, options) = validate_options(input.kind, input.allow_multiple, &input.options)?;
     let options_json = serde_json::to_string(&options)?;
 
@@ -96,22 +133,7 @@ impl Database {
       bail!("Uma decisão pode ter no máximo {MAX_ATTACHMENTS} anexos.");
     }
 
-    let mut validated_attachments = Vec::with_capacity(input.attachments.len());
-    for att in &input.attachments {
-      let label = normalize_label(att.label.as_deref())?;
-      match att.kind {
-        AttachmentKind::Mermaid => {
-          let text = att.content_text.as_deref().ok_or_else(|| anyhow::anyhow!("Anexo Mermaid sem código."))?;
-          let text = validate_mermaid_text(text)?;
-          validated_attachments.push((att.kind, label, Some("text/vnd.mermaid".to_string()), Some(text), None));
-        }
-        AttachmentKind::Image => {
-          let blob = att.content_blob.as_ref().ok_or_else(|| anyhow::anyhow!("Anexo de imagem sem conteúdo."))?;
-          let mime = validate_image_bytes(blob)?;
-          validated_attachments.push((att.kind, label, Some(mime.to_string()), None, Some(blob.clone())));
-        }
-      }
-    }
+    let attachments = input.attachments.iter().map(ValidAttachment::new).collect::<Result<Vec<_>>>()?;
 
     let tx = Transaction::new_unchecked(self.conn(), TransactionBehavior::Immediate)?;
     tx.execute(
@@ -130,11 +152,11 @@ impl Database {
     )?;
     let decision_id = tx.last_insert_rowid();
 
-    for (idx, (kind, label, mime, text, blob)) in validated_attachments.into_iter().enumerate() {
+    for (idx, a) in attachments.iter().enumerate() {
       tx.execute(
         "INSERT INTO decision_attachments (decision_id, kind, label, mime_type, content_text, content_blob, sort_order)
           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![decision_id, kind.as_str(), label, mime, text, blob, idx as i64],
+        params![decision_id, a.kind.as_str(), a.label, a.mime, a.text, a.blob, idx as i64],
       )?;
     }
 
@@ -206,13 +228,7 @@ impl Database {
     if decision.state == DecisionState::Cancelled {
       bail!("Não é possível responder a uma decisão cancelada.");
     }
-    let notes = match resolution.notes.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-      None => None,
-      Some(n) => {
-        validate_len(n, MAX_NOTES, "As anotações")?;
-        Some(n.to_string())
-      }
-    };
+    let notes = optional_text(resolution.notes.as_deref(), MAX_NOTES, "As anotações")?;
 
     let (selected_json, approved): (Option<String>, Option<i64>) = match decision.kind {
       DecisionKind::Approval => {
@@ -222,21 +238,7 @@ impl Database {
         (None, Some(i64::from(flag)))
       }
       DecisionKind::Alternatives => {
-        let valid_ids: HashSet<&str> = decision.options.iter().map(|o| o.id.as_str()).collect();
-        let mut selected = Vec::new();
-        let mut seen = HashSet::new();
-        for raw_id in &resolution.selected_options {
-          let opt_id = raw_id.trim();
-          if !valid_ids.contains(opt_id) {
-            bail!("Opção inválida para a decisão #{id}: {opt_id}");
-          }
-          if seen.insert(opt_id.to_string()) {
-            selected.push(opt_id.to_string());
-          }
-        }
-        if !decision.allow_multiple && selected.len() > 1 {
-          bail!("Esta decisão aceita apenas uma alternativa.");
-        }
+        let selected = selected_options(&decision, &resolution.selected_options)?;
         if selected.is_empty() && notes.is_none() {
           bail!("Escolha pelo menos uma alternativa ou escreva uma anotação.");
         }

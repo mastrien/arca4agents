@@ -14,6 +14,41 @@ pub(super) fn history_task_uuid(history_uuid: &str) -> Option<&str> {
   (!task_uuid.is_empty()).then_some(task_uuid)
 }
 
+/// Uma tarefa periódica concluída, com o que é preciso para achar a próxima data.
+struct PeriodicRow {
+  task_id: i64,
+  interval: i64,
+  repeat_anchor: Option<NaiveDate>,
+  due_date: Option<NaiveDate>,
+  done_date: Option<NaiveDate>,
+}
+
+impl PeriodicRow {
+  /// `finished` é a condição SQL das concluídas antes de `cutoff` (`?1`).
+  fn finished(tx: &Transaction, finished: &str, cutoff: &str) -> rusqlite::Result<Vec<Self>> {
+    let mut stmt = tx.prepare(&format!(
+      "SELECT task_id, repeat_every_days, repeat_anchor, due_date, DATE(COALESCE(done_at, updated_at))
+        FROM tasks WHERE task_is_daily = 0 AND repeat_every_days IS NOT NULL AND {finished}"
+    ))?;
+    stmt.query_map(params![cutoff], |r| {
+      Ok(Self {
+        task_id: r.get(0)?,
+        interval: r.get(1)?,
+        repeat_anchor: parse_date_column(r.get(2)?),
+        due_date: parse_date_column(r.get(3)?),
+        done_date: parse_date_column(r.get(4)?),
+      })
+    })?.collect()
+  }
+
+  fn next_due(&self) -> NaiveDate {
+    let done_date = self.done_date.unwrap_or_else(crate::dates::today);
+    let anchor = self.repeat_anchor.or(self.due_date).unwrap_or(done_date);
+    let after = self.due_date.map_or(done_date, |due| done_date.max(due));
+    crate::dates::next_periodic_after(anchor, self.interval, after)
+  }
+}
+
 impl Database {
   /// Executa o rollover se ainda não rodou hoje. Retorna se rodou.
   pub fn rollover_if_needed(&self, today: NaiveDate) -> anyhow::Result<bool> {
@@ -86,48 +121,22 @@ impl Database {
       params![cutoff],
     )?;
 
-    // Tarefas periódicas voltam ao carrinho avançadas na grade `anchor + k * interval_days`.
-    struct PeriodicRow {
-      task_id: i64,
-      interval: i64,
-      repeat_anchor: Option<NaiveDate>,
-      due_date: Option<NaiveDate>,
-      done_date: Option<NaiveDate>,
-    }
-    let periodic: Vec<PeriodicRow> = {
-      let mut stmt = tx.prepare(&format!(
-        "SELECT task_id, repeat_every_days, repeat_anchor, due_date, DATE(COALESCE(done_at, updated_at))
-          FROM tasks WHERE task_is_daily = 0 AND repeat_every_days IS NOT NULL AND {finished}"
-      ))?;
-      stmt.query_map(params![cutoff], |r| {
-        Ok(PeriodicRow {
-          task_id: r.get(0)?,
-          interval: r.get(1)?,
-          repeat_anchor: parse_date_column(r.get(2)?),
-          due_date: parse_date_column(r.get(3)?),
-          done_date: parse_date_column(r.get(4)?),
-        })
-      })?.collect::<rusqlite::Result<Vec<_>>>()?
-    };
+    Self::reopen_periodic(tx, finished, &cutoff)?;
+    Ok(archived)
+  }
 
-    for row in periodic {
-      let done_date = row.done_date.unwrap_or_else(crate::dates::today);
+  /// Tarefas periódicas voltam ao carrinho avançadas na grade `anchor + k * interval_days`.
+  fn reopen_periodic(tx: &Transaction, finished: &str, cutoff: &str) -> anyhow::Result<()> {
+    for row in PeriodicRow::finished(tx, finished, cutoff)? {
       if row.interval < crate::dates::MIN_REPEAT_DAYS {
         tx.execute("UPDATE tasks SET task_status = 'CART', done_at = NULL WHERE task_id = ?1", params![row.task_id])?;
         continue;
       }
-      let anchor = row.repeat_anchor.or(row.due_date).unwrap_or(done_date);
-      let after = match row.due_date {
-        Some(due) => done_date.max(due),
-        None => done_date,
-      };
-      let next_due = crate::dates::next_periodic_after(anchor, row.interval, after);
       tx.execute(
         "UPDATE tasks SET task_status = 'CART', done_at = NULL, due_date = ?1 WHERE task_id = ?2",
-        params![date_to_sql(Some(next_due)), row.task_id],
+        params![date_to_sql(Some(row.next_due())), row.task_id],
       )?;
     }
-
-    Ok(archived)
+    Ok(())
   }
 }

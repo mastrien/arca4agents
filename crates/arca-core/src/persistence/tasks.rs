@@ -1,6 +1,7 @@
 //! Leitura e escrita de tarefas.
 
 use anyhow::{Context, bail};
+use chrono::NaiveDate;
 use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
 
 use super::{Database, date_to_sql, parse_date_column};
@@ -33,6 +34,32 @@ fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
     notes: row.get(16)?,
     updated_at: row.get(17)?,
   })
+}
+
+/// O que a edição muda na repetição. `None` deixa a coluna como está; `Some(None)` apaga.
+struct RepeatChange {
+  days: Option<Option<i64>>,
+  anchor: Option<Option<NaiveDate>>,
+}
+
+impl RepeatChange {
+  fn resolve(current: &Task, edit: &TaskEdit) -> anyhow::Result<Self> {
+    let days = edit.repeat_every_days.map(|days| days.map(crate::dates::validate_repeat_days).transpose()).transpose()?;
+    let next_days = days.unwrap_or(current.repeat_every_days);
+    if edit.daily.unwrap_or(current.daily) && next_days.is_some() {
+      bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
+    }
+    let anchor = match edit.repeat_anchor {
+      Some(value) => Some(value),
+      None if days == Some(None) => Some(None),
+      // A grade precisa de uma data de partida.
+      None if next_days.is_some() && current.repeat_anchor.is_none() => {
+        Some(current.due_date.or_else(|| Some(crate::dates::today())))
+      }
+      None => None,
+    };
+    Ok(Self { days, anchor })
+  }
 }
 
 impl Database {
@@ -109,34 +136,13 @@ impl Database {
 
   pub fn edit_task(&self, id: i64, edit: TaskEdit) -> anyhow::Result<()> {
     let current = self.get_task(id)?;
-    let next_daily = edit.daily.unwrap_or(current.daily);
-    let next_repeat = match edit.repeat_every_days {
-      Some(Some(days)) => Some(crate::dates::validate_repeat_days(days)?),
-      Some(None) => None,
-      None => current.repeat_every_days,
-    };
-    if next_daily && next_repeat.is_some() {
-      bail!("Uma tarefa não pode ser diária e periódica ao mesmo tempo");
-    }
-
+    let repeat = RepeatChange::resolve(&current, &edit)?;
     let (set_due, due) = match edit.due_date {
       Some(value) => (true, date_to_sql(value)),
       None => (false, None),
     };
     let (set_project, project) = match edit.project_id {
       Some(value) => (true, value),
-      None => (false, None),
-    };
-    let (set_repeat_days, repeat_days) = match edit.repeat_every_days {
-      Some(value) => (true, value.map(crate::dates::validate_repeat_days).transpose()?),
-      None => (false, None),
-    };
-    let (set_repeat_anchor, repeat_anchor) = match edit.repeat_anchor {
-      Some(value) => (true, date_to_sql(value)),
-      None if matches!(edit.repeat_every_days, Some(None)) => (true, None),
-      None if next_repeat.is_some() && current.repeat_anchor.is_none() => {
-        (true, date_to_sql(current.due_date.or_else(|| Some(crate::dates::today()))))
-      }
       None => (false, None),
     };
 
@@ -163,10 +169,10 @@ impl Database {
         due,
         set_project,
         project,
-        set_repeat_days,
-        repeat_days,
-        set_repeat_anchor,
-        repeat_anchor,
+        repeat.days.is_some(),
+        repeat.days.flatten(),
+        repeat.anchor.is_some(),
+        repeat.anchor.flatten().and_then(|day| date_to_sql(Some(day))),
         id,
         notes,
       ],

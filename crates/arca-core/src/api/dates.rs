@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dates;
 use crate::persistence::{
-  Authors, Database, NewTrackedDate, Status, TaskFilter, TrackedDateEdit,
+  Authors, Birthday, Database, NewTrackedDate, Status, Task, TaskFilter, TrackedDate, TrackedDateEdit,
 };
 use super::birthdays::{BirthdayView, birthday_view, birthdays_for};
 use super::format::{
@@ -74,82 +74,15 @@ pub(super) fn collect_upcoming(
   project_id: Option<i64>,
   max_days: Option<i64>,
 ) -> Result<Vec<UpcomingItemView>> {
-  let within_limit = |days_until: i64| max_days.is_none_or(|limit| days_until <= limit);
-  let mut items = Vec::new();
-
-  for item in db.get_tracked_dates(project_id)? {
-    let days_until = (item.target_date - today).num_days();
-    if !within_limit(days_until) {
-      continue;
-    }
-    items.push(UpcomingItemView {
-      id: item.id,
-      kind: UpcomingKind::Event,
-      title: item.title,
-      date: item.target_date.to_string(),
-      date_label: format_short_date(item.target_date, today),
-      days_until,
-      due_label: dates::humanize_due(item.target_date, today),
-      due_state: due_state_of(item.target_date, today),
-      project: item.project_name,
-      group: None,
-      note: item.note,
-      task_status: None,
-      turning_age: None,
-    });
-  }
-
-  for task in db.get_tasks(TaskFilter { project_id, authors: Authors::All })? {
-    if task.status == Status::Done {
-      continue;
-    }
-    let Some(due) = task.due_date else { continue };
-    let days_until = (due - today).num_days();
-    if !within_limit(days_until) {
-      continue;
-    }
-    items.push(UpcomingItemView {
-      id: task.id,
-      kind: UpcomingKind::Task,
-      title: task.title,
-      date: due.to_string(),
-      date_label: format_short_date(due, today),
-      days_until,
-      due_label: dates::humanize_due(due, today),
-      due_state: due_state_of(due, today),
-      project: task.project_name,
-      group: None,
-      note: None,
-      task_status: Some(task.status.as_str().to_string()),
-      turning_age: None,
-    });
-  }
-
+  let mut items: Vec<UpcomingItemView> = db.get_tracked_dates(project_id)?.into_iter().map(|d| event_item(d, today)).collect();
+  items.extend(
+    db.get_tasks(TaskFilter { project_id, authors: Authors::All })?.into_iter().filter_map(|t| task_item(t, today)),
+  );
+  // Aniversários não têm projeto.
   if project_id.is_none() {
-    for b in db.get_birthdays()? {
-      let next = dates::next_birthday(b.month, b.day, today);
-      let days_until = (next - today).num_days();
-      if !within_limit(days_until) {
-        continue;
-      }
-      let view = birthday_view(&b, today);
-      items.push(UpcomingItemView {
-        id: view.id,
-        kind: UpcomingKind::Birthday,
-        title: view.name,
-        date: view.next_date,
-        date_label: format_short_date(next, today),
-        days_until,
-        due_label: view.due_label,
-        due_state: view.due_state,
-        project: None,
-        group: Some(view.group),
-        note: view.note,
-        task_status: None,
-        turning_age: view.turning_age,
-      });
-    }
+    items.extend(db.get_birthdays()?.iter().map(|b| birthday_item(b, today)));
   }
+  items.retain(|item| max_days.is_none_or(|limit| item.days_until <= limit));
 
   items.sort_by(|a, b| {
     a.days_until
@@ -159,6 +92,64 @@ pub(super) fn collect_upcoming(
       .then_with(|| a.id.cmp(&b.id))
   });
   Ok(items)
+}
+
+fn event_item(item: TrackedDate, today: NaiveDate) -> UpcomingItemView {
+  UpcomingItemView {
+    id: item.id,
+    kind: UpcomingKind::Event,
+    title: item.title,
+    date: item.target_date.to_string(),
+    date_label: format_short_date(item.target_date, today),
+    days_until: (item.target_date - today).num_days(),
+    due_label: dates::humanize_due(item.target_date, today),
+    due_state: due_state_of(item.target_date, today),
+    project: item.project_name,
+    group: None,
+    note: item.note,
+    task_status: None,
+    turning_age: None,
+  }
+}
+
+/// `None` para tarefas concluídas ou sem prazo.
+fn task_item(task: Task, today: NaiveDate) -> Option<UpcomingItemView> {
+  let due = task.due_date.filter(|_| task.status != Status::Done)?;
+  Some(UpcomingItemView {
+    id: task.id,
+    kind: UpcomingKind::Task,
+    title: task.title,
+    date: due.to_string(),
+    date_label: format_short_date(due, today),
+    days_until: (due - today).num_days(),
+    due_label: dates::humanize_due(due, today),
+    due_state: due_state_of(due, today),
+    project: task.project_name,
+    group: None,
+    note: None,
+    task_status: Some(task.status.as_str().to_string()),
+    turning_age: None,
+  })
+}
+
+fn birthday_item(birthday: &Birthday, today: NaiveDate) -> UpcomingItemView {
+  let next = dates::next_birthday(birthday.month, birthday.day, today);
+  let view = birthday_view(birthday, today);
+  UpcomingItemView {
+    id: view.id,
+    kind: UpcomingKind::Birthday,
+    title: view.name,
+    date: view.next_date,
+    date_label: format_short_date(next, today),
+    days_until: (next - today).num_days(),
+    due_label: view.due_label,
+    due_state: view.due_state,
+    project: None,
+    group: Some(view.group),
+    note: view.note,
+    task_status: None,
+    turning_age: view.turning_age,
+  }
 }
 
 pub fn dates_overview(db: &Database, max_days: Option<i64>) -> Result<DatesOverview> {

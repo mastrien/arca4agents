@@ -62,14 +62,11 @@ pub(super) fn validate_len(value: &str, max: usize, field: &str) -> Result<()> {
   Ok(())
 }
 
-pub(super) fn normalize_label(label: Option<&str>) -> Result<Option<String>> {
-  match label.map(str::trim).filter(|s| !s.is_empty()) {
-    None => Ok(None),
-    Some(l) => {
-      validate_len(l, MAX_OPTION_LABEL, "O rótulo do anexo")?;
-      Ok(Some(l.to_string()))
-    }
-  }
+/// Texto opcional sem espaços nas pontas; vazio vira `None`.
+pub(super) fn optional_text(value: Option<&str>, max: usize, field: &str) -> Result<Option<String>> {
+  let Some(text) = value.map(str::trim).filter(|s| !s.is_empty()) else { return Ok(None) };
+  validate_len(text, max, field)?;
+  Ok(Some(text.to_string()))
 }
 
 pub fn validate_mermaid_text(text: &str) -> Result<String> {
@@ -109,26 +106,10 @@ pub fn validate_options(kind: DecisionKind, allow_multiple: bool, options: &[Dec
       bail!("Toda opção precisa de um título.");
     }
     validate_len(label, MAX_OPTION_LABEL, "O título da opção")?;
-    let description = match opt.description.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-      None => None,
-      Some(d) => {
-        validate_len(d, MAX_OPTION_DESC, "A descrição da opção")?;
-        Some(d.to_string())
-      }
-    };
-    let id = {
-      let trimmed_id = opt.id.trim();
-      if !trimmed_id.is_empty() {
-        trimmed_id.to_string()
-      } else {
-        loop {
-          let candidate = format!("opt-{auto_idx}");
-          auto_idx += 1;
-          if used_ids.insert(candidate.clone()) {
-            break candidate;
-          }
-        }
-      }
+    let description = optional_text(opt.description.as_deref(), MAX_OPTION_DESC, "A descrição da opção")?;
+    let id = match opt.id.trim() {
+      "" => next_free_id(&mut used_ids, &mut auto_idx),
+      explicit => explicit.to_string(),
     };
     normalized.push(DecisionOption {
       id,
@@ -138,4 +119,14 @@ pub fn validate_options(kind: DecisionKind, allow_multiple: bool, options: &[Dec
     });
   }
   Ok((allow_multiple, normalized))
+}
+
+fn next_free_id(used_ids: &mut HashSet<String>, auto_idx: &mut usize) -> String {
+  loop {
+    let candidate = format!("opt-{auto_idx}");
+    *auto_idx += 1;
+    if used_ids.insert(candidate.clone()) {
+      return candidate;
+    }
+  }
 }

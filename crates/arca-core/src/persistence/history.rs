@@ -2,12 +2,71 @@
 
 use anyhow::Context;
 use chrono::NaiveDate;
+use rusqlite::Connection;
 use std::collections::{HashMap, HashSet};
 
 use crate::dates::DATE_FORMAT;
 use super::{Database, parse_date_column};
 use super::model::{HistoryEntry, Status, Task};
 use super::rollover::history_task_uuid;
+
+/// Dias em que as diárias foram concluídas. As linhas antigas do histórico não têm o uuid da
+/// tarefa e só casam por título e projeto.
+#[derive(Default)]
+struct DailyHistory {
+  by_uuid: HashMap<String, HashSet<NaiveDate>>,
+  legacy_by_key: HashMap<(String, Option<i64>), HashSet<NaiveDate>>,
+}
+
+impl DailyHistory {
+  fn load(conn: &Connection, today: NaiveDate) -> anyhow::Result<Self> {
+    let mut stmt = conn.prepare(
+      "SELECT COALESCE(uuid, ''), task_history_title, task_history_project_id, DATE(task_history_date)
+        FROM task_history WHERE task_history_is_daily = 1"
+    )?;
+    let rows = stmt.query_map([], |row| {
+      Ok((
+        row.get::<_, String>(0)?,
+        row.get::<_, String>(1)?,
+        row.get::<_, Option<i64>>(2)?,
+        parse_date_column(row.get(3)?),
+      ))
+    })?;
+
+    let mut history = Self::default();
+    for row in rows {
+      let (hist_uuid, title, project_id, date) = row?;
+      let Some(date) = date.filter(|d| *d <= today) else { continue };
+      let days = match history_task_uuid(&hist_uuid) {
+        Some(task_uuid) => history.by_uuid.entry(task_uuid.to_string()).or_default(),
+        None => history.legacy_by_key.entry((title, project_id)).or_default(),
+      };
+      days.insert(date);
+    }
+    Ok(history)
+  }
+
+  /// Dias da tarefa, contando a conclusão que ainda não foi arquivada.
+  fn dates_of(&self, task: &Task, today: NaiveDate) -> HashSet<NaiveDate> {
+    let mut dates = HashSet::new();
+    if !task.uuid.is_empty()
+      && let Some(hist_dates) = self.by_uuid.get(&task.uuid)
+    {
+      dates.extend(hist_dates.iter().copied());
+    }
+    if let Some(legacy_dates) = self.legacy_by_key.get(&(task.title.clone(), task.project_id)) {
+      dates.extend(legacy_dates.iter().copied());
+    }
+    if task.status == Status::Done
+      && let Some(done_str) = task.done_at.as_deref()
+      && let Some(done_date) = done_str.get(..10).and_then(|s| NaiveDate::parse_from_str(s, DATE_FORMAT).ok())
+      && done_date <= today
+    {
+      dates.insert(done_date);
+    }
+    dates
+  }
+}
 
 /// Conta quantos dias consecutivos (terminando em `today`, ou em `today - 1` se ainda não foi
 /// feita hoje) estão presentes em `dates`.
@@ -42,53 +101,10 @@ impl Database {
       return Ok(HashMap::new());
     }
 
-    let mut by_uuid: HashMap<String, HashSet<NaiveDate>> = HashMap::new();
-    let mut legacy_by_key: HashMap<(String, Option<i64>), HashSet<NaiveDate>> = HashMap::new();
-
-    let mut stmt = self.conn.prepare(
-      "SELECT COALESCE(uuid, ''), task_history_title, task_history_project_id, DATE(task_history_date)
-        FROM task_history WHERE task_history_is_daily = 1"
-    )?;
-    let rows = stmt.query_map([], |row| {
-      Ok((
-        row.get::<_, String>(0)?,
-        row.get::<_, String>(1)?,
-        row.get::<_, Option<i64>>(2)?,
-        parse_date_column(row.get(3)?),
-      ))
-    })?;
-
-    for row in rows {
-      let (hist_uuid, title, project_id, date) = row?;
-      let Some(date) = date else { continue };
-      if date > today {
-        continue;
-      }
-      if let Some(task_uuid) = history_task_uuid(&hist_uuid) {
-        by_uuid.entry(task_uuid.to_string()).or_default().insert(date);
-      } else {
-        legacy_by_key.entry((title, project_id)).or_default().insert(date);
-      }
-    }
-
+    let history = DailyHistory::load(&self.conn, today)?;
     let mut streaks = HashMap::new();
     for task in tasks.iter().filter(|t| t.daily) {
-      let mut dates = HashSet::new();
-      if !task.uuid.is_empty()
-        && let Some(hist_dates) = by_uuid.get(&task.uuid)
-      {
-        dates.extend(hist_dates.iter().copied());
-      }
-      if let Some(legacy_dates) = legacy_by_key.get(&(task.title.clone(), task.project_id)) {
-        dates.extend(legacy_dates.iter().copied());
-      }
-      if task.status == Status::Done
-        && let Some(done_str) = task.done_at.as_deref()
-        && let Some(done_date) = done_str.get(..10).and_then(|s| NaiveDate::parse_from_str(s, DATE_FORMAT).ok())
-        && done_date <= today
-      {
-        dates.insert(done_date);
-      }
+      let dates = history.dates_of(task, today);
       streaks.insert(task.id, compute_daily_streak(&dates, today));
     }
     Ok(streaks)

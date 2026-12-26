@@ -236,6 +236,14 @@ pub struct ChangeSet {
 }
 
 impl ChangeSet {
+  /// Linhas que quem recebe conta em `ApplyReport::applied` ou `skipped`. As lápides ficam de fora:
+  /// elas entram em `deleted`.
+  pub fn row_count(&self) -> usize {
+    self.projects.len() + self.tasks.len() + self.history.len() + self.suggestions.len()
+      + self.birthdays.len() + self.tracked_dates.len() + self.decisions.len() + self.decision_attachments.len()
+      + self.task_links.len() + usize::from(self.private_default.is_some()) + self.settings.len()
+  }
+
   pub fn is_empty(&self) -> bool {
     self.projects.is_empty() && self.tasks.is_empty() && self.history.is_empty()
       && self.suggestions.is_empty() && self.tombstones.is_empty() && self.sessions.is_empty()

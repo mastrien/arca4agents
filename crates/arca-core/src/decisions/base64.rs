@@ -39,19 +39,7 @@ pub fn decode_base64_bounded(input: &str, max_decoded_bytes: usize) -> Result<Ve
 }
 
 fn decode_base64_inner(input: &str, max_decoded_bytes: Option<usize>) -> Result<Vec<u8>> {
-  let max_encoded = max_decoded_bytes.map(|m| m.div_ceil(3).saturating_mul(4));
-  let mut clean = Vec::new();
-  for b in input.bytes() {
-    if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
-      continue;
-    }
-    if let Some(limit) = max_encoded
-      && clean.len() >= limit
-    {
-      bail!("Base64 excede o limite permitido.");
-    }
-    clean.push(b);
-  }
+  let clean = strip_whitespace(input, max_decoded_bytes.map(|m| m.div_ceil(3).saturating_mul(4)))?;
   if clean.is_empty() {
     return Ok(Vec::new());
   }
@@ -67,27 +55,47 @@ fn decode_base64_inner(input: &str, max_decoded_bytes: Option<usize>) -> Result<
   }
   let mut out = Vec::with_capacity(clean.len() / 4 * 3);
   let last_idx = clean.len() / 4 - 1;
-  for (i, chunk) in clean.as_chunks::<4>().0.iter().enumerate() {
-    let v0 = b64_val(chunk[0]).ok_or_else(|| anyhow::anyhow!("Base64 inválido."))?;
-    let v1 = b64_val(chunk[1]).ok_or_else(|| anyhow::anyhow!("Base64 inválido."))?;
-    let pad2 = chunk[2] == b'=';
-    let pad3 = chunk[3] == b'=';
-    if (pad2 || pad3) && i != last_idx {
-      bail!("Base64 inválido: padding fora do bloco final.");
-    }
-    if pad2 && !pad3 {
-      bail!("Base64 inválido: padding incorreto.");
-    }
-    let v2 = if pad2 { 0 } else { b64_val(chunk[2]).ok_or_else(|| anyhow::anyhow!("Base64 inválido."))? };
-    let v3 = if pad3 { 0 } else { b64_val(chunk[3]).ok_or_else(|| anyhow::anyhow!("Base64 inválido."))? };
-    let triple = ((v0 as u32) << 18) | ((v1 as u32) << 12) | ((v2 as u32) << 6) | (v3 as u32);
-    out.push(((triple >> 16) & 0xFF) as u8);
-    if !pad2 {
-      out.push(((triple >> 8) & 0xFF) as u8);
-    }
-    if !pad3 {
-      out.push((triple & 0xFF) as u8);
-    }
+  for (i, block) in clean.as_chunks::<4>().0.iter().enumerate() {
+    decode_block(block, i == last_idx, &mut out)?;
   }
   Ok(out)
+}
+
+/// Tira espaços e quebras de linha, parando assim que passar de `max_encoded` caracteres.
+fn strip_whitespace(input: &str, max_encoded: Option<usize>) -> Result<Vec<u8>> {
+  let mut clean = Vec::new();
+  for b in input.bytes() {
+    if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+      continue;
+    }
+    if max_encoded.is_some_and(|limit| clean.len() >= limit) {
+      bail!("Base64 excede o limite permitido.");
+    }
+    clean.push(b);
+  }
+  Ok(clean)
+}
+
+/// Quatro caracteres viram até três bytes. Só o bloco final pode ter `=`.
+fn decode_block(block: &[u8; 4], is_last: bool, out: &mut Vec<u8>) -> Result<()> {
+  let value = |b: u8| b64_val(b).map(u32::from).ok_or_else(|| anyhow::anyhow!("Base64 inválido."));
+  let (v0, v1) = (value(block[0])?, value(block[1])?);
+  let (pad2, pad3) = (block[2] == b'=', block[3] == b'=');
+  if (pad2 || pad3) && !is_last {
+    bail!("Base64 inválido: padding fora do bloco final.");
+  }
+  if pad2 && !pad3 {
+    bail!("Base64 inválido: padding incorreto.");
+  }
+  let v2 = if pad2 { 0 } else { value(block[2])? };
+  let v3 = if pad3 { 0 } else { value(block[3])? };
+  let triple = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+  out.push(((triple >> 16) & 0xFF) as u8);
+  if !pad2 {
+    out.push(((triple >> 8) & 0xFF) as u8);
+  }
+  if !pad3 {
+    out.push((triple & 0xFF) as u8);
+  }
+  Ok(())
 }
