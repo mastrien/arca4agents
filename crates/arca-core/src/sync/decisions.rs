@@ -86,7 +86,7 @@ pub(super) fn apply(tx: &Transaction, row: &DecisionRow) -> Result<bool> {
   }
 }
 
-/// Os mesmos limites de `decisions.rs`: outro aparelho pode mandar qualquer coisa.
+/// Os mesmos limites de `decisions/validation.rs`: outro aparelho pode mandar qualquer coisa.
 fn is_within_limits(row: &DecisionRow) -> bool {
   let title = row.title.trim();
   let options_ok = serde_json::from_str::<Vec<DecisionOption>>(&row.options_json)

@@ -1,5 +1,5 @@
 //! Decisão mostrada como pergunta na conversa com o agente (elicitation, no MCP): monta o formulário
-//! e lê a resposta. Quem fala o protocolo é `mcp.rs`.
+//! e lê a resposta. Quem fala o protocolo é `mcp/questions.rs`.
 
 use arca_core::decisions::{Decision, DecisionKind, DecisionOption, DecisionResolution, MAX_NOTES};
 use rmcp::model::{
