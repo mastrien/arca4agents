@@ -1,6 +1,11 @@
 # cargo deny check advisories bans sources  (licenças ficam de fora por enquanto)
 [advisories]
 version = 2
+ignore = [
+  # Não há versão corrigida: o aviso é de falta de manutenção, não de vulnerabilidade. Trocar o
+  # chrono só no Arca não resolve, porque o rmcp também depende dele.
+  { id = "RUSTSEC-2026-0543", reason = "chrono sem manutenção; também vem pelo rmcp" },
+]
 
 [bans]
 # Várias versões da mesma dependência são normais no ecossistema (Tauri, Flutter bridge).
