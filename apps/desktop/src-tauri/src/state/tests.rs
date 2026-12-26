@@ -63,7 +63,6 @@ fn with_db_turns_the_whole_error_chain_into_text() {
 fn a_device_pairs_and_syncs_with_the_running_server() {
   let (pc, phone) = (TempDb::new(), TempDb::new());
   let (state, phone_db, port) = (pc.state(), phone.database(), free_port());
-  // O código vem antes de ligar o servidor: num banco novo, os dois criariam o token ao mesmo tempo.
   let code = state.with_db(|db| server::pairing(db, port)).unwrap();
   let url = format!("http://127.0.0.1:{port}");
   state.start_server(port).unwrap();
