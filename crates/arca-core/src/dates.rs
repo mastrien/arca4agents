@@ -3,6 +3,39 @@ use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime};
 
 pub const DATE_FORMAT: &str = "%Y-%m-%d";
 pub const DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
+pub const MIN_REPEAT_DAYS: i64 = 2;
+pub const MAX_REPEAT_DAYS: i64 = 3650;
+
+pub fn validate_repeat_days(days: i64) -> Result<i64> {
+  if !(MIN_REPEAT_DAYS..=MAX_REPEAT_DAYS).contains(&days) {
+    bail!("O intervalo periódico deve ficar entre {MIN_REPEAT_DAYS} e {MAX_REPEAT_DAYS} dias (para todos os dias, use tarefa diária)");
+  }
+  Ok(days)
+}
+
+/// Próxima ocorrência na grade `anchor + k * interval_days` que seja `>= from`.
+pub fn next_periodic_on_or_after(anchor: NaiveDate, interval_days: i64, from: NaiveDate) -> NaiveDate {
+  if anchor >= from {
+    return anchor;
+  }
+  let elapsed = (from - anchor).num_days();
+  let k = (elapsed + interval_days - 1) / interval_days;
+  anchor + Duration::days(k * interval_days)
+}
+
+/// Próxima ocorrência na grade `anchor + k * interval_days` estritamente `> after`.
+pub fn next_periodic_after(anchor: NaiveDate, interval_days: i64, after: NaiveDate) -> NaiveDate {
+  if anchor > after {
+    return anchor;
+  }
+  let elapsed = (after - anchor).num_days();
+  let k = elapsed / interval_days + 1;
+  anchor + Duration::days(k * interval_days)
+}
+
+pub fn humanize_repeat(interval_days: i64) -> String {
+  format!("a cada {interval_days} dias")
+}
 
 pub fn today() -> NaiveDate {
   Local::now().date_naive()
@@ -67,6 +100,21 @@ pub fn humanize_ago(then: NaiveDateTime, now: NaiveDateTime) -> String {
     let days = minutes / (60 * 24);
     if days == 1 { "há 1 dia".to_string() } else { format!("há {days} dias") }
   }
+}
+
+/// Idade em dias de calendário: "hoje", "há 1 dia", "há 13 dias", "há 2 semanas", "há 3 meses",
+/// "há 2 anos". Arredonda sempre para baixo; uma data no futuro (relógio errado em outro aparelho)
+/// vale "hoje".
+pub fn humanize_age(created: NaiveDate, today: NaiveDate) -> String {
+  let days = (today - created).num_days();
+  let (count, singular, plural) = match days {
+    ..=0 => return "hoje".to_string(),
+    1..=13 => (days, "dia", "dias"),
+    14..=59 => (days / 7, "semana", "semanas"),
+    60..=729 => (days / 30, "mês", "meses"),
+    _ => (days / 365, "ano", "anos"),
+  };
+  format!("há {count} {}", if count == 1 { singular } else { plural })
 }
 
 pub fn parse_datetime(s: &str) -> Option<NaiveDateTime> {
@@ -177,6 +225,23 @@ mod tests {
   }
 
   #[test]
+  fn humanizes_age_by_calendar_days() {
+    let today = d("2026-12-22");
+    let age = |days: i64| humanize_age(today - Duration::days(days), today);
+    for (days, expected) in [
+      (0, "hoje"), (1, "há 1 dia"), (2, "há 2 dias"), (13, "há 13 dias"),
+      (14, "há 2 semanas"), (59, "há 8 semanas"),
+      (60, "há 2 meses"), (729, "há 24 meses"),
+      (730, "há 2 anos"), (1095, "há 3 anos"),
+    ] {
+      assert_eq!(age(days), expected, "{days} dias");
+    }
+    // Relógio adiantado em outro aparelho.
+    assert_eq!(age(-1), "hoje");
+    assert_eq!(age(-400), "hoje");
+  }
+
+  #[test]
   fn parses_and_computes_birthdays() {
     let today = d("2026-11-13");
     assert_eq!(parse_birthday_date("15/03", today).unwrap(), (3, 15, None));
@@ -195,5 +260,32 @@ mod tests {
 
     assert_eq!(turning_age(Some(1995), d("2027-03-15")), Some(32));
     assert_eq!(turning_age(None, d("2027-03-15")), None);
+  }
+
+  #[test]
+  fn validates_and_computes_periodic_occurrences() {
+    assert!(validate_repeat_days(0).is_err());
+    assert!(validate_repeat_days(1).is_err());
+    assert!(validate_repeat_days(-5).is_err());
+    assert!(validate_repeat_days(3651).is_err());
+    assert_eq!(validate_repeat_days(2).unwrap(), 2);
+    assert_eq!(validate_repeat_days(15).unwrap(), 15);
+    assert_eq!(validate_repeat_days(3650).unwrap(), 3650);
+    assert_eq!(humanize_repeat(15), "a cada 15 dias");
+
+    let anchor = d("2026-12-22");
+    // Âncora futura fica intacta em on_or_after e after.
+    assert_eq!(next_periodic_on_or_after(anchor, 15, d("2026-12-19")), anchor);
+    assert_eq!(next_periodic_after(anchor, 15, d("2026-12-19")), anchor);
+    // No exato dia da âncora.
+    assert_eq!(next_periodic_on_or_after(anchor, 15, anchor), anchor);
+    assert_eq!(next_periodic_after(anchor, 15, anchor), d("2027-01-06"));
+    // Um dia depois da âncora: próximo múltiplo de 15 na virada do ano.
+    assert_eq!(next_periodic_on_or_after(anchor, 15, d("2026-12-23")), d("2027-01-06"));
+    assert_eq!(next_periodic_after(anchor, 15, d("2026-12-23")), d("2027-01-06"));
+    // Vários ciclos pulados: alinha exatamente com a grade anchor + k*15.
+    assert_eq!(next_periodic_on_or_after(anchor, 15, d("2027-02-05")), d("2027-02-05")); // +45d
+    assert_eq!(next_periodic_on_or_after(anchor, 15, d("2027-02-06")), d("2027-02-20")); // +60d
+    assert_eq!(next_periodic_after(anchor, 15, d("2027-02-05")), d("2027-02-20")); // +60d
   }
 }
