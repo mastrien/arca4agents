@@ -63,11 +63,13 @@ fn with_db_turns_the_whole_error_chain_into_text() {
 fn a_device_pairs_and_syncs_with_the_running_server() {
   let (pc, phone) = (TempDb::new(), TempDb::new());
   let (state, phone_db, port) = (pc.state(), phone.database(), free_port());
-  state.start_server(port).unwrap();
-  wait_for("o servidor abrir a porta", || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
-
+  // O código vem antes de ligar o servidor: num banco novo, os dois criariam o token ao mesmo tempo.
   let code = state.with_db(|db| server::pairing(db, port)).unwrap();
-  let peer = client::pair(&phone_db, &Pairing { urls: vec![format!("http://127.0.0.1:{port}")], ..code }).unwrap();
+  let url = format!("http://127.0.0.1:{port}");
+  state.start_server(port).unwrap();
+  wait_for("o servidor responder", || client::fetch_info(&url, &code.token).is_ok());
+
+  let peer = client::pair(&phone_db, &Pairing { urls: vec![url], ..code }).unwrap();
   client::sync_with(&phone_db, &peer).unwrap();
   assert_eq!(state.activity.clients.lock().unwrap().len(), 1);
 
