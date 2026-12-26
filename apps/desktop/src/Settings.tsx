@@ -1,6 +1,7 @@
 // Configurações do desktop. Só entram opções que já existem; cada uma continua valendo onde já valia.
 import { useEffect, useState } from "react";
-import { SyncStatus, TaskSort, ThemeMode } from "./api";
+import { api, Board, SyncStatus, TaskSort, ThemeMode } from "./api";
+import { Run } from "./app/actions";
 
 const THEMES: [ThemeMode, string][] = [
   ["light", "Claro"],
@@ -109,49 +110,56 @@ function syncDevice(sync: SyncStatus): { title: string; detail: string } {
   return { title: "Celular", detail: sync.running ? "Nenhum sincronizou desde que o app abriu." : "Ligue a sincronização para parear." };
 }
 
-export default function Settings({
-  sync,
-  themeMode,
-  privateDefault,
-  taskSort,
-  cartLimit,
-  reviewWeeks,
-  onReviewWeeks,
-  cartLifetime,
-  onCartLifetime,
-  cartAutoReturn,
-  onCartAutoReturn,
-  version,
-  onBack,
-  onSyncEnabled,
-  onOpenSync,
-  onThemeMode,
-  onPrivateDefault,
-  onTaskSort,
-  onCartLimit,
-  onOpenChangelog,
-}: {
+/** `onCartLimit` vem de fora porque mudar o limite também tira o aviso do quadro. */
+function TaskSettings({ board, run, onCartLimit }: { board: Board; run: Run; onCartLimit: (limit: number | null) => void }) {
+  async function setCartAutoReturn(enabled: boolean): Promise<string | null> {
+    let notice: string | null = null;
+    await run(async () => {
+      notice = await api.setCartAutoReturn(enabled);
+    });
+    return notice;
+  }
+
+  return (
+  <Section title="Tarefas">
+    <div className="settings-row">
+      <Text title="Ordem da estante e do carrinho">O que vem primeiro. As diárias ficam sempre no topo. Vale para este PC e para a CLI.</Text>
+      <div className="segmented" role="group" aria-label="Ordem da estante e do carrinho">
+        {SORTS.map(([value, label]) => (
+          <button key={value} type="button" className={board.task_sort === value ? "active" : ""} aria-pressed={board.task_sort === value} onClick={() => run(() => api.setTaskSort(value))}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+    <NumberSetting title="Limite do carrinho" value={board.cart_limit} max={99} initial={7} unit="tarefas" onChange={onCartLimit}>
+      Acima dele, a contagem fica vermelha e o app sugere devolver a tarefa mais antiga à estante. Conta só as suas tarefas, sem diárias nem periódicas. Vale também no celular.
+    </NumberSetting>
+    <NumberSetting title="Tempo de vida no carrinho" value={board.cart_lifetime} max={365} initial={7} unit="dias" onChange={(days) => run(() => api.setCartLifetime(days))}>
+      Depois desse prazo no carrinho, a tarefa ganha uma marca vermelha. Diárias e periódicas nunca vencem. Vale também no celular.
+    </NumberSetting>
+    {board.cart_lifetime !== null && <AutoReturn enabled={board.cart_auto_return} onChange={setCartAutoReturn} />}
+    <NumberSetting title="Revisão da estante" value={board.review_weeks} max={52} initial={4} unit="semanas" always onChange={(weeks) => weeks !== null && run(() => api.setReviewWeeks(weeks))}>
+      Tarefas da estante sem mudança por esse tempo entram na revisão, que o quadro sugere no máximo uma vez por semana. Vale também no celular.
+    </NumberSetting>
+  </Section>
+  );
+}
+
+interface SettingsProps {
   sync: SyncStatus | null;
+  board: Board;
   themeMode: ThemeMode;
-  privateDefault: boolean;
-  taskSort: TaskSort;
-  cartLimit: number | null;
-  reviewWeeks: number;
-  onReviewWeeks: (weeks: number) => void;
-  cartLifetime: number | null;
-  onCartLifetime: (days: number | null) => void;
-  cartAutoReturn: boolean;
-  onCartAutoReturn: (enabled: boolean) => Promise<string | null>;
   version: string | undefined;
+  run: Run;
   onBack: () => void;
-  onSyncEnabled: (enabled: boolean) => void;
   onOpenSync: () => void;
   onThemeMode: (mode: ThemeMode) => void;
-  onPrivateDefault: (enabled: boolean) => void;
-  onTaskSort: (sort: TaskSort) => void;
   onCartLimit: (limit: number | null) => void;
   onOpenChangelog: () => void;
-}) {
+}
+
+export default function Settings({ sync, board, themeMode, version, run, onBack, onOpenSync, onThemeMode, onCartLimit, onOpenChangelog }: SettingsProps) {
   const device = sync && syncDevice(sync);
   return (
     <div className="settings-page">
@@ -166,7 +174,7 @@ export default function Settings({
         <Section title="Sincronização">
           <label className="settings-row">
             <Text title="Este PC recebe sincronizações">O celular sincroniza ao abrir e a cada minuto, só na rede de casa.</Text>
-            <input type="checkbox" className="switch" checked={sync.running} onChange={(e) => onSyncEnabled(e.target.checked)} />
+            <input type="checkbox" className="switch" checked={sync.running} onChange={(e) => run(() => api.setSyncEnabled(e.target.checked))} />
           </label>
           <div className="settings-row">
             <Text title={device.title}>{device.detail}</Text>
@@ -177,28 +185,7 @@ export default function Settings({
         </Section>
       )}
 
-      <Section title="Tarefas">
-        <div className="settings-row">
-          <Text title="Ordem da estante e do carrinho">O que vem primeiro. As diárias ficam sempre no topo. Vale para este PC e para a CLI.</Text>
-          <div className="segmented" role="group" aria-label="Ordem da estante e do carrinho">
-            {SORTS.map(([value, label]) => (
-              <button key={value} type="button" className={taskSort === value ? "active" : ""} aria-pressed={taskSort === value} onClick={() => onTaskSort(value)}>
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <NumberSetting title="Limite do carrinho" value={cartLimit} max={99} initial={7} unit="tarefas" onChange={onCartLimit}>
-          Acima dele, a contagem fica vermelha e o app sugere devolver a tarefa mais antiga à estante. Conta só as suas tarefas, sem diárias nem periódicas. Vale também no celular.
-        </NumberSetting>
-        <NumberSetting title="Tempo de vida no carrinho" value={cartLifetime} max={365} initial={7} unit="dias" onChange={onCartLifetime}>
-          Depois desse prazo no carrinho, a tarefa ganha uma marca vermelha. Diárias e periódicas nunca vencem. Vale também no celular.
-        </NumberSetting>
-        {cartLifetime !== null && <AutoReturn enabled={cartAutoReturn} onChange={onCartAutoReturn} />}
-        <NumberSetting title="Revisão da estante" value={reviewWeeks} max={52} initial={4} unit="semanas" always onChange={(weeks) => weeks !== null && onReviewWeeks(weeks)}>
-          Tarefas da estante sem mudança por esse tempo entram na revisão, que o quadro sugere no máximo uma vez por semana. Vale também no celular.
-        </NumberSetting>
-      </Section>
+      <TaskSettings board={board} run={run} onCartLimit={onCartLimit} />
 
       <Section title="Aparência">
         <div className="settings-row">
@@ -216,7 +203,7 @@ export default function Settings({
       <Section title="Agentes e privacidade">
         <label className="settings-row">
           <Text title="Privado por padrão">Oculta tarefas e decisões sem projeto do MCP e cria novos projetos como privados.</Text>
-          <input type="checkbox" className="switch" checked={privateDefault} onChange={(e) => onPrivateDefault(e.target.checked)} />
+          <input type="checkbox" className="switch" checked={board.private_default} onChange={(e) => run(() => api.setPrivateDefault(e.target.checked))} />
         </label>
       </Section>
 
