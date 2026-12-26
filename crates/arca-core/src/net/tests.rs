@@ -109,6 +109,34 @@ fn client_and_server_sync_over_http() {
   let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Trocar o token com o servidor no ar corta o aparelho antigo e aceita o código novo na hora.
+#[test]
+fn a_rotated_token_is_valid_without_restarting_the_server() {
+  let dir = std::env::temp_dir().join(format!("arca-rotate-test-{}", uuid::Uuid::new_v4()));
+  std::fs::create_dir_all(&dir).unwrap();
+  let open = || Database::init(dir.join("pc.db")).unwrap();
+  let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+  let url = format!("http://127.0.0.1:{port}");
+  let (pc, served) = (open(), open());
+  let old = crate::sync::server_token(&pc).unwrap();
+  let stop = Arc::new(AtomicBool::new(false));
+  let server_stop = Arc::clone(&stop);
+  let handle = std::thread::spawn(move || server::serve(served, "127.0.0.1", port, server_stop, |_| {}));
+  let is_up = (0..100).any(|_| {
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    client::fetch_info(&url, &old).is_ok()
+  });
+  assert!(is_up, "o servidor não subiu");
+
+  let new = crate::sync::rotate_server_token(&pc).unwrap();
+  assert!(client::fetch_info(&url, &old).unwrap_err().to_string().contains("token inválido"));
+  client::fetch_info(&url, &new).unwrap();
+
+  stop.store(true, Ordering::Relaxed);
+  handle.join().unwrap().unwrap();
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn client_keeps_last_pushed_when_legacy_server_drops_decisions() {
   let device = "legacy-srv".to_string();
