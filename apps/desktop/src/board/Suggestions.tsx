@@ -2,7 +2,13 @@ import { useState } from "react";
 import { api, Board, SuggestionView } from "../api";
 import { Run } from "../app/actions";
 
-export function Suggestions({ board, run }: { board: Board; run: Run }) {
+interface SuggestionsProps {
+  board: Board;
+  run: Run;
+  checkCart: (id: number) => Promise<void>;
+}
+
+export function Suggestions({ board, run, checkCart }: SuggestionsProps) {
   return (
     <section className={`panel ${board.suggestions.length === 0 ? "is-empty" : ""}`}>
       <div className="panel-head">
@@ -12,7 +18,7 @@ export function Suggestions({ board, run }: { board: Board; run: Run }) {
       <div className="panel-body">
         {board.suggestions.length === 0 && <p className="muted">Nada esperando você.</p>}
         {board.suggestions.map((s) => (
-          <SuggestionCard key={s.id} s={s} run={run} />
+          <SuggestionCard key={s.id} s={s} run={run} checkCart={checkCart} />
         ))}
       </div>
     </section>
@@ -22,11 +28,16 @@ export function Suggestions({ board, run }: { board: Board; run: Run }) {
 /** Tamanho máximo do motivo da rejeição (`MAX_REJECTION_REASON` no núcleo). */
 const MAX_REJECTION_REASON = 500;
 
-function SuggestionCard({ s, run }: { s: SuggestionView; run: Run }) {
+function SuggestionCard({ s, run, checkCart }: { s: SuggestionView } & Omit<SuggestionsProps, "board">) {
   // "Rejeitar" abre o campo do motivo; o motivo é opcional e o agente o lê em `list_suggestions`.
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const reject = () => run(() => api.reject(s.id, reason));
+  const approve = () =>
+    run(async () => {
+      await api.approve(s.id);
+      if (s.enters_cart) await checkCart(s.task_id);
+    });
   return (
     <div className="suggestion">
       <div>
@@ -78,7 +89,7 @@ function SuggestionCard({ s, run }: { s: SuggestionView; run: Run }) {
         </form>
       ) : (
         <div className="actions always">
-          <button className="primary" onClick={() => run(() => api.approve(s.id))}>
+          <button className="primary" onClick={approve}>
             Aprovar
           </button>
           <button onClick={() => setRejecting(true)}>Rejeitar</button>

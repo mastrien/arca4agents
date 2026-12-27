@@ -143,7 +143,7 @@ describe("Column", () => {
 describe("Suggestions", () => {
   it("aprova com um clique", async () => {
     const backend = fakeBackend();
-    render(<Suggestions board={board({ suggestions: [suggestion({ reason: "já está pronta", notes: "nova nota" })] })} run={runNow} />);
+    render(<Suggestions board={board({ suggestions: [suggestion({ reason: "já está pronta", notes: "nova nota" })] })} run={runNow} checkCart={async () => {}} />);
     expect(screen.getByText("“já está pronta”")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Aprovar" }));
     expect(backend.calls("approve_suggestion")).toEqual([{ id: 7 }]);
@@ -151,7 +151,7 @@ describe("Suggestions", () => {
 
   it("a rejeição pede o motivo e pode ser cancelada", async () => {
     const backend = fakeBackend();
-    render(<Suggestions board={board({ suggestions: [suggestion()] })} run={runNow} />);
+    render(<Suggestions board={board({ suggestions: [suggestion()] })} run={runNow} checkCart={async () => {}} />);
     await userEvent.click(screen.getByRole("button", { name: "Rejeitar" }));
     await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByRole("button", { name: "Rejeitar" }));

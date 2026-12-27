@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { REFRESH_MS } from "./app/useBoard";
 import { fails, fakeBackend } from "./test/backend";
-import { board, changelog, decision, decisionSummary, project, task, upcoming } from "./test/fixtures";
+import { board, changelog, decision, decisionSummary, project, suggestion, task, upcoming } from "./test/fixtures";
 
 async function openApp() {
   render(<App />);
@@ -56,6 +56,22 @@ describe("quadro", () => {
       { id: 1, status: "CART" },
       { id: 9, status: "SHELF" },
     ]);
+  });
+
+  it("aprovar uma ida ao carrinho cheio também avisa", async () => {
+    const pending = suggestion({ id: 7, task_id: 4, enters_cart: true });
+    const backend = fakeBackend({
+      board: () => board({ suggestions: [pending, suggestion({ id: 8, task_id: 5 })], cart_limit: 1, cart_count: 2 }),
+      cart_overflow: () => ({ message: "Carrinho com 2 de 1.", task_id: 9, task_title: "Antiga" }),
+    });
+    await openApp();
+    const [move, other] = screen.getAllByRole("button", { name: "Aprovar" });
+    await userEvent.click(other);
+    expect(backend.calls("cart_overflow")).toEqual([]);
+    await userEvent.click(move);
+    expect((await screen.findByRole("status")).textContent).toContain("A mais antiga é “Antiga”");
+    expect(backend.calls("approve_suggestion")).toEqual([{ id: 8 }, { id: 7 }]);
+    expect(backend.calls("cart_overflow")).toEqual([{ id: 4 }]);
   });
 
   it("se a nova tarefa não entra, o que foi digitado fica", async () => {

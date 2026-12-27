@@ -116,6 +116,7 @@ export const suggestion = (changes: Partial<SuggestionView> = {}): SuggestionVie
   reason: null,
   created_label: "há 2 min",
   notes: null,
+  enters_cart: false,
   ...changes,
 });
 

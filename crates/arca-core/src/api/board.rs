@@ -46,6 +46,8 @@ pub struct SuggestionView {
   pub reason: Option<String>,
   /// Notas propostas, inteiras: precisam aparecer antes de aprovar.
   pub notes: Option<String>,
+  /// Aprovar leva a tarefa ao carrinho: o app confere o limite depois.
+  pub enters_cart: bool,
   pub created_label: String,
 }
 
@@ -124,6 +126,7 @@ fn suggestion_view(suggestion: &Suggestion, now: chrono::NaiveDateTime) -> Sugge
     summary: suggestions::describe(suggestion),
     reason: suggestion.reason.clone(),
     notes: suggestions::proposed_notes(suggestion).map(str::to_string),
+    enters_cart: suggestions::enters_cart(suggestion),
     created_label: ago(&suggestion.created_at, now),
   }
 }

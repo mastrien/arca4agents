@@ -45,3 +45,20 @@ fn board_shows_agents_and_pending_suggestions() {
   arca.database().add_suggestion(1, "agent:codex", arca::persistence::SuggestionAction::Done, &serde_json::json!({}), Some("já está pronta")).unwrap();
   assert_has(&arca.ok(&["board"]), &["Agentes", "codex", "trabalhando", "Sugestões pendentes (1)", "motivo: já está pronta"]);
 }
+
+#[test]
+fn approving_a_move_to_the_full_cart_warns() {
+  use arca::persistence::SuggestionAction;
+  let arca = Sandbox::new();
+  for title in ["Antiga", "Nova"] {
+    arca.ok(&["add", title]);
+  }
+  arca.ok(&["add", "Da estante", "--shelf"]);
+  arca.ok(&["config", "cart-limit", "2"]);
+  let suggest = |task, action, payload| arca.database().add_suggestion(task, "agent:codex", action, &payload, None).unwrap();
+  suggest(3, SuggestionAction::Move, serde_json::json!({ "to": "CART" }));
+  assert_has(&arca.ok(&["approve", "1"]), &["Aprovada", "Carrinho com 3 tarefas, e o limite é 2.", "arca put-back --id 1"]);
+  // Só quem entra no carrinho avisa.
+  suggest(2, SuggestionAction::Edit, serde_json::json!({ "title": "Outra" }));
+  assert!(!arca.ok(&["approve", "2"]).contains("limite"));
+}

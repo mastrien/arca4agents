@@ -48,7 +48,7 @@ export function BoardView({ board, project, run, moveTask, checkCart, onEdit, on
         <aside className="side">
           <DecisionsAlert decisions={board.pending_decisions} onOpen={onOpenDecision} />
           <Sessions key={project ?? ""} sessions={board.sessions} windowMinutes={board.window_minutes} />
-          <Suggestions board={board} run={run} />
+          <Suggestions board={board} run={run} checkCart={checkCart} />
         </aside>
       </div>
     </>

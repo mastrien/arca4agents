@@ -5,6 +5,7 @@ import '../decisions/decision_detail_screen.dart';
 import '../decisions/decisions_screen.dart';
 import '../models.dart';
 import '../store.dart';
+import '../tasks/move_task.dart';
 import '../theme.dart';
 import '../ui/common.dart';
 import 'open_remote.dart';
@@ -161,6 +162,13 @@ class SuggestionCard extends StatelessWidget {
 
   const SuggestionCard({super.key, required this.store, required this.suggestion});
 
+  Future<void> _approve(BuildContext context) async {
+    // Antes de aprovar: o cartão sai da tela quando a sugestão se resolve.
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final approved = await store.approve(suggestion.id);
+    if (approved && suggestion.entersCart) await warnCartOverflow(messenger, store, suggestion.taskId);
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.arca;
@@ -189,7 +197,7 @@ class SuggestionCard extends StatelessWidget {
           Row(children: [
             Expanded(child: OutlinedButton(onPressed: () => rejectSuggestion(context, store, suggestion), child: const Text('Rejeitar'))),
             const SizedBox(width: 8),
-            Expanded(child: FilledButton(onPressed: () => store.approve(suggestion.id), child: const Text('Aprovar'))),
+            Expanded(child: FilledButton(onPressed: () => _approve(context), child: const Text('Aprovar'))),
           ]),
         ]),
       ),
