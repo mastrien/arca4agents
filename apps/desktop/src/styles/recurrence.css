@@ -259,6 +259,11 @@
   .card .actions.confirming .action-edit {
     display: none;
   }
+
+  /* O lugar de Editar e Apagar juntos: o botão continua sob o ponteiro no segundo clique. */
+  .card .actions button.danger {
+    min-width: 68px;
+  }
 }
 
 @container (max-width: 225px) {
