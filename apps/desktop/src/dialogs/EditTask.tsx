@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, BlockerOption, ProjectView, selectableProjects, TaskView } from "../api";
 import { Run } from "../app/actions";
 import { clampRepeatDays, localToday, RecurrenceMode, RecurrencePicker, toIsoDate } from "../RecurrencePicker";
@@ -27,6 +27,10 @@ export function EditTask({ task, projects, onClose, run }: { task: TaskView; pro
     (o) => !blockers.some((b) => b.id === o.id),
   );
 
+  // Numa janela baixa, o motivo fica abaixo da parte visível.
+  const failureRef = useRef<HTMLDivElement>(null);
+  useEffect(() => failureRef.current?.scrollIntoView({ block: "nearest" }), [failure]);
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     // Só vão se mudaram, para não desfazer uma edição feita em outro aparelho.
@@ -39,6 +43,7 @@ export function EditTask({ task, projects, onClose, run }: { task: TaskView; pro
       recurrence === "periodic"
         ? { daily: false, repeat_every_days: clampRepeatDays(repeatDays), repeat_anchor: repeatAnchor }
         : { due, daily: recurrence === "daily", repeat_every_days: 0 };
+    setFailure(null);
     const error = await run(() => api.editTask(task.id, { title, project, ...schedule, notes: changedNotes, ...links }));
     // Com erro, a janela continua aberta: fechar jogaria fora o que foi digitado.
     setFailure(error);
@@ -118,7 +123,7 @@ export function EditTask({ task, projects, onClose, run }: { task: TaskView; pro
           </div>
         )}
         {failure && (
-          <div className="error" role="alert">
+          <div className="error" role="alert" ref={failureRef}>
             {failure}
           </div>
         )}

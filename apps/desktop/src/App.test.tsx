@@ -60,9 +60,17 @@ describe("quadro", () => {
 
   it("aprovar uma ida ao carrinho cheio também avisa", async () => {
     const pending = suggestion({ id: 7, task_id: 4, enters_cart: true });
+    const order: string[] = [];
     const backend = fakeBackend({
       board: () => board({ suggestions: [pending, suggestion({ id: 8, task_id: 5 })], cart_limit: 1, cart_count: 2 }),
-      cart_overflow: () => ({ message: "Carrinho com 2 de 1.", task_id: 9, task_title: "Antiga" }),
+      cart_overflow: () => {
+        order.push("confere");
+        return { message: "Carrinho com 2 de 1.", task_id: 9, task_title: "Antiga" };
+      },
+      approve_suggestion: () => {
+        order.push("aprova");
+        return null;
+      },
     });
     await openApp();
     const [move, other] = screen.getAllByRole("button", { name: "Aprovar" });
@@ -72,6 +80,8 @@ describe("quadro", () => {
     expect((await screen.findByRole("status")).textContent).toContain("A mais antiga é “Antiga”");
     expect(backend.calls("approve_suggestion")).toEqual([{ id: 8 }, { id: 7 }]);
     expect(backend.calls("cart_overflow")).toEqual([{ id: 4 }]);
+    // Antes de aprovar, a tarefa ainda não conta.
+    expect(order).toEqual(["aprova", "aprova", "confere"]);
   });
 
   it("se a nova tarefa não entra, o que foi digitado fica", async () => {
@@ -96,7 +106,11 @@ describe("quadro", () => {
     const dialog = within(await screen.findByRole("dialog"));
     await userEvent.type(dialog.getByLabelText("Notas"), "um texto longo");
     await userEvent.type(dialog.getByLabelText(/^Prazo/), "semana que vem");
+    // Numa janela baixa, o motivo fica abaixo da parte visível: cada tentativa rola até ele.
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
     await userEvent.click(dialog.getByRole("button", { name: "Salvar" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Salvar" }));
+    expect(scrolled.mock.contexts.filter((element) => (element as Element).matches("[role=alert]"))).toHaveLength(2);
     expect((await dialog.findByRole("alert")).textContent).toBe("Prazo inválido: 'semana que vem'");
     expect((dialog.getByLabelText("Notas") as HTMLTextAreaElement).value).toBe("um texto longo");
     backend.answer("edit_task", () => null);
