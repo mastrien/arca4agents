@@ -28,12 +28,15 @@ export function BoardView({ board, project, run, moveTask, checkCart, onEdit, on
       <AddBar
         projects={board.projects}
         defaultProject={project}
-        onAdd={(input) =>
-          run(async () => {
+        onAdd={async (input) => {
+          let added = false;
+          await run(async () => {
             const id = await api.addTask(input);
+            added = true;
             if (input.status === "CART") await checkCart(id);
-          })
-        }
+          });
+          return added;
+        }}
       />
 
       <div className="layout">

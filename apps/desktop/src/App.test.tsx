@@ -58,6 +58,36 @@ describe("quadro", () => {
     ]);
   });
 
+  it("se a nova tarefa não entra, o que foi digitado fica", async () => {
+    const backend = fakeBackend({ add_task: fails("Prazo inválido: 'depois'") });
+    await openApp();
+    await userEvent.type(screen.getByLabelText("Prazo"), "depois");
+    await userEvent.type(screen.getByLabelText("Nova tarefa"), "Comprar pão{Enter}");
+    expect(await screen.findByRole("button", { name: "Prazo inválido: 'depois'" })).toBeTruthy();
+    expect((screen.getByLabelText("Nova tarefa") as HTMLInputElement).value).toBe("Comprar pão");
+    // Entrou, mas a conferência do limite falhou: limpa, para não criar a tarefa duas vezes.
+    backend.answer("add_task", () => 5);
+    backend.answer("cart_overflow", fails("banco ocupado"));
+    await userEvent.click(screen.getByRole("button", { name: "Adicionar ao carrinho" }));
+    expect(await screen.findByRole("button", { name: "banco ocupado" })).toBeTruthy();
+    expect((screen.getByLabelText("Nova tarefa") as HTMLInputElement).value).toBe("");
+  });
+
+  it("se a edição não salva, a janela continua com o que foi digitado e mostra o motivo", async () => {
+    const backend = fakeBackend({ board: () => board({ shelf: [task()] }), edit_task: fails("Prazo inválido: 'semana que vem'") });
+    await openApp();
+    await userEvent.click(screen.getByRole("button", { name: "Editar" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await userEvent.type(dialog.getByLabelText("Notas"), "um texto longo");
+    await userEvent.type(dialog.getByLabelText(/^Prazo/), "semana que vem");
+    await userEvent.click(dialog.getByRole("button", { name: "Salvar" }));
+    expect((await dialog.findByRole("alert")).textContent).toBe("Prazo inválido: 'semana que vem'");
+    expect((dialog.getByLabelText("Notas") as HTMLTextAreaElement).value).toBe("um texto longo");
+    backend.answer("edit_task", () => null);
+    await userEvent.click(dialog.getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("mostra o erro de uma ação e o esconde ao clicar", async () => {
     fakeBackend({ board: () => board({ shelf: [task()] }), move_task: fails("tarefa não encontrada") });
     await openApp();

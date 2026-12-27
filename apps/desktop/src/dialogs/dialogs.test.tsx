@@ -138,7 +138,7 @@ describe("Review", () => {
 
   it("se a ação falhar, continua na mesma tarefa", async () => {
     fakeBackend({ start_review: () => items, keep_on_shelf: fails("falhou") });
-    const run: Run = async (action) => void (await action().catch(() => {}));
+    const run: Run = (action) => action().then(() => null, String);
     render(<Review onClose={() => {}} run={run} checkCart={async () => {}} />);
     await screen.findByText("Parada 1");
     await userEvent.click(screen.getByRole("button", { name: "Manter" }));

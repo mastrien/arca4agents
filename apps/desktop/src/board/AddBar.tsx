@@ -3,7 +3,8 @@ import { api, ProjectView, selectableProjects, Status } from "../api";
 import { clampRepeatDays, localToday, RecurrenceMode, RecurrencePicker, toIsoDate } from "../RecurrencePicker";
 import { ProjectDot } from "../ui/labels";
 
-export function AddBar({ projects, defaultProject, onAdd }: { projects: ProjectView[]; defaultProject: string; onAdd: (input: Parameters<typeof api.addTask>[0]) => Promise<void> }) {
+/** `onAdd` diz se a tarefa entrou: se não, o que foi digitado fica. */
+export function AddBar({ projects, defaultProject, onAdd }: { projects: ProjectView[]; defaultProject: string; onAdd: (input: Parameters<typeof api.addTask>[0]) => Promise<boolean> }) {
   const [title, setTitle] = useState("");
   const [due, setDue] = useState("");
   const [project, setProject] = useState(defaultProject);
@@ -15,8 +16,9 @@ export function AddBar({ projects, defaultProject, onAdd }: { projects: ProjectV
 
   async function add(status: Status) {
     if (!title.trim()) return;
+    let added: boolean;
     if (recurrence === "periodic") {
-      await onAdd({
+      added = await onAdd({
         title,
         project: project || undefined,
         daily: false,
@@ -25,8 +27,9 @@ export function AddBar({ projects, defaultProject, onAdd }: { projects: ProjectV
         status,
       });
     } else {
-      await onAdd({ title, due: due || undefined, project: project || undefined, daily: recurrence === "daily", status });
+      added = await onAdd({ title, due: due || undefined, project: project || undefined, daily: recurrence === "daily", status });
     }
+    if (!added) return;
     setTitle("");
     setDue("");
     setRecurrence("none");

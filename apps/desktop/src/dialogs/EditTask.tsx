@@ -15,6 +15,7 @@ export function EditTask({ task, projects, onClose, run }: { task: TaskView; pro
   const [repeatDays, setRepeatDays] = useState(task.repeat_every_days ?? 15);
   const [repeatAnchor, setRepeatAnchor] = useState(task.repeat_anchor ?? task.due_date ?? toIsoDate(localToday()));
   const [blockers, setBlockers] = useState<{ id: number; title: string; done?: boolean }[]>(task.blockers);
+  const [failure, setFailure] = useState<string | null>(null);
   const [options, setOptions] = useState<BlockerOption[]>([]);
 
   useEffect(() => {
@@ -34,32 +35,14 @@ export function EditTask({ task, projects, onClose, run }: { task: TaskView; pro
       add_blockers: blockers.filter((b) => !task.blockers.some((t) => t.id === b.id)).map((b) => b.id),
       remove_blockers: task.blockers.filter((t) => !blockers.some((b) => b.id === t.id)).map((b) => b.id),
     };
-    if (recurrence === "periodic") {
-      await run(() =>
-        api.editTask(task.id, {
-          title,
-          project,
-          daily: false,
-          repeat_every_days: clampRepeatDays(repeatDays),
-          repeat_anchor: repeatAnchor,
-          notes: changedNotes,
-          ...links,
-        }),
-      );
-    } else {
-      await run(() =>
-        api.editTask(task.id, {
-          title,
-          due,
-          project,
-          daily: recurrence === "daily",
-          repeat_every_days: 0,
-          notes: changedNotes,
-          ...links,
-        }),
-      );
-    }
-    onClose();
+    const schedule =
+      recurrence === "periodic"
+        ? { daily: false, repeat_every_days: clampRepeatDays(repeatDays), repeat_anchor: repeatAnchor }
+        : { due, daily: recurrence === "daily", repeat_every_days: 0 };
+    const error = await run(() => api.editTask(task.id, { title, project, ...schedule, notes: changedNotes, ...links }));
+    // Com erro, a janela continua aberta: fechar jogaria fora o que foi digitado.
+    setFailure(error);
+    if (error === null) onClose();
   }
 
   return (
@@ -132,6 +115,11 @@ export function EditTask({ task, projects, onClose, run }: { task: TaskView; pro
                 </button>
               </div>
             ))}
+          </div>
+        )}
+        {failure && (
+          <div className="error" role="alert">
+            {failure}
           </div>
         )}
         <div className="dialog-actions">

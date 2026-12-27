@@ -14,7 +14,7 @@ import { UpcomingStrip } from "./UpcomingStrip";
 
 describe("AddBar", () => {
   function renderBar() {
-    const onAdd = vi.fn(async () => {});
+    const onAdd = vi.fn(async () => true);
     render(<AddBar projects={[project()]} defaultProject="arca" onAdd={onAdd} />);
     return onAdd;
   }
