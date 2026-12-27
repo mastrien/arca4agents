@@ -197,6 +197,7 @@
   bottom: 0;
   padding: 8px 14px 12px;
   border-radius: 0 0 10px 10px;
+  flex-wrap: nowrap;
   background: linear-gradient(to bottom, transparent, var(--card-bg) 8px);
   opacity: 0;
   transform: translateY(4px);
@@ -223,6 +224,10 @@
   font-size: 12px;
   padding: 0 10px;
   border-radius: 7px;
+  /* Com a letra do sistema aumentada, o texto encolhe em vez de quebrar a linha e cobrir a marca. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .card .actions button svg {
@@ -232,13 +237,16 @@
 /* Cartão estreito: os quatro textos não cabem numa linha. */
 @container (max-width: 310px) {
   .card .actions {
-    flex-wrap: nowrap;
     gap: 4px;
   }
 
   .card .actions button {
-    flex: none;
     padding: 0 8px;
+  }
+
+  .card .actions .action-edit,
+  .card .actions .action-trash {
+    flex: none;
   }
 
   .card .actions .action-edit svg,

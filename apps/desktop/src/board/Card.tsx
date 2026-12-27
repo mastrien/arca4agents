@@ -28,9 +28,9 @@ function StreakBadge({ streak }: { streak: number }) {
 }
 
 /** Ação com texto, que num cartão estreito vira só o ícone. */
-function ActionButton({ icon, label, onClick }: { icon: IconName; label: string; onClick: () => void }) {
+function ActionButton({ icon, label, danger, ...events }: { icon: IconName; label: string; danger?: boolean; onClick: () => void; onMouseLeave?: () => void }) {
   return (
-    <button className={`action-${icon}`} aria-label={label} title={label} onClick={onClick}>
+    <button className={danger ? "danger" : `action-${icon}`} aria-label={label} title={label} {...events}>
       <Icon name={icon} size={14} />
       <span>{label}</span>
     </button>
@@ -135,13 +135,14 @@ export function Card({ task, run, moveTask, onEdit, showProject }: { task: TaskV
           Concluir
         </button>
         <ActionButton icon="edit" label="Editar" onClick={() => onEdit(task)} />
-        {confirmDelete ? (
-          <button className="danger" onClick={() => run(() => api.deleteTask(task.id))} onMouseLeave={() => setConfirmDelete(false)}>
-            Apagar?
-          </button>
-        ) : (
-          <ActionButton icon="trash" label="Apagar" onClick={() => setConfirmDelete(true)} />
-        )}
+        {/* Um botão só para os dois passos: trocá-lo por outro tiraria o foco de quem usa o teclado. */}
+        <ActionButton
+          icon="trash"
+          label={confirmDelete ? "Apagar?" : "Apagar"}
+          danger={confirmDelete}
+          onClick={() => (confirmDelete ? run(() => api.deleteTask(task.id)) : setConfirmDelete(true))}
+          onMouseLeave={() => setConfirmDelete(false)}
+        />
       </div>
     </article>
   );
