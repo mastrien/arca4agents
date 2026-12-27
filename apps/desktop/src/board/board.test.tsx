@@ -83,6 +83,16 @@ describe("Card", () => {
     expect(backend.calls("delete_task")).toEqual([{ id: 4 }]);
   });
 
+  it("as ações têm nome mesmo quando viram ícone, e a confirmação ocupa o lugar de Editar", async () => {
+    renderCard({ status: "SHELF" });
+    const names = () => screen.getAllByRole("button").map((b) => [b.getAttribute("aria-label") ?? b.textContent, b.title]);
+    expect(names()).toEqual([["→ carrinho", "Levar ao carrinho"], ["Concluir", ""], ["Editar", "Editar"], ["Apagar", "Apagar"]]);
+    const actions = screen.getByRole("button", { name: "Concluir" }).parentElement!;
+    expect(actions.className).not.toContain("confirming");
+    await userEvent.click(screen.getByRole("button", { name: "Apagar" }));
+    expect(actions.className).toContain("confirming");
+  });
+
   it("a vencida no carrinho pode ganhar mais dias", async () => {
     const backend = fakeBackend();
     const on = renderCard({ id: 4, status: "CART", expired_label: "há 9 dias no carrinho" });

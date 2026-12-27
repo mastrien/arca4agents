@@ -94,6 +94,8 @@ const ICONS = {
       <path d="M16 15l3-8 3 8a3.5 3.5 0 0 1-6 0Z" />
     </>
   ),
+  edit: <path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5 4 20ZM14.5 6l3.5 3.5" />,
+  trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" />,
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   chevron: <path d="M6 9l6 6 6-6" />,
   settings: SETTINGS_PATHS,
