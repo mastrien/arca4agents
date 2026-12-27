@@ -3,18 +3,33 @@
 use std::collections::{HashMap, HashSet};
 
 use arca_core::decisions::Decision;
+use arca_core::links::{self, CycleError};
 use crate::policy;
 use crate::persistence::{Authors, Database, Policy, Project, Task, TaskFilter};
 use super::ArcaServer;
 use super::text::shorten;
 
 impl ArcaServer {
+  /// Ids das tarefas que os agentes podem ver.
+  fn visible_ids(db: &Database) -> anyhow::Result<HashSet<i64>> {
+    let private_default = db.private_by_default()?;
+    Ok(db.get_tasks(TaskFilter { project_id: None, authors: Authors::All })?.iter()
+      .filter(|t| !policy::is_task_hidden(t, private_default)).map(|t| t.id).collect())
+  }
+
+  /// A recusa de uma ligação, do jeito que o agente pode ler. Se o ciclo só existe por uma tarefa
+  /// oculta, o motivo revelaria que ela existe.
+  pub(super) fn link_refusal(db: &Database, error: anyhow::Error) -> anyhow::Error {
+    let Some(&CycleError { task_id, blocker_id }) = error.downcast_ref() else { return error };
+    let is_visible = Self::visible_ids(db)
+      .and_then(|visible| Ok(links::depends_through(&db.blockers()?, &visible, blocker_id, task_id)));
+    if is_visible.unwrap_or(false) { error } else { anyhow::anyhow!("Não foi possível ligar a tarefa #{task_id} à #{blocker_id}") }
+  }
+
   /// Tarefas abertas que bloqueiam cada uma. As ocultas ficam de fora: a tarefa que só depende delas
   /// aparece como pronta, para não revelar que existe algo oculto.
   pub(super) fn visible_blockers(db: &Database) -> anyhow::Result<HashMap<i64, Vec<i64>>> {
-    let private_default = db.private_by_default()?;
-    let visible: HashSet<i64> = db.get_tasks(TaskFilter { project_id: None, authors: Authors::All })?.iter()
-      .filter(|t| !policy::is_task_hidden(t, private_default)).map(|t| t.id).collect();
+    let visible = Self::visible_ids(db)?;
     Ok(db.blockers()?.into_iter()
       .map(|(id, blockers)| (id, blockers.iter().filter(|b| !b.done && visible.contains(&b.id)).map(|b| b.id).collect()))
       .collect())

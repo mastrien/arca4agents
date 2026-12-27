@@ -223,7 +223,9 @@ impl ArcaServer {
 
   #[tool(description = "Registra que uma tarefa só deve ser feita depois de outra (blocked_by). Exige poder alterar as duas. Diárias e periódicas não bloqueiam.")]
   pub(super) fn link_tasks(&self, Parameters(p): Parameters<LinkTasksParams>) -> ToolResult {
-    self.change_link("link_tasks", &p, "passou a ser bloqueada", |db| db.link_tasks(p.id, p.blocked_by, &self.author))
+    self.change_link("link_tasks", &p, "passou a ser bloqueada", |db| {
+      db.link_tasks(p.id, p.blocked_by, &self.author).map_err(|error| Self::link_refusal(db, error))
+    })
   }
 
   #[tool(description = "Remove a ligação criada com link_tasks. Exige poder alterar as duas tarefas.")]
