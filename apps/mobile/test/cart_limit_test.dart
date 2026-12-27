@@ -26,6 +26,7 @@ class _FakeStore extends ArcaStore {
   final moves = <(int, String)>[];
   final checked = <int>[];
   CartOverflow? overflow;
+  bool approves = true;
   _FakeStore({int? count, int? limit}) {
     board = _board(count: count, limit: limit);
   }
@@ -45,7 +46,7 @@ class _FakeStore extends ArcaStore {
   }
 
   @override
-  Future<bool> approve(int id) async => true;
+  Future<bool> approve(int id) async => approves;
 
   @override
   Future<CartOverflow?> cartOverflow(int id) async {
@@ -149,6 +150,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.checked, isEmpty);
 
+    // A aprovação falhou: a tarefa não foi ao carrinho.
+    store.approves = false;
+    await _pump(tester, store, () => SuggestionCard(store: store, suggestion: SuggestionView.fromJson(suggestion(3, entersCart: true))));
+    await tester.tap(find.text('Aprovar'));
+    await tester.pumpAndSettle();
+    expect(store.checked, isEmpty);
+
+    store.approves = true;
     await _pump(tester, store, () => SuggestionCard(store: store, suggestion: SuggestionView.fromJson(suggestion(2, entersCart: true))));
     await tester.tap(find.text('Aprovar'));
     await tester.pumpAndSettle();
