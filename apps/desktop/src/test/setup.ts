@@ -10,7 +10,8 @@ class NoLayoutObserver {
   disconnect() {}
 }
 vi.stubGlobal("ResizeObserver", NoLayoutObserver);
-Element.prototype.scrollIntoView = () => {};
+// No Chromium novo (WebView2, no Windows) devolve uma promessa: um efeito que a devolva derruba o app.
+Element.prototype.scrollIntoView = (() => Promise.resolve()) as unknown as Element["scrollIntoView"];
 
 afterEach(() => {
   cleanup();

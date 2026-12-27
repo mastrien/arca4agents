@@ -29,7 +29,9 @@ export function EditTask({ task, projects, onClose, run }: { task: TaskView; pro
 
   // Numa janela baixa, o motivo fica abaixo da parte visível.
   const failureRef = useRef<HTMLDivElement>(null);
-  useEffect(() => failureRef.current?.scrollIntoView({ block: "nearest" }), [failure]);
+  useEffect(() => {
+    failureRef.current?.scrollIntoView({ block: "nearest" });
+  }, [failure]);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
