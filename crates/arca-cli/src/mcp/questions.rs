@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use arca_core::decisions::DecisionState;
 use crate::ask;
+use crate::persistence::SessionState;
 use super::ArcaServer;
 use super::decisions::decision_mcp_json;
 use super::params::RequestDecisionParams;
@@ -42,6 +43,7 @@ impl ArcaServer {
       Ok(form) => form,
       Err(error) => return self.question_result(id, &error),
     };
+    self.show_as_waiting();
     if version >= ProtocolVersion::V_2026_07_28 {
       let questions = InputRequests::from([(ASK_KEY.to_string(), InputRequest::Elicitation(ElicitRequest::new(form)))]);
       return Ok(InputRequiredResult::new(Some(questions), Some(format!("{ASK_STATE}{id}"))).into());
@@ -121,11 +123,22 @@ impl ArcaServer {
     to_text(value).map(to_response)
   }
 
+  /// Com a pergunta aberta, o agente espera o usuário. A próxima ferramenta (ou o fim da pergunta, em
+  /// `question_result`) volta a mostrá-lo trabalhando.
+  fn show_as_waiting(&self) {
+    let Ok(db) = self.db.lock() else { return };
+    if let Ok(session) = self.activity_session(&db) {
+      let _ = db.set_session_state(&session, SessionState::Waiting);
+    }
+  }
+
   /// Termina quando a decisão deixa de estar pendente (respondida ou cancelada por um app).
   async fn answered_elsewhere(&self, id: i64) {
     loop {
       tokio::time::sleep(ASK_POLL).await;
-      if self.with_db(|db| Ok(db.get_decision(id)?.state != DecisionState::Pending)).unwrap_or(true) {
+      // Sem `with_db`: ele conta como sinal de vida, e o agente apareceria trabalhando.
+      let is_pending = self.db.lock().is_ok_and(|db| db.get_decision(id).is_ok_and(|d| d.state == DecisionState::Pending));
+      if !is_pending {
         return;
       }
     }

@@ -8,7 +8,7 @@ use rmcp::{ClientHandler, ClientLifecycleMode, ClientServiceExt, ServiceExt};
 use serde_json::{json, Value};
 
 use super::ArcaServer;
-use crate::persistence::{Database, Policy};
+use crate::persistence::{Database, Policy, SessionState};
 use arca_core::decisions::{DecisionResolution, DecisionState};
 
 /// O que o usuário simulado faz com a pergunta.
@@ -22,6 +22,8 @@ enum User {
   Ignores { answers_in_app: bool },
   /// Responde pelo app e, logo depois, também na conversa.
   AnswersTwice(Value),
+  /// Demora 3 segundos para responder.
+  AnswersLater(Value),
 }
 
 #[derive(Clone)]
@@ -32,6 +34,12 @@ struct Client {
   questions: Arc<Mutex<Vec<Value>>>,
   /// Se a pergunta aberta foi cancelada pelo servidor.
   closed: Arc<Mutex<bool>>,
+  /// Estado da sessão quando a pergunta apareceu e, no `AnswersLater`, logo antes da resposta.
+  states: Arc<Mutex<Vec<SessionState>>>,
+}
+
+fn session_state(db: &Arc<Mutex<Database>>) -> SessionState {
+  db.lock().unwrap().get_sessions().unwrap()[0].state
 }
 
 fn answer_in_app(db: &Arc<Mutex<Database>>) {
@@ -50,7 +58,13 @@ impl ClientHandler for Client {
     self.questions.lock().unwrap().push(serde_json::to_value(&request).unwrap());
     // A decisão existe, pendente, antes de a pergunta aparecer.
     assert_eq!(self.db.lock().unwrap().list_decisions(None, None).unwrap()[0].state, DecisionState::Pending);
+    self.states.lock().unwrap().push(session_state(&self.db));
     match &self.user {
+      User::AnswersLater(content) => {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        self.states.lock().unwrap().push(session_state(&self.db));
+        Ok(ElicitResult::new(ElicitationAction::Accept).with_content(content.clone()))
+      }
       User::Answers(content) => Ok(ElicitResult::new(ElicitationAction::Accept).with_content(content.clone())),
       User::Declines => Ok(ElicitResult::new(ElicitationAction::Decline)),
       User::Closes => Ok(ElicitResult::new(ElicitationAction::Cancel)),
@@ -92,7 +106,7 @@ async fn connect(user: User, capabilities: ClientCapabilities, lifecycle: Client
   db.add_project_with_privacy("sigilo", Policy::All, true).unwrap();
   let server = ArcaServer::new(db, "teste".to_string());
   let client = Client {
-    user, capabilities, db: server.db.clone(), questions: Arc::default(), closed: Arc::default(),
+    user, capabilities, db: server.db.clone(), questions: Arc::default(), closed: Arc::default(), states: Arc::default(),
   };
   let (server_side, client_side) = tokio::io::duplex(64 * 1024);
   tokio::spawn(async move {
@@ -249,6 +263,17 @@ async fn an_open_question_ends_with_the_app_answer_or_the_time_limit() {
     }
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert!(*client.closed.lock().unwrap(), "a pergunta fecha no cliente");
+  }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_agent_shows_as_waiting_while_the_question_is_open() {
+  for lifecycle in versions() {
+    let (service, client) = connect(User::AnswersLater(json!({ "escolha": "a" })), with_form(), lifecycle).await;
+    assert_eq!(ask(&service, alternatives(false)).await["state"], "DECIDED");
+    // Nem conferir se a resposta veio pelo app conta como trabalho.
+    assert_eq!(*client.states.lock().unwrap(), [SessionState::Waiting; 2]);
+    assert_eq!(session_state(&client.db), SessionState::Working);
   }
 }
 
