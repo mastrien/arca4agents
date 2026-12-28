@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/agents/attention_cards.dart';
 import 'package:mobile/models.dart';
 import 'package:mobile/screens.dart';
 import 'package:mobile/store.dart';
@@ -23,7 +24,9 @@ final _task = TaskView.fromJson({
 class _FakeStore extends ArcaStore {
   final limits = <int?>[];
   final moves = <(int, String)>[];
+  final checked = <int>[];
   CartOverflow? overflow;
+  bool approves = true;
   _FakeStore({int? count, int? limit}) {
     board = _board(count: count, limit: limit);
   }
@@ -43,7 +46,13 @@ class _FakeStore extends ArcaStore {
   }
 
   @override
-  Future<CartOverflow?> cartOverflow(int id) async => overflow;
+  Future<bool> approve(int id) async => approves;
+
+  @override
+  Future<CartOverflow?> cartOverflow(int id) async {
+    checked.add(id);
+    return overflow;
+  }
 }
 
 Future<void> _pump(WidgetTester tester, ArcaStore store, Widget Function() child) => tester.pumpWidget(MaterialApp(
@@ -119,5 +128,40 @@ void main() {
     moveWithUndo(context, store, _task, 'CART');
     await tester.pumpAndSettle();
     expect(find.textContaining('Devolver'), findsNothing);
+  });
+
+  testWidgets('aprovar uma ida ao carrinho cheio também avisa', (tester) async {
+    final store = _FakeStore()
+      ..overflow = CartOverflow.fromJson({'message': 'Carrinho com 8 tarefas, e o limite é 7.', 'task_id': 3, 'task_title': 'Antiga'});
+    Map<String, dynamic> suggestion(int id, {bool? entersCart}) => {
+          'id': id,
+          'task_id': id + 10,
+          'task_title': 'Tarefa $id',
+          'agent': 'codex',
+          'summary': 'mudar',
+          'reason': null,
+          'notes': null,
+          'enters_cart': ?entersCart,
+          'created_label': 'agora',
+        };
+    // Sem o campo (JSON antigo), não confere nada.
+    await _pump(tester, store, () => SuggestionCard(store: store, suggestion: SuggestionView.fromJson(suggestion(1))));
+    await tester.tap(find.text('Aprovar'));
+    await tester.pumpAndSettle();
+    expect(store.checked, isEmpty);
+
+    // A aprovação falhou: a tarefa não foi ao carrinho.
+    store.approves = false;
+    await _pump(tester, store, () => SuggestionCard(store: store, suggestion: SuggestionView.fromJson(suggestion(3, entersCart: true))));
+    await tester.tap(find.text('Aprovar'));
+    await tester.pumpAndSettle();
+    expect(store.checked, isEmpty);
+
+    store.approves = true;
+    await _pump(tester, store, () => SuggestionCard(store: store, suggestion: SuggestionView.fromJson(suggestion(2, entersCart: true))));
+    await tester.tap(find.text('Aprovar'));
+    await tester.pumpAndSettle();
+    expect(store.checked, [12]);
+    expect(find.text('Carrinho com 8 tarefas, e o limite é 7.'), findsOneWidget);
   });
 }

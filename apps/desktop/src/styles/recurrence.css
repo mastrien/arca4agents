@@ -180,7 +180,12 @@
 }
 
 /* As ações aparecem por cima da faixa de baixo do cartão (metadados), sem mudar a altura dele.
-   A linha de metadados reserva a altura de um botão, então a camada nunca cobre o título. */
+   A linha de metadados reserva a altura de um botão, e as ações ficam numa linha só (ver o fim deste
+   bloco), então a camada nunca cobre o título nem a marca de vencida. */
+.card {
+  container-type: inline-size;
+}
+
 .card .meta {
   min-height: 28px;
 }
@@ -192,6 +197,7 @@
   bottom: 0;
   padding: 8px 14px 12px;
   border-radius: 0 0 10px 10px;
+  flex-wrap: nowrap;
   background: linear-gradient(to bottom, transparent, var(--card-bg) 8px);
   opacity: 0;
   transform: translateY(4px);
@@ -218,6 +224,52 @@
   font-size: 12px;
   padding: 0 10px;
   border-radius: 7px;
+  /* Com a letra do sistema aumentada, o texto encolhe em vez de quebrar a linha e cobrir a marca. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card .actions button svg {
+  display: none;
+}
+
+/* Cartão estreito: os quatro textos não cabem numa linha. */
+@container (max-width: 310px) {
+  .card .actions {
+    gap: 4px;
+  }
+
+  .card .actions button {
+    padding: 0 8px;
+  }
+
+  .card .actions .action-edit,
+  .card .actions .action-trash {
+    flex: none;
+  }
+
+  .card .actions .action-edit svg,
+  .card .actions .action-trash svg {
+    display: block;
+  }
+
+  .card .action-edit span,
+  .card .action-trash span,
+  .card .actions.confirming .action-edit {
+    display: none;
+  }
+
+  /* O lugar de Editar e Apagar juntos: o botão continua sob o ponteiro no segundo clique. */
+  .card .actions button.danger {
+    min-width: 68px;
+  }
+}
+
+@container (max-width: 225px) {
+  .card .actions .move-label {
+    display: none;
+  }
 }
 
 .done-row {

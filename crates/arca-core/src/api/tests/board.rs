@@ -154,6 +154,20 @@ fn board_suggestions_follow_the_project_filter() {
 }
 
 #[test]
+fn board_says_which_suggestions_enter_the_cart() {
+  use crate::persistence::SuggestionAction::{Done, Move};
+  let db = Database::open_in_memory().unwrap();
+  let task = db.add_task(crate::persistence::NewTask { title: "x", status: Status::Shelf, created_by: USER, ..Default::default() }).unwrap();
+  for (action, payload) in [(Move, r#"{"to":"CART"}"#), (Move, r#"{"to":"SHELF"}"#), (Done, "{}")] {
+    db.add_suggestion(task, "agent:claude", action, &serde_json::from_str(payload).unwrap(), None).unwrap();
+  }
+  let suggestions = board(&db, &BoardFilter::default()).unwrap().suggestions;
+  assert_eq!(suggestions.iter().map(|s| (s.summary.as_str(), s.enters_cart)).collect::<Vec<_>>(), [
+    ("mover para o carrinho", true), ("mover para a estante", false), ("concluir", false),
+  ]);
+}
+
+#[test]
 fn review_shows_the_agent_and_hides_the_notice() {
   let db = Database::open_in_memory().unwrap();
   let id = db.add_task(NewTask { title: "t", status: Status::Shelf, created_by: "agent:claude", notes: Some("n"), ..Default::default() }).unwrap();

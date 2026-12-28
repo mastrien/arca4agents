@@ -83,6 +83,8 @@ export interface SuggestionView {
   created_label: string;
   /** Notas propostas, inteiras. */
   notes: string | null;
+  /** Aprovar leva a tarefa ao carrinho. */
+  enters_cart: boolean;
 }
 
 export interface ProjectView {

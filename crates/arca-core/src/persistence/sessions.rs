@@ -35,12 +35,7 @@ impl Database {
   }
 
   pub fn end_session(&self, session_id: &str) -> anyhow::Result<()> {
-    self.conn.execute(
-      "UPDATE agent_sessions SET state = 'ENDED', last_seen_at = DATETIME('now', 'localtime') WHERE session_id = ?1",
-      params![session_id],
-    )?;
-    self.record_period(session_id);
-    Ok(())
+    self.set_session_state(session_id, SessionState::Ended)
   }
 
   pub fn session_started_at(&self, session_id: &str) -> anyhow::Result<Option<String>> {
@@ -115,9 +110,14 @@ impl Database {
 
   /// Sinal de vida implícito (ex.: uma chamada MCP): marca a sessão como trabalhando agora.
   pub fn touch_session(&self, session_id: &str) -> anyhow::Result<()> {
+    self.set_session_state(session_id, SessionState::Working)
+  }
+
+  /// Muda o estado de uma sessão já registrada.
+  pub fn set_session_state(&self, session_id: &str, state: SessionState) -> anyhow::Result<()> {
     self.conn.execute(
-      "UPDATE agent_sessions SET state = 'WORKING', last_seen_at = DATETIME('now', 'localtime') WHERE session_id = ?1",
-      params![session_id],
+      "UPDATE agent_sessions SET state = ?2, last_seen_at = DATETIME('now', 'localtime') WHERE session_id = ?1",
+      params![session_id, state.as_str()],
     )?;
     self.record_period(session_id);
     Ok(())

@@ -90,6 +90,11 @@ pub fn reject(db: &Database, id: i64, reason: Option<&str>) -> Result<Suggestion
   Ok(suggestion)
 }
 
+/// Aprovar põe a tarefa no carrinho? Quem aprova confere o limite dele depois.
+pub fn enters_cart(suggestion: &Suggestion) -> bool {
+  suggestion.action == SuggestionAction::Move && suggestion.payload.get("to").and_then(Value::as_str) == Some("CART")
+}
+
 /// Texto inteiro das notas propostas, para o usuário ler antes de aprovar.
 pub fn proposed_notes(suggestion: &Suggestion) -> Option<&str> {
   (suggestion.action == SuggestionAction::Edit).then(|| suggestion.payload.get("notes")?.as_str()).flatten()

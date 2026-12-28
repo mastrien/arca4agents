@@ -40,6 +40,8 @@ class SuggestionView {
   final String? reason;
   /// Notas propostas, inteiras: precisam aparecer antes de aprovar.
   final String? notes;
+  /// Aprovar leva a tarefa ao carrinho: falta conferir o limite depois.
+  final bool entersCart;
   final String createdLabel;
 
   SuggestionView.fromJson(Map<String, dynamic> j)
@@ -50,6 +52,7 @@ class SuggestionView {
         summary = j['summary'],
         reason = j['reason'],
         notes = j['notes'],
+        entersCart = j['enters_cart'] ?? false,
         createdLabel = j['created_label'];
 }
 

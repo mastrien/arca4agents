@@ -101,6 +101,18 @@ fn long_waits_count_two_hours_but_the_median_uses_all_of_it() {
 }
 
 #[test]
+fn a_question_refused_at_once_is_not_an_answer() {
+  let db = Database::open_in_memory().unwrap();
+  // Um cliente que recusa a pergunta sozinho: a espera começa e termina no mesmo segundo.
+  ping(&db, "s", None, Working, "2026-12-14 10:00:00");
+  ping(&db, "s", None, Waiting, "2026-12-14 10:01:00");
+  ping(&db, "s", None, Working, "2026-12-14 10:01:00");
+  ping(&db, "s", None, Waiting, "2026-12-14 10:02:00");
+  ping(&db, "s", None, Working, "2026-12-14 10:12:00");
+  assert_eq!(agent_time(&db, at("2026-12-14 11:00:00")).unwrap().all.total.median_wait_label.as_deref(), Some("10 min"));
+}
+
+#[test]
 fn sums_by_project_and_week_with_parallel_agents_and_decisions() {
   let db = Database::open_in_memory().unwrap();
   let arca = db.add_project("arca", Policy::Own).unwrap();

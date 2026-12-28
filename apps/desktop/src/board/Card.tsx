@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, TaskView } from "../api";
 import { MoveTask, Run } from "../app/actions";
-import { Icon } from "../ui/icons";
+import { Icon, IconName } from "../ui/icons";
 import { AgentChip, ProjectTag } from "../ui/labels";
 
 function dragProps(task: TaskView) {
@@ -24,6 +24,16 @@ function StreakBadge({ streak }: { streak: number }) {
       <Icon name="flame" size={12} />
       <span>{streak}</span>
     </span>
+  );
+}
+
+/** Ação com texto, que num cartão estreito vira só o ícone. */
+function ActionButton({ icon, label, danger, ...events }: { icon: IconName; label: string; danger?: boolean; onClick: () => void; onMouseLeave?: () => void; onBlur?: () => void }) {
+  return (
+    <button className={danger ? "danger" : `action-${icon}`} aria-label={label} title={label} {...events}>
+      <Icon name={icon} size={14} />
+      <span>{label}</span>
+    </button>
   );
 }
 
@@ -113,20 +123,27 @@ export function Card({ task, run, moveTask, onEdit, showProject }: { task: TaskV
           </span>
         </div>
       )}
-      <div className="actions">
-        {task.status === "SHELF" && <button onClick={() => moveTask(task.id, "CART")}>→ carrinho</button>}
+      {/* Num cartão estreito, o CSS troca textos por ícones e abre espaço para "Apagar?": sempre uma linha só. */}
+      <div className={`actions ${confirmDelete ? "confirming" : ""}`}>
+        {task.status === "SHELF" && (
+          <button aria-label="→ carrinho" title="Levar ao carrinho" onClick={() => moveTask(task.id, "CART")}>
+            →<span className="move-label"> carrinho</span>
+          </button>
+        )}
         {task.status === "CART" && <button onClick={() => moveTask(task.id, "SHELF")}>← estante</button>}
         <button className="primary" onClick={() => moveTask(task.id, "DONE")}>
           Concluir
         </button>
-        <button onClick={() => onEdit(task)}>Editar</button>
-        {confirmDelete ? (
-          <button className="danger" onClick={() => run(() => api.deleteTask(task.id))} onMouseLeave={() => setConfirmDelete(false)}>
-            Apagar?
-          </button>
-        ) : (
-          <button onClick={() => setConfirmDelete(true)}>Apagar</button>
-        )}
+        <ActionButton icon="edit" label="Editar" onClick={() => onEdit(task)} />
+        {/* Um botão só para os dois passos: trocá-lo por outro tiraria o foco de quem usa o teclado. */}
+        <ActionButton
+          icon="trash"
+          label={confirmDelete ? "Apagar?" : "Apagar"}
+          danger={confirmDelete}
+          onClick={() => (confirmDelete ? run(() => api.deleteTask(task.id)) : setConfirmDelete(true))}
+          onMouseLeave={() => setConfirmDelete(false)}
+          onBlur={() => setConfirmDelete(false)}
+        />
       </div>
     </article>
   );

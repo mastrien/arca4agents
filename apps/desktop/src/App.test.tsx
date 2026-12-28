@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { REFRESH_MS } from "./app/useBoard";
 import { fails, fakeBackend } from "./test/backend";
-import { board, changelog, decision, decisionSummary, project, task, upcoming } from "./test/fixtures";
+import { board, changelog, decision, decisionSummary, project, suggestion, task, upcoming } from "./test/fixtures";
 
 async function openApp() {
   render(<App />);
@@ -56,6 +56,66 @@ describe("quadro", () => {
       { id: 1, status: "CART" },
       { id: 9, status: "SHELF" },
     ]);
+  });
+
+  it("aprovar uma ida ao carrinho cheio também avisa", async () => {
+    const pending = suggestion({ id: 7, task_id: 4, enters_cart: true });
+    const order: string[] = [];
+    const backend = fakeBackend({
+      board: () => board({ suggestions: [pending, suggestion({ id: 8, task_id: 5 })], cart_limit: 1, cart_count: 2 }),
+      cart_overflow: () => {
+        order.push("confere");
+        return { message: "Carrinho com 2 de 1.", task_id: 9, task_title: "Antiga" };
+      },
+      approve_suggestion: () => {
+        order.push("aprova");
+        return null;
+      },
+    });
+    await openApp();
+    const [move, other] = screen.getAllByRole("button", { name: "Aprovar" });
+    await userEvent.click(other);
+    expect(backend.calls("cart_overflow")).toEqual([]);
+    await userEvent.click(move);
+    expect((await screen.findByRole("status")).textContent).toContain("A mais antiga é “Antiga”");
+    expect(backend.calls("approve_suggestion")).toEqual([{ id: 8 }, { id: 7 }]);
+    expect(backend.calls("cart_overflow")).toEqual([{ id: 4 }]);
+    // Antes de aprovar, a tarefa ainda não conta.
+    expect(order).toEqual(["aprova", "aprova", "confere"]);
+  });
+
+  it("se a nova tarefa não entra, o que foi digitado fica", async () => {
+    const backend = fakeBackend({ add_task: fails("Prazo inválido: 'depois'") });
+    await openApp();
+    await userEvent.type(screen.getByLabelText("Prazo"), "depois");
+    await userEvent.type(screen.getByLabelText("Nova tarefa"), "Comprar pão{Enter}");
+    expect(await screen.findByRole("button", { name: "Prazo inválido: 'depois'" })).toBeTruthy();
+    expect((screen.getByLabelText("Nova tarefa") as HTMLInputElement).value).toBe("Comprar pão");
+    // Entrou, mas a conferência do limite falhou: limpa, para não criar a tarefa duas vezes.
+    backend.answer("add_task", () => 5);
+    backend.answer("cart_overflow", fails("banco ocupado"));
+    await userEvent.click(screen.getByRole("button", { name: "Adicionar ao carrinho" }));
+    expect(await screen.findByRole("button", { name: "banco ocupado" })).toBeTruthy();
+    expect((screen.getByLabelText("Nova tarefa") as HTMLInputElement).value).toBe("");
+  });
+
+  it("se a edição não salva, a janela continua com o que foi digitado e mostra o motivo", async () => {
+    const backend = fakeBackend({ board: () => board({ shelf: [task()] }), edit_task: fails("Prazo inválido: 'semana que vem'") });
+    await openApp();
+    await userEvent.click(screen.getByRole("button", { name: "Editar" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await userEvent.type(dialog.getByLabelText("Notas"), "um texto longo");
+    await userEvent.type(dialog.getByLabelText(/^Prazo/), "semana que vem");
+    // Numa janela baixa, o motivo fica abaixo da parte visível: cada tentativa rola até ele.
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
+    await userEvent.click(dialog.getByRole("button", { name: "Salvar" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Salvar" }));
+    expect(scrolled.mock.contexts.filter((element) => (element as Element).matches("[role=alert]"))).toHaveLength(2);
+    expect((await dialog.findByRole("alert")).textContent).toBe("Prazo inválido: 'semana que vem'");
+    expect((dialog.getByLabelText("Notas") as HTMLTextAreaElement).value).toBe("um texto longo");
+    backend.answer("edit_task", () => null);
+    await userEvent.click(dialog.getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("mostra o erro de uma ação e o esconde ao clicar", async () => {

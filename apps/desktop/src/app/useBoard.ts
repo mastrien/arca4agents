@@ -31,13 +31,15 @@ export function useBoard(project: string, authors: Authors) {
   // Toda ação passa por aqui: mostra o erro e relê o board.
   const run = useCallback(
     async (action: () => Promise<unknown>) => {
+      let failure: string | null = null;
       try {
         await action();
-        setError(null);
       } catch (e) {
-        setError(errorText(e));
+        failure = errorText(e);
       }
+      setError(failure);
       await refresh();
+      return failure;
     },
     [refresh],
   );
@@ -46,12 +48,13 @@ export function useBoard(project: string, authors: Authors) {
   const checkCart = useCallback(async (id: number) => setCartWarning(await api.cartOverflow(id)), []);
 
   const moveTask = useCallback(
-    (id: number, status: Status) =>
-      run(async () => {
+    async (id: number, status: Status) => {
+      await run(async () => {
         await api.moveTask(id, status);
         if (status === "CART") await checkCart(id);
         else setCartWarning(null);
-      }),
+      });
+    },
     [run, checkCart],
   );
 

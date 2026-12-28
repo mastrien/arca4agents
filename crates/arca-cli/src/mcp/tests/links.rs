@@ -112,7 +112,12 @@ fn hidden_blockers_never_show_up() {
     let error = server.unlink_tasks(p(1, hidden)).unwrap_err();
     assert_eq!(error, format!("Tarefa #{hidden} não encontrada"));
   }
-  // O ciclo passa por uma tarefa oculta: a recusa não diz por onde.
+  // O ciclo só existe por uma tarefa oculta: a recusa não fala em ciclo nem em dependência, porque o
+  // agente vê as duas tarefas sem nenhuma ligação entre elas.
+  let error = server.link_tasks(p(4, 1)).unwrap_err();
+  assert_eq!(error, "Não foi possível ligar a tarefa #4 à #1");
+  // Com um caminho visível, o motivo continua claro.
+  server.db.lock().unwrap().link_tasks(1, 4, "user").unwrap();
   let error = server.link_tasks(p(4, 1)).unwrap_err();
   assert!(error.contains("ciclo") && !error.contains("#2"), "{error}");
 }

@@ -138,7 +138,10 @@ impl WeeklySums {
     // A espera respondida entra na semana da resposta, com o tempo inteiro.
     if waiting && p.next_state.as_deref() == Some(WORKING) {
       let seconds = (end - start).num_seconds().max(0);
-      self.update(&p.project_name, end, |s| s.answers.push(seconds));
+      // Sem nem um segundo, ninguém respondeu: o cliente recusou a pergunta sozinho.
+      if seconds > 0 {
+        self.update(&p.project_name, end, |s| s.answers.push(seconds));
+      }
     }
   }
 

@@ -14,7 +14,7 @@ import { UpcomingStrip } from "./UpcomingStrip";
 
 describe("AddBar", () => {
   function renderBar() {
-    const onAdd = vi.fn(async () => {});
+    const onAdd = vi.fn(async () => true);
     render(<AddBar projects={[project()]} defaultProject="arca" onAdd={onAdd} />);
     return onAdd;
   }
@@ -83,6 +83,40 @@ describe("Card", () => {
     expect(backend.calls("delete_task")).toEqual([{ id: 4 }]);
   });
 
+  it("apaga pelo teclado: o foco fica no botão enquanto ele pede a confirmação", async () => {
+    const backend = fakeBackend();
+    renderCard({ id: 4 });
+    screen.getByRole("button", { name: "Apagar" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Apagar?" }));
+    expect(backend.calls("delete_task")).toEqual([]);
+    await userEvent.keyboard("{Enter}");
+    expect(backend.calls("delete_task")).toEqual([{ id: 4 }]);
+  });
+
+  it("sair do botão pelo teclado desfaz a confirmação", async () => {
+    const backend = fakeBackend();
+    renderCard({ id: 4 });
+    const actions = screen.getByRole("button", { name: "Concluir" }).parentElement!;
+    screen.getByRole("button", { name: "Apagar" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(actions.className).toContain("confirming");
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Apagar" })).toBeTruthy();
+    expect(actions.className).not.toContain("confirming");
+    expect(backend.calls("delete_task")).toEqual([]);
+  });
+
+  it("as ações têm nome mesmo quando viram ícone, e a confirmação ocupa o lugar de Editar", async () => {
+    renderCard({ status: "SHELF" });
+    const names = () => screen.getAllByRole("button").map((b) => [b.getAttribute("aria-label") ?? b.textContent, b.title]);
+    expect(names()).toEqual([["→ carrinho", "Levar ao carrinho"], ["Concluir", ""], ["Editar", "Editar"], ["Apagar", "Apagar"]]);
+    const actions = screen.getByRole("button", { name: "Concluir" }).parentElement!;
+    expect(actions.className).not.toContain("confirming");
+    await userEvent.click(screen.getByRole("button", { name: "Apagar" }));
+    expect(actions.className).toContain("confirming");
+  });
+
   it("a vencida no carrinho pode ganhar mais dias", async () => {
     const backend = fakeBackend();
     const on = renderCard({ id: 4, status: "CART", expired_label: "há 9 dias no carrinho" });
@@ -133,7 +167,7 @@ describe("Column", () => {
 describe("Suggestions", () => {
   it("aprova com um clique", async () => {
     const backend = fakeBackend();
-    render(<Suggestions board={board({ suggestions: [suggestion({ reason: "já está pronta", notes: "nova nota" })] })} run={runNow} />);
+    render(<Suggestions board={board({ suggestions: [suggestion({ reason: "já está pronta", notes: "nova nota" })] })} run={runNow} checkCart={async () => {}} />);
     expect(screen.getByText("“já está pronta”")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Aprovar" }));
     expect(backend.calls("approve_suggestion")).toEqual([{ id: 7 }]);
@@ -141,7 +175,7 @@ describe("Suggestions", () => {
 
   it("a rejeição pede o motivo e pode ser cancelada", async () => {
     const backend = fakeBackend();
-    render(<Suggestions board={board({ suggestions: [suggestion()] })} run={runNow} />);
+    render(<Suggestions board={board({ suggestions: [suggestion()] })} run={runNow} checkCart={async () => {}} />);
     await userEvent.click(screen.getByRole("button", { name: "Rejeitar" }));
     await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByRole("button", { name: "Rejeitar" }));

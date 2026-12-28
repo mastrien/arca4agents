@@ -23,6 +23,23 @@ pub struct Blocker {
 /// Ligações de cada tarefa bloqueada, na ordem em que foram criadas.
 pub type Blockers = HashMap<i64, Vec<Blocker>>;
 
+/// Recusa de `link_tasks`: `blocker_id` já depende de `task_id`. É um tipo próprio porque o servidor
+/// MCP não pode contar isso quando o caminho passa por uma tarefa oculta.
+#[derive(Debug)]
+pub struct CycleError {
+  pub task_id: i64,
+  pub blocker_id: i64,
+}
+
+impl std::fmt::Display for CycleError {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let Self { task_id, blocker_id } = self;
+    write!(f, "Tarefa #{blocker_id} já depende de #{task_id}, direta ou indiretamente: a ligação fecharia um ciclo")
+  }
+}
+
+impl std::error::Error for CycleError {}
+
 impl Database {
   /// `blocker_id` passa a bloquear `task_id`.
   pub fn link_tasks(&self, task_id: i64, blocker_id: i64, created_by: &str) -> Result<()> {
@@ -41,7 +58,7 @@ impl Database {
       bail!("Tarefa #{task_id} já está bloqueada por #{blocker_id}");
     }
     if reaches(&graph(&links), blocker_id, task_id) {
-      bail!("Tarefa #{blocker_id} já depende de #{task_id}, direta ou indiretamente: a ligação fecharia um ciclo");
+      return Err(CycleError { task_id, blocker_id }.into());
     }
     tx.execute(
       "INSERT INTO task_links (task_id, blocker_id, created_by) VALUES (?1, ?2, ?3)",
@@ -106,6 +123,13 @@ fn graph(links: &[(i64, i64)]) -> HashMap<i64, Vec<i64>> {
     graph.entry(*task).or_default().push(*blocker);
   }
   graph
+}
+
+/// `from` depende de `target` usando só as tarefas `visible`?
+pub fn depends_through(blockers: &Blockers, visible: &HashSet<i64>, from: i64, target: i64) -> bool {
+  let graph = blockers.iter().filter(|(id, _)| visible.contains(id))
+    .map(|(id, list)| (*id, list.iter().map(|b| b.id).filter(|b| visible.contains(b)).collect())).collect();
+  reaches(&graph, from, target)
 }
 
 /// `from` depende de `target`, seguindo as ligações?
