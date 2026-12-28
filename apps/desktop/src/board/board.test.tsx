@@ -94,6 +94,19 @@ describe("Card", () => {
     expect(backend.calls("delete_task")).toEqual([{ id: 4 }]);
   });
 
+  it("sair do botão pelo teclado desfaz a confirmação", async () => {
+    const backend = fakeBackend();
+    renderCard({ id: 4 });
+    const actions = screen.getByRole("button", { name: "Concluir" }).parentElement!;
+    screen.getByRole("button", { name: "Apagar" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(actions.className).toContain("confirming");
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Apagar" })).toBeTruthy();
+    expect(actions.className).not.toContain("confirming");
+    expect(backend.calls("delete_task")).toEqual([]);
+  });
+
   it("as ações têm nome mesmo quando viram ícone, e a confirmação ocupa o lugar de Editar", async () => {
     renderCard({ status: "SHELF" });
     const names = () => screen.getAllByRole("button").map((b) => [b.getAttribute("aria-label") ?? b.textContent, b.title]);

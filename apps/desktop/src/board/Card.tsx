@@ -28,7 +28,7 @@ function StreakBadge({ streak }: { streak: number }) {
 }
 
 /** Ação com texto, que num cartão estreito vira só o ícone. */
-function ActionButton({ icon, label, danger, ...events }: { icon: IconName; label: string; danger?: boolean; onClick: () => void; onMouseLeave?: () => void }) {
+function ActionButton({ icon, label, danger, ...events }: { icon: IconName; label: string; danger?: boolean; onClick: () => void; onMouseLeave?: () => void; onBlur?: () => void }) {
   return (
     <button className={danger ? "danger" : `action-${icon}`} aria-label={label} title={label} {...events}>
       <Icon name={icon} size={14} />
@@ -142,6 +142,7 @@ export function Card({ task, run, moveTask, onEdit, showProject }: { task: TaskV
           danger={confirmDelete}
           onClick={() => (confirmDelete ? run(() => api.deleteTask(task.id)) : setConfirmDelete(true))}
           onMouseLeave={() => setConfirmDelete(false)}
+          onBlur={() => setConfirmDelete(false)}
         />
       </div>
     </article>
